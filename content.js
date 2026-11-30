@@ -3,6 +3,9 @@
   const boardSizeCapStorageKey = "lfsPuzzleBoardSizeCap";
   const fullscreenBoardSizeCapStorageKey = "lfsFullscreenBoardSizeCap";
   const zenOffsetStorageKey = "lfsPuzzleZenOffset";
+  const zenRoundTransitionKey = "lfsZenRoundTransition";
+  const zenRoundWasPending = Number(globalThis.sessionStorage?.getItem(zenRoundTransitionKey)) > Date.now();
+  let restoreZenRound = zenRoundWasPending && /^\/(?:game\/)?[a-zA-Z0-9]{12}\/?$/.test(globalThis.location?.pathname ?? "");
   const playlistZenWasPending = globalThis.sessionStorage?.getItem(playlistZenModeStorageKey) === "true";
   let restorePlaylistZenMode = false;
   let zenRestorePageLoaded = document.readyState === "complete";
@@ -12,7 +15,7 @@
 
   function preparePlaylistZenRestore(root) {
     if (!root || restorePlaylistZenMode) return;
-    if (!root.hasAttribute("data-lfs-zen-restore-pending")
+    if (!restoreZenRound && !root.hasAttribute("data-lfs-zen-restore-pending")
       && globalThis.sessionStorage?.getItem(playlistZenModeStorageKey) !== "true") return;
     globalThis.sessionStorage?.removeItem(playlistZenModeStorageKey);
     root.setAttribute("data-lfs-zen-mode", "");
@@ -63,6 +66,14 @@
   function persistBoardSizeCap() {
     const zenMode = document.documentElement?.hasAttribute("data-lfs-zen-mode");
     const fullscreenWindow = isFullscreenWindow();
+    if (zenRoundWasPending && !restoreZenRound) return;
+    if (zenMode && Number(globalThis.sessionStorage?.getItem(zenRoundTransitionKey)) > Date.now() && !restoreZenRound) {
+      const board = findMainBoard()?.getBoundingClientRect();
+      if (board?.width && board.height) {
+        globalThis.sessionStorage?.setItem(boardSizeCapStorageKey, `${board.width},${board.height},${board.width},${board.height}`);
+        return;
+      }
+    }
     if (!boardSizeCap || (!fullscreenWindow && !zenMode)) {
       globalThis.sessionStorage?.removeItem(fullscreenBoardSizeCapStorageKey);
       globalThis.sessionStorage?.removeItem(boardSizeCapStorageKey);
@@ -86,6 +97,7 @@
 
   function persistZenOffset() {
     const zenMode = document.documentElement?.hasAttribute("data-lfs-zen-mode");
+    if (zenRoundWasPending && !restoreZenRound) return;
     if (!zenMode || !zenBoard) {
       globalThis.sessionStorage?.removeItem(zenOffsetStorageKey);
       return;
@@ -96,7 +108,7 @@
   }
 
   preparePlaylistZenRestore(document.documentElement);
-  const restoreZenBoardSizeCap = playlistZenWasPending
+  const restoreZenBoardSizeCap = zenRoundWasPending || playlistZenWasPending
     || document.documentElement?.hasAttribute("data-lfs-zen-mode")
     || document.documentElement?.hasAttribute("data-lfs-zen-restore-pending");
   if (!restoreZenBoardSizeCap) globalThis.sessionStorage?.removeItem(boardSizeCapStorageKey);
@@ -492,6 +504,11 @@
     if (!settings.enabled) {
       document.documentElement.removeAttribute("data-lfs-zen-mode");
       document.documentElement.removeAttribute("data-lfs-zen-restore-pending");
+      if (restoreZenRound) {
+        globalThis.sessionStorage?.removeItem(zenRoundTransitionKey);
+        document.documentElement.removeAttribute("data-lfs-zen-round-transition");
+        restoreZenRound = false;
+      }
       restorePlaylistZenMode = false;
       zenRestoreLayoutSnapshot = undefined;
       zenRestoreStableFrames = 0;
@@ -786,6 +803,11 @@
         return;
       }
       document.documentElement.removeAttribute("data-lfs-zen-restore-pending");
+      if (restoreZenRound) {
+        globalThis.sessionStorage?.removeItem(zenRoundTransitionKey);
+        document.documentElement.removeAttribute("data-lfs-zen-round-transition");
+        restoreZenRound = false;
+      }
       restorePlaylistZenMode = false;
       zenRestoreLayoutSnapshot = undefined;
       zenRestoreStableFrames = 0;

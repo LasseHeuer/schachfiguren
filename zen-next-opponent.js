@@ -1,9 +1,21 @@
 (() => {
   const BUTTON_TEXT = "Nächster Gegner";
   const LOBBY_URL = "https://lichess.org/";
+  const transitionKey = "lfsZenRoundTransition";
+  const deadline = Number(globalThis.sessionStorage?.getItem(transitionKey));
+  if (deadline > Date.now() && document.documentElement) {
+    const root = document.documentElement;
+    root.setAttribute("data-lfs-zen-round-transition", "");
+    setTimeout(() => {
+      if (Number(sessionStorage.getItem(transitionKey)) !== deadline) return;
+      sessionStorage.removeItem(transitionKey);
+      root.removeAttribute("data-lfs-zen-round-transition");
+    }, deadline - Date.now());
+  }
   let settings;
   let observer;
   let button;
+  let nativeButton;
 
   function isActive() {
     return Boolean(settings?.enabled
@@ -12,6 +24,8 @@
   }
 
   function gameOver() {
+    nativeButton = document.querySelector(".round__app .follow-up .new-opponent");
+    if (nativeButton) return true;
     const result = document.querySelector(".game__result")
       ?? document.querySelector(".round__app .result-wrap .result")
       ?? document.querySelector(".game-info .result");
@@ -19,7 +33,9 @@
   }
 
   function findBoardMount() {
-    return document.querySelector(".main-board")
+    return document.querySelector(".round__app [data-lfs-zen-board] cg-board")
+      ?? document.querySelector(".round__app .main-board cg-board")
+      ?? document.querySelector(".main-board")
       ?? document.querySelector(".cg-wrap")?.parentElement
       ?? null;
   }
@@ -44,29 +60,45 @@
       button.className = "button lfs-zen-next-opponent";
       button.href = LOBBY_URL;
       button.textContent = BUTTON_TEXT;
+      button.addEventListener("click", event => {
+        event.preventDefault();
+        if (root.hasAttribute("data-lfs-zen-round-transition")) return;
+        const next = nativeButton?.isConnected ? nativeButton : null;
+        if (next) {
+          const expires = String(Date.now() + 90000);
+          sessionStorage.setItem(transitionKey, expires);
+          setTimeout(() => {
+            if (sessionStorage.getItem(transitionKey) !== expires) return;
+            sessionStorage.removeItem(transitionKey);
+            root.removeAttribute("data-lfs-zen-round-transition");
+          }, 90000);
+        }
+        root.setAttribute("data-lfs-zen-round-transition", "");
+        setTimeout(() => {
+          if (next) next.click();
+          else location.assign(LOBBY_URL);
+        }, 220);
+      });
     }
-    if (button.parentElement !== mount) mount.appendChild(button);
-    root.setAttribute("data-lfs-game-over", "");
+    if (button.parentElement !== document.body) document.body.appendChild(button);
+    const rect = mount.getBoundingClientRect();
+    const left = `${rect.left + rect.width / 2}px`;
+    const top = `${rect.bottom + 8}px`;
+    if (button.style.left !== left) button.style.left = left;
+    if (button.style.top !== top) button.style.top = top;
+    if (!root.hasAttribute("data-lfs-game-over")) root.setAttribute("data-lfs-game-over", "");
   }
 
   function startObserver() {
     if (observer || typeof MutationObserver !== "function") return;
     observer = new MutationObserver(() => sync());
-    observer.observe(document.documentElement, { attributes: true, childList: true, characterData: true, subtree: true });
-  }
-
-  function stopObserver() {
-    observer?.disconnect();
-    observer = null;
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-lfs-zen-mode", "data-lfs-disabled", "style"], childList: true, characterData: true, subtree: true });
+    window.addEventListener("resize", sync);
   }
 
   function update(nextSettings) {
     settings = nextSettings;
-    if (!isActive()) {
-      stopObserver();
-      sync();
-      return;
-    }
+    // Der Beobachter bleibt immer aktiv, damit ein später eingeschalteter Zen-Modus sofort greift.
     startObserver();
     sync();
   }

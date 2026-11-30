@@ -11,6 +11,9 @@ function makeElement(tagName, className = "") {
     parentElement: null,
     children: [],
     textContent: "",
+    style: {},
+    addEventListener() {},
+    getBoundingClientRect() { return { left: 680, width: 560, bottom: 868 }; },
     appendChild(child) {
       if (child.parentElement) child.remove();
       this.children.push(child);
@@ -29,12 +32,14 @@ function loadModule({ resultText = null, zen = true, pluginEnabled = true, rootD
   const attrs = new Set();
   if (zen) attrs.add("data-lfs-zen-mode");
   if (rootDisabled) attrs.add("data-lfs-disabled");
+  const attributeSetCounts = new Map();
   const result = resultText === null ? null : { textContent: resultText };
   const boardMount = boardPresent ? makeElement("div", "main-board") : null;
   const document = {
+    body: boardMount ?? makeElement("body"),
     documentElement: {
       hasAttribute: name => attrs.has(name),
-      setAttribute: (name, _value) => attrs.add(name),
+      setAttribute: (name, _value) => { attrs.add(name); attributeSetCounts.set(name, (attributeSetCounts.get(name) ?? 0) + 1); },
       removeAttribute: name => attrs.delete(name),
     },
     querySelector(selector) {
@@ -57,12 +62,13 @@ function loadModule({ resultText = null, zen = true, pluginEnabled = true, rootD
     observe() {}
     disconnect() {}
   }
-  const context = vm.createContext({ document, MutationObserver });
+  const context = vm.createContext({ document, MutationObserver, window: { addEventListener() {} } });
   vm.runInContext(readFileSync(join(__dirname, "zen-next-opponent.js"), "utf8"), context);
   const api = context.LichessZenNextOpponent;
   api.update({ enabled: pluginEnabled });
   const fireMutation = () => { for (const callback of callbacks) callback(); };
-  return { api, attrs, boardMount, fireMutation, setResult(value) { currentResultValue = value; } };
+  const countAttributeSets = name => attributeSetCounts.get(name) ?? 0;
+  return { api, attrs, boardMount, fireMutation, countAttributeSets, setResult(value) { currentResultValue = value; } };
 }
 
 test("zen-modus mit beendeter partie zeigt den button unter dem brett", () => {
@@ -72,6 +78,7 @@ test("zen-modus mit beendeter partie zeigt den button unter dem brett", () => {
   const button = boardMount.children[0];
   assert.equal(button.className, "button lfs-zen-next-opponent");
   assert.equal(button.href, "https://lichess.org/");
+  assert.deepEqual(button.style, { left: "960px", top: "876px" });
   assert.equal(button.textContent, "Nächster Gegner");
 });
 
@@ -104,6 +111,27 @@ test("startet eine neue partie, wird der button entfernt", () => {
   assert.equal(boardMount.children.length, 0);
 });
 
+test("später eingeschalteter zen-modus zeigt den button ohne erneutes update", () => {
+  const { attrs, boardMount, fireMutation } = loadModule({ resultText: "Weiss gewinnt", zen: false });
+  assert.equal(boardMount.children.length, 0);
+  attrs.add("data-lfs-zen-mode");
+  fireMutation();
+  assert.equal(boardMount.children.length, 1);
+  assert.equal(boardMount.children[0].textContent, "Nächster Gegner");
+  assert.ok(attrs.has("data-lfs-game-over"));
+});
+
+test("keine endlosschleife: wiederholtes sync nach spielende ändert nichts mehr", () => {
+  const { api, attrs, boardMount, fireMutation, countAttributeSets } = loadModule({ resultText: "Weiss gewinnt" });
+  for (let round = 0; round < 5; round += 1) {
+    fireMutation();
+    api.sync();
+  }
+  assert.equal(countAttributeSets("data-lfs-game-over"), 1);
+  assert.equal(attrs.size, 2);
+  assert.equal(boardMount.children.length, 1);
+});
+
 test("deaktivierte erweiterung und fehlendes brett erscheinen ohne button", () => {
   const disabled = loadModule({ resultText: "Weiss gewinnt", rootDisabled: true });
   assert.equal(disabled.boardMount.children.length, 0);
@@ -122,4 +150,6 @@ test("modul ist in manifest, content.js und css verdrahtet", () => {
   assert.equal(content.split("globalThis.LichessZenNextOpponent?.update(settings)").length - 1, 2);
   assert.match(css, /\[data-lfs-zen-mode\]\[data-lfs-game-over\] \.lfs-zen-next-opponent/);
   assert.match(css, /visibility: visible !important/);
+  assert.match(css, /\[role="button"\]\):not\(\.lfs-zen-next-opponent\)/);
+  assert.ok(css.indexOf("body [data-lfs-zen-board] .lfs-zen-next-opponent") > css.indexOf("visibility: hidden !important", css.indexOf("data-lfs-zen-mode] body :is(button")));
 });

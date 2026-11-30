@@ -168,10 +168,10 @@ html:not([data-lfs-disabled])[data-lfs-board-hover]::after {
   backdrop-filter: saturate(calc(100% - var(--lfs-hover-desaturation)));
 }
 
-html:not([data-lfs-disabled])[data-lfs-zen-mode]:has(#lfs-zen-background:not([hidden]))::after {
+html:not([data-lfs-disabled])[data-lfs-zen-mode]:not([data-lfs-zen-round-transition]):has(#lfs-zen-background:not([hidden]))::after {
   background-color: transparent !important;
   backdrop-filter: none !important;
-  transition: none !important;
+  transition: background-color 200ms ease !important;
 }
 
 html:not([data-lfs-disabled]) .main-board .cg-wrap,
@@ -233,7 +233,23 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode][data-lfs-game-over] .lfs-zen-ne
   pointer-events: auto !important;
   display: block;
   width: fit-content;
-  margin: 1rem auto 0;
+  position: fixed;
+  transform: translateX(-50%);
+  z-index: 2147483647;
+  padding: 0.25rem 0.65rem;
+  font-size: 0.8rem;
+  line-height: 1.2;
+}
+
+html[data-lfs-zen-round-transition]:not([data-lfs-disabled])::after {
+  background: #000 !important;
+  backdrop-filter: none !important;
+  z-index: 2147483647;
+  transition: background-color 200ms ease !important;
+}
+
+html[data-lfs-zen-round-transition]:not([data-lfs-zen-mode]):not([data-lfs-disabled]) body {
+  opacity: 0;
 }
 
 html:not([data-lfs-disabled])[data-lfs-hide-elo] .upt__info__ratings {
@@ -1699,9 +1715,14 @@ html:not([data-lfs-disabled]) #promotion-choice[data-lfs-board-promotion-anchor]
   translate: none !important;
 }
 
-html:not([data-lfs-disabled])[data-lfs-zen-mode] body :is(button, a[href], input, select, textarea, [role="button"]),
-html:not([data-lfs-disabled])[data-lfs-zen-mode] [data-lfs-zen-board] :is(button, a[href], input, select, textarea, [role="button"]) {
+html:not([data-lfs-disabled])[data-lfs-zen-mode] body :is(button, a[href], input, select, textarea, [role="button"]):not(.lfs-zen-next-opponent),
+html:not([data-lfs-disabled])[data-lfs-zen-mode] [data-lfs-zen-board] :is(button, a[href], input, select, textarea, [role="button"]):not(.lfs-zen-next-opponent) {
   visibility: hidden !important;
+}
+
+html:not([data-lfs-disabled])[data-lfs-zen-mode][data-lfs-game-over] body [data-lfs-zen-board] .lfs-zen-next-opponent {
+  visibility: visible !important;
+  pointer-events: auto !important;
 }
 
 html:not([data-lfs-disabled]) body[data-board] .is2d .cg-wrap cg-board::before {
