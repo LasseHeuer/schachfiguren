@@ -1917,6 +1917,7 @@
       globalThis.LichessMovePreview?.update(settings);
       globalThis.LichessAutoThankMessage?.update(settings);
       globalThis.LichessEloHide?.update(settings);
+      globalThis.LichessZenNextOpponent?.update(settings);
       root.toggleAttribute("data-lfs-ready", true);
       syncAnalysisToolbar();
       syncBoardLayout();
@@ -1965,6 +1966,7 @@
     globalThis.LichessBoardCursor?.update(settings);
     globalThis.LichessAutoThankMessage?.update(settings);
     globalThis.LichessEloHide?.update(settings);
+    globalThis.LichessZenNextOpponent?.update(settings);
     globalThis.LichessThreatCoding?.update(analysisSettings);
     globalThis.LichessKingMovementFields?.update(analysisSettings);
     globalThis.LichessPieceBounce?.update(settings);
