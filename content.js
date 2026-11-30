@@ -1901,6 +1901,7 @@
     if (!root) return;
 
     root.toggleAttribute("data-lfs-disabled", !settings.enabled);
+    root.toggleAttribute("data-lfs-hide-elo", settings.enabled && settings.hideEloRatings);
     if (!settings.enabled) {
       root.removeAttribute("data-lfs-zen-mode");
       root.removeAttribute("data-lfs-zen-restore-pending");
@@ -1915,6 +1916,7 @@
       globalThis.LichessSelectedPieceWedge?.update({ ...settings, selectedPieceWedgeEnabled: false });
       globalThis.LichessMovePreview?.update(settings);
       globalThis.LichessAutoThankMessage?.update(settings);
+      globalThis.LichessEloHide?.update(settings);
       root.toggleAttribute("data-lfs-ready", true);
       syncAnalysisToolbar();
       syncBoardLayout();

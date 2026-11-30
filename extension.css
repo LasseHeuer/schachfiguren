@@ -224,6 +224,35 @@ html:not([data-lfs-disabled]) body {
   background: oklch(0.000000000000000 0.000000000000000 0.000000000000 / 0) !important;
 }
 
+html:not([data-lfs-disabled])[data-lfs-hide-elo] :is(.rating, rating, .rp, good, bad) {
+  display: none !important;
+}
+
+html:not([data-lfs-disabled])[data-lfs-hide-elo] .upt__info__ratings {
+  display: none !important;
+}
+
+html:not([data-lfs-disabled])[data-lfs-hide-elo] .rating-history {
+  display: none !important;
+}
+
+html:not([data-lfs-disabled])[data-lfs-hide-elo] .puzzle__side__user__rating > strong {
+  display: none !important;
+}
+
+html:not([data-lfs-disabled])[data-lfs-hide-elo] .puzzle__session > a[class*="result-"] {
+  font-size: 0 !important;
+  color: transparent !important;
+}
+
+html:not([data-lfs-disabled])[data-lfs-hide-elo] .perf-stat .glicko strong {
+  visibility: hidden !important;
+}
+
+html:not([data-lfs-disabled])[data-lfs-hide-elo] .perf-stat td > span[title] {
+  visibility: hidden !important;
+}
+
 html:not([data-lfs-disabled]) [data-lfs-playlist-hidden] {
   display: none !important;
 }
