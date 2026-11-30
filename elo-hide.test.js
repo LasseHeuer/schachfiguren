@@ -172,6 +172,7 @@ test("einstellung ist standardmaessig aktiv und in popup, optionen, manifest und
   assert.ok(manifest.indexOf("elo-hide.js") > -1);
   assert.ok(manifest.indexOf("elo-hide.js") < manifest.indexOf('"content.js"'));
   assert.match(content, /globalThis\.LichessEloHide\?\.\update\(settings\)/);
+  assert.equal(content.split("globalThis.LichessEloHide?.update(settings)").length - 1, 2);
   assert.match(content, /data-lfs-hide-elo/);
   assert.match(css, /\[data-lfs-hide-elo\] :is\(\.rating, rating, \.rp, good, bad\)/);
   assert.match(css, /\[data-lfs-hide-elo\] \.upt__info__ratings/);

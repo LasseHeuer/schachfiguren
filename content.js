@@ -1964,6 +1964,7 @@
     globalThis.LichessLastMoveLine?.update(settings);
     globalThis.LichessBoardCursor?.update(settings);
     globalThis.LichessAutoThankMessage?.update(settings);
+    globalThis.LichessEloHide?.update(settings);
     globalThis.LichessThreatCoding?.update(analysisSettings);
     globalThis.LichessKingMovementFields?.update(analysisSettings);
     globalThis.LichessPieceBounce?.update(settings);
