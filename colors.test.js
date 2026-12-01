@@ -2019,6 +2019,69 @@ test("puzzle rating maximum has a stable default and supported limits", () => {
   }
 });
 
+test("frequency slider time display is on by default and configurable", () => {
+  const { readFileSync } = require("node:fs");
+  const { join } = require("node:path");
+  assert.equal(settings.normalize().showPuzzleRatingInterval, true);
+  assert.equal(settings.normalize({ showPuzzleRatingInterval: false }).showPuzzleRatingInterval, false);
+  assert.equal(settings.normalize({ showPuzzleRatingInterval: true }).showPuzzleRatingInterval, true);
+  assert.equal(settings.normalize().autoZenOnSessionStart, true);
+  assert.equal(settings.normalize({ autoZenOnSessionStart: false }).autoZenOnSessionStart, false);
+  for (const file of ["options.html", "popup.html"]) {
+    const html = readFileSync(join(__dirname, file), "utf8");
+    assert.match(html, /type="checkbox"[^>]*data-setting="showPuzzleRatingInterval"/);
+    assert.match(html, /Zeit beim Häufigkeitsslider anzeigen/);
+    assert.match(html, /type="checkbox"[^>]*data-setting="autoZenOnSessionStart"/);
+    assert.match(html, /Zenmodus bei Spiel- oder Rätselstart aktivieren/);
+  }
+});
+
+test("auto zen activates once per game or puzzle route", () => {
+  const vm = require("node:vm");
+  const { readFileSync } = require("node:fs");
+  const { join } = require("node:path");
+  const source = readFileSync(join(__dirname, "content.js"), "utf8");
+  const helper = source.match(/function autoEnableZenForSession\(board\) \{[\s\S]*?\n  \}/)?.[0];
+  assert.ok(helper, "automatic Zen startup must be implemented");
+  const calls = [];
+  const context = vm.createContext({
+    location: { pathname: "/game-one" },
+    autoZenPath: "/game-one",
+    autoZenPageKey: null,
+    zenBoard: {},
+    settings: { enabled: true, autoZenOnSessionStart: true },
+    restorePlaylistZenMode: false,
+    restoreZenRound: false,
+    setZenMode: enabled => calls.push(enabled),
+  });
+  vm.runInContext(`${helper}\nglobalThis.runAutoZen = autoEnableZenForSession;`, context);
+  const board = type => ({ closest: selector => selector === ".round__app, .bot-game"
+    ? type === "game" ? {} : null
+    : selector === ".puzzle" && type === "puzzle" ? {} : null });
+
+  context.runAutoZen(board("game"));
+  context.runAutoZen(board("game"));
+  assert.deepEqual(calls, [true], "same game route must not re-enable Zen after manual toggle");
+  context.location.pathname = "/game-two";
+  context.runAutoZen(board("game"));
+  context.location.pathname = "/training/puzzle-one";
+  context.runAutoZen(board("puzzle"));
+  assert.deepEqual(calls, [true, true, true]);
+
+  context.location.pathname = "/training/cMldo";
+  context.zenBoard = null;
+  context.runAutoZen(board("none"));
+  assert.deepEqual(calls, [true, true, true], "must wait until the puzzle board is ready");
+  context.zenBoard = {};
+  context.runAutoZen(board("none"));
+  assert.deepEqual(calls, [true, true, true, true]);
+
+  context.restorePlaylistZenMode = true;
+  context.location.pathname = "/training/puzzle-two";
+  context.runAutoZen(board("puzzle"));
+  assert.deepEqual(calls, [true, true, true, true], "playlist Zen restoration should not be overridden");
+});
+
 test("user arrow settings use stable defaults and supported limits", () => {
   const defaults = settings.normalize();
   assert.equal(defaults.userArrowMode, "rightClickPreview");

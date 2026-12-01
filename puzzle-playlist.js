@@ -9,11 +9,13 @@
   const homePanelId = "lfs-puzzle-playlist-home";
   const puzzleToolbarId = "lfs-puzzle-playlist-toolbar";
   const ratingMaxPositionSetting = "puzzleRatingMaxPosition";
+  const ratingIntervalSetting = "showPuzzleRatingInterval";
   const settings = globalThis.LichessSettings;
   const ratingThumbImage = `url("${chrome.runtime.getURL(settings.getPieceAsset({ pieceSet: "system_rund" }, "b", "q"))}")`;
   const scheduler = globalThis.LichessPuzzleScheduler;
   const pageLoadedAt = Date.now();
   let ratingMaxPosition = settings.defaults[ratingMaxPositionSetting];
+  let showRatingInterval = settings.defaults[ratingIntervalSetting];
   let playlist = { items: [], activeQueue: [], activeIndex: null, activeStartedAt: null };
   let homePanel;
   let homeSide;
@@ -35,6 +37,10 @@
   const timelineStartPx = 40;
   let timelineWindowHours = 6;
   let timelineZoomFrame = 0;
+
+  function normalizeRatingIntervalSetting(values) {
+    return settings.normalize(values)[ratingIntervalSetting];
+  }
 
   function normalizePlaylist(value) {
     const items = [];
@@ -170,7 +176,9 @@
     const hours = minutes / 60;
     if (hours < 24) return `${intervalNumberFormat.format(hours)} Std.`;
     const days = hours / 24;
-    if (days < 30) return `${intervalNumberFormat.format(days)} ${days < 1.5 ? "Tag" : "Tage"}`;
+    if (days < 7) return `${intervalNumberFormat.format(days)} ${days < 1.5 ? "Tag" : "Tage"}`;
+    const weeks = days / 7;
+    if (days < 30.4375) return `${intervalNumberFormat.format(weeks)} ${weeks < 1.5 ? "Woche" : "Wochen"}`;
     const months = days / 30.4375;
     if (months < 12) return `${intervalNumberFormat.format(months)} ${months < 1.5 ? "Monat" : "Monate"}`;
     const years = months / 12;
@@ -654,7 +662,7 @@
     }
     if (puzzleToolbar.parentElement !== toolbarParent) toolbarParent.append(puzzleToolbar);
 
-    const viewKey = JSON.stringify([id, savedItem, playlist.activeQueue, playlist.activeIndex, isComplete, ratedThisVisit, zenMode, ratingMaxPosition]);
+    const viewKey = JSON.stringify([id, savedItem, playlist.activeQueue, playlist.activeIndex, isComplete, ratedThisVisit, zenMode, ratingMaxPosition, showRatingInterval]);
     if (puzzleToolbar.dataset.viewKey === viewKey) return;
     puzzleToolbar.removeAttribute("data-lfs-zen-toolbar-positioned");
     puzzleToolbar.dataset.viewKey = viewKey;
@@ -670,7 +678,7 @@
       ratings.className = "lfs-review-ratings";
       const easy = document.createElement("span");
       easy.className = "lfs-review-label lfs-review-label-easy";
-      easy.textContent = "Einfach";
+      easy.textContent = "Selten";
       const slider = document.createElement("input");
       slider.className = "lfs-review-slider";
       slider.type = "range";
@@ -681,17 +689,26 @@
       slider.style.setProperty("--lfs-review-max-position", `${ratingMaxPosition * 100}%`);
       slider.style.setProperty("--lfs-review-thumb-image", ratingThumbImage);
       slider.dataset.action = "rate";
-      slider.setAttribute("aria-label", "Bewertung von einfach bis nochmal");
+      slider.setAttribute("aria-label", "Wiederholungshäufigkeit von selten bis häufig");
       const hard = document.createElement("span");
       hard.className = "lfs-review-label lfs-review-label-hard";
-      hard.textContent = "Schwer";
+      hard.textContent = "Häufig";
+      const interval = showRatingInterval ? document.createElement("span") : null;
+      if (interval) {
+        interval.className = "lfs-review-interval";
+        interval.setAttribute("aria-live", "polite");
+      }
       const updateSliderPosition = () => {
         slider.style.setProperty("--lfs-review-value", `${Number(slider.value) * 100}%`);
+        if (!interval) return;
+        const now = Date.now();
+        const scheduled = scheduler.scheduleEase(savedItem, Number(slider.value), now, ratingMaxPosition);
+        interval.textContent = `in ${formatInterval(Math.max(0, scheduled.dueAt - now))}`;
       };
       slider.addEventListener("input", updateSliderPosition);
       slider.addEventListener("click", () => ratePlaylistPuzzle(slider));
       updateSliderPosition();
-      ratings.append(easy, slider, hard);
+      ratings.append(easy, slider, hard, ...(interval ? [interval] : []));
       puzzleToolbar.append(ratings);
     }
     if (!savedItem) {
@@ -891,10 +908,11 @@
     return settings.normalize(partial);
   }
 
-  chrome.storage.local.get([storageKey, ratingMaxPositionSetting, "enabled", "pieceSet", "complexPawn"], stored => {
+  chrome.storage.local.get([storageKey, ratingMaxPositionSetting, ratingIntervalSetting, "enabled", "pieceSet", "complexPawn"], stored => {
     pluginEnabled = stored.enabled !== false;
     pieceSettings = normalizePieceSettings(stored);
     ratingMaxPosition = settings.normalize({ [ratingMaxPositionSetting]: stored[ratingMaxPositionSetting] })[ratingMaxPositionSetting];
+    showRatingInterval = normalizeRatingIntervalSetting(stored);
     const storedPlaylist = stored[storageKey];
     playlist = normalizePlaylist(storedPlaylist);
     if (storedPlaylist && storedPlaylist.ratingScaleVersion !== scheduler.ratingScaleVersion) {
@@ -916,6 +934,10 @@
     }
     if (Object.hasOwn(changes, ratingMaxPositionSetting)) {
       ratingMaxPosition = settings.normalize({ [ratingMaxPositionSetting]: changes[ratingMaxPositionSetting].newValue })[ratingMaxPositionSetting];
+      changed = true;
+    }
+    if (Object.hasOwn(changes, ratingIntervalSetting)) {
+      showRatingInterval = normalizeRatingIntervalSetting({ [ratingIntervalSetting]: changes[ratingIntervalSetting].newValue });
       changed = true;
     }
     if (Object.hasOwn(changes, "pieceSet") || Object.hasOwn(changes, "complexPawn")) {

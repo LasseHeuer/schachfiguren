@@ -1,7 +1,6 @@
 (() => {
   const weights = [0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722, 0.1666, 0.796, 1.4835, 0.0614, 0.2629, 1.6483, 0.6014, 1.8729, 0.5425, 0.0912, 0.0658, 0.1542];
   const day = 24 * 60 * 60 * 1000;
-  const minute = 60 * 1000;
   const ratingScaleVersion = 2;
 
   function clamp(value, min, max) {
@@ -54,14 +53,14 @@
       const nextDifficulty = previousDifficulty - weights[6] * (grade - 3) * (10 - previousDifficulty) / 9;
       difficulty = clamp(weights[7] * initialDifficulty(4) + (1 - weights[7]) * nextDifficulty, 1, 10);
 
-      if (grade === 1) {
-        stability = weights[11] * Math.pow(difficulty, -weights[12])
-          * (Math.pow(previousStability + 1, weights[13]) - 1)
-          * Math.exp(weights[14] * (1 - recall));
-      } else if (elapsedDays < 1) {
+      const lapseStability = weights[11] * Math.pow(difficulty, -weights[12])
+        * (Math.pow(previousStability + 1, weights[13]) - 1)
+        * Math.exp(weights[14] * (1 - recall));
+      let baseStability;
+      if (elapsedDays < 1) {
         const increase = Math.exp(weights[17] * (grade - 3 + weights[18]))
           * Math.pow(previousStability, -weights[19]);
-        stability = previousStability * Math.max(1, increase);
+        baseStability = previousStability * Math.max(1, increase);
       } else {
         const difficultyFactor = 11 - difficulty;
         const stabilityFactor = Math.pow(previousStability, -weights[9]);
@@ -69,12 +68,20 @@
         const ratingFactor = grade <= 3
           ? 1 + (weights[15] - 1) * (3 - grade)
           : 1 + (weights[16] - 1) * (grade - 3);
-        stability = previousStability * (1 + Math.exp(weights[8]) * difficultyFactor * stabilityFactor * recallFactor * ratingFactor);
+        baseStability = previousStability * (1 + Math.exp(weights[8]) * difficultyFactor * stabilityFactor * recallFactor * ratingFactor);
       }
+      // Blend the lapse stability into the regular stability over grade
+      // 1..2, so the slider is continuous and the extreme position (grade 1)
+      // is the pure FSRS lapse value.
+      stability = grade < 2
+        ? Math.exp(Math.log(baseStability) * (grade - 1) + Math.log(lapseStability) * (2 - grade))
+        : baseStability;
     }
 
     stability = clamp(Number.isFinite(stability) ? stability : 0.1, 0.1, 3650);
-    const delay = grade === 1 ? 10 * minute : clamp(intervalDays(stability), 10 / (24 * 60), 3650) * day;
+    // The delay always follows the algorithm: the FSRS interval of the
+    // (possibly blended) stability, including at the extreme position.
+    const delay = clamp(intervalDays(stability), 10 / (24 * 60), 3650) * day;
     const isLearning = card.state === "new" || card.state === "learning" || !card.state;
 
     return {

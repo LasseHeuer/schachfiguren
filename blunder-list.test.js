@@ -449,6 +449,29 @@ test("slider ratings produce distinct intervals across the easy-to-again range",
   assert.equal(scheduler.normalizeRating(0.25, 2), 0.25);
 });
 
+test("slider interval is smooth at the frequent endpoint", () => {
+  const { context } = loadList("puzzle-playlist.js", "");
+  const scheduler = context.LichessPuzzleScheduler;
+  const cards = [
+    { id: "Abc12", state: "new" },
+    { state: "review", stability: 10, difficulty: 5, reps: 3, lastReviewedAt: 1000 - 12 * 60 * 60 * 1000 },
+    { state: "review", stability: 10, difficulty: 5, reps: 3, lastReviewedAt: 1000 - 10 * scheduler.day },
+  ];
+  for (const card of cards) {
+    let previous = Infinity;
+    for (let step = 0; step <= 100; step++) {
+      const delay = scheduler.scheduleEase(card, step / 100, 1000).dueAt - 1000;
+      assert.ok(delay <= previous, "intervals must not increase towards frequent");
+      if (step > 0) assert.ok(previous / delay < 1.5, `no jump at step ${step}`);
+      previous = delay;
+    }
+    const hardest = scheduler.scheduleEase(card, 1, 1000);
+    assert.equal(previous, hardest.dueAt - 1000);
+    assert.equal(previous, scheduler.intervalDays(hardest.stability) * scheduler.day);
+    assert.notEqual(previous, 10 * 60 * 1000);
+  }
+});
+
 test("releasing the playlist rating slider saves the rating and continues the queue", () => {
   const document = listDocument();
   const parent = document.createElement("section");
@@ -752,8 +775,10 @@ test("unsaved solved puzzles show add and next buttons, then only the slider aft
   api.renderPuzzleToolbar();
   assert.equal(toolbar.children.length, 1);
   const ratings = toolbar.children[0];
-  assert.equal(ratings.children.length, 3);
-  assert.deepEqual(Array.from(ratings.children.slice(0, 3), control => control.textContent), ["Einfach", "", "Schwer"]);
+  assert.equal(ratings.children.length, 4);
+  assert.deepEqual(Array.from(ratings.children.slice(0, 3), control => control.textContent), ["Selten", "", "Häufig"]);
+  assert.equal(ratings.children[3].className, "lfs-review-interval");
+  assert.match(ratings.children[3].textContent, /^in .+$/);
   assert.equal(ratings.children[1].type, "range");
   assert.equal(ratings.children[1].min, "0");
   assert.equal(ratings.children[1].max, "1");
@@ -762,6 +787,35 @@ test("unsaved solved puzzles show add and next buttons, then only the slider aft
   assert.equal(ratings.children[1].style["--lfs-review-value"], "50%");
   assert.equal(ratings.children[1].style["--lfs-review-thumb-image"], 'url("system_rund/bq.svg")');
   assert.equal(ratings.querySelector('[data-action="menu-save"]'), null);
+});
+
+test("frequency slider shows no time without the interval setting", () => {
+  const document = listDocument();
+  const parent = document.createElement("section");
+  document.querySelector = selector => selector === ".puzzle__session" ? parent
+    : selector === ".puzzle__feedback.after" ? {} : {};
+  const { api } = loadList("puzzle-playlist.js", `
+    renderPuzzleToolbar,
+    setup: value => {
+      playlist = normalizePlaylist(value);
+      showRatingInterval = false;
+      render = () => {};
+      puzzleId = () => "Abc12";
+    },
+    getToolbar: () => puzzleToolbar
+  `, { document });
+  api.setup({ items: [{ id: "Abc12" }] });
+  api.renderPuzzleToolbar();
+  const ratings = api.getToolbar().children[0];
+  assert.equal(ratings.children.length, 3);
+  assert.deepEqual(Array.from(ratings.children, control => control.textContent), ["Selten", "", "Häufig"]);
+});
+
+test("frequency slider interval defaults to visible when its setting is not stored", () => {
+  const { api } = loadList("puzzle-playlist.js", "normalizeRatingIntervalSetting");
+  assert.equal(api.normalizeRatingIntervalSetting({}), true);
+  assert.equal(api.normalizeRatingIntervalSetting({ showPuzzleRatingInterval: true }), true);
+  assert.equal(api.normalizeRatingIntervalSetting({ showPuzzleRatingInterval: false }), false);
 });
 
 test("solved blunder exercises show the same easy-to-again rating slider", () => {

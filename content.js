@@ -206,6 +206,8 @@
   let zenToggle;
   let boardLayout;
   let zenBoard;
+  let autoZenPageKey = null;
+  let autoZenPath = globalThis.location?.pathname ?? "";
   let zenOrientationObserver;
   let zenOrientationBoard;
   let zenResizeObserver;
@@ -500,6 +502,23 @@
     for (const [key, { label, parentKey }] of analysisRows) label.hidden = Boolean(parentKey) && !settings[parentKey];
   }
 
+  function autoEnableZenForSession(board) {
+    const path = globalThis.location?.pathname ?? "";
+    if (path !== autoZenPath) {
+      autoZenPath = path;
+      autoZenPageKey = null;
+    }
+    const type = /^\/training(?:\/|$)/i.test(path) ? "puzzle"
+      : board?.closest(".round__app, .bot-game") ? "game"
+        : board?.closest(".puzzle") ? "puzzle"
+          : /^\/(?:game\/)?[a-zA-Z0-9]{8,12}\/?$/.test(path) ? "game" : null;
+    if (!type || !zenBoard || !settings.enabled || !settings.autoZenOnSessionStart) return;
+    const pageKey = `${type}:${path}`;
+    if (pageKey === autoZenPageKey) return;
+    autoZenPageKey = pageKey;
+    if (!restorePlaylistZenMode && !restoreZenRound) setZenMode(true);
+  }
+
   function syncBoardLayout() {
     if (!settings.enabled) {
       document.documentElement.removeAttribute("data-lfs-zen-mode");
@@ -581,6 +600,7 @@
     }
     boardLayout = layout;
     zenBoard = nextZenBoard;
+    autoEnableZenForSession(board);
     observeZenBoardOrientation(zenBoard);
     observeZenBoardSize(zenBoard, board);
     syncBoardSizeCap(board);

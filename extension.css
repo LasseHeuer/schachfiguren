@@ -703,12 +703,24 @@ main.lobby:has(> .lfs-playlist-page) {
   width: 100%;
   box-sizing: border-box;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto;
+  grid-template-rows: auto auto auto;
   align-items: center;
   gap: 0.1rem 0;
   padding: 0.35rem 0;
   border: 0;
   background: transparent;
+}
+
+.lfs-review-interval {
+  grid-column: 1;
+  grid-row: 3;
+  z-index: 1;
+  justify-self: center;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--c-font, oklch(0.321092509068037 0.000000011968401 89.875562741511));
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .lfs-review-label {
