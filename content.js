@@ -240,6 +240,9 @@
   let boardSizeCapBoard;
   let boardSizeCap = restoredBoardSizeCap;
   let boardSizeCapWrappers = new Set();
+  let lastLayoutPath = globalThis.location?.pathname ?? "";
+  let fullscreenTransitioning = false;
+  let viewportSettleTimer;
   let pvPreviewFrame;
   let pvAnimationPositionFrame;
   let pvAnimationInProgress = false;
@@ -306,6 +309,11 @@
 
     let capturedBoardSizeCap = false;
     if (!keepSize || !boardSizeCap) {
+      // No new capture while a fullscreen switch is still settling: the
+      // rect can be the transient transition size. Letting it become the
+      // locked reference would permanently freeze a too-large or too-small
+      // board for later games.
+      if (fullscreenWindow && fullscreenTransitioning) return;
       const wrapperRect = wrapper.getBoundingClientRect();
       const boardRect = board.getBoundingClientRect();
       if (!wrapperRect.width || !wrapperRect.height || !boardRect.width || !boardRect.height) return;
@@ -337,7 +345,7 @@
       else candidateWrapper.removeAttribute("data-lfs-board-size-fixed");
     }
     boardSizeCapWrappers = wrappers;
-    if (!boardSizeCap.boardWidth || !boardSizeCap.boardHeight) {
+    if ((!boardSizeCap.boardWidth || !boardSizeCap.boardHeight) && !(fullscreenWindow && fullscreenTransitioning)) {
       const boardRect = board.getBoundingClientRect();
       if (boardRect.width && boardRect.height) {
         boardSizeCap.boardWidth = boardRect.width;
@@ -593,6 +601,19 @@
       zenBoard.style.getPropertyValue("--lfs-zen-offset-x"),
       zenBoard.style.getPropertyValue("--lfs-zen-offset-y")
     ] : null;
+    // Lichess is an SPA: the content script (and its Maps) survive navigation
+    // to the next game. Clock maxima/progress and the zen offset belong to
+    // one game only; keeping them lets timeline length and board centering
+    // drift from game to game.
+    const currentPath = globalThis.location?.pathname ?? "";
+    const newGamePage = zenBoard && currentPath !== lastLayoutPath;
+    if (currentPath !== lastLayoutPath) lastLayoutPath = currentPath;
+    if (newGamePage) {
+      zenClockMaxTimes.clear();
+      zenClockProgress.clear();
+      globalThis.sessionStorage?.removeItem(zenOffsetStorageKey);
+      clearZenOffset(zenBoard);
+    }
     if (boardLayout && boardLayout !== layout) boardLayout.removeAttribute("data-lfs-board-layout");
     if (zenBoard && zenBoardChanged) {
       zenBoard.removeAttribute("data-lfs-zen-board");
@@ -610,7 +631,7 @@
       zenToggle?.setAttribute("aria-pressed", "true");
       zenToggle?.setAttribute("aria-label", "Zenmodus deaktivieren");
     }
-    if (zenBoardChanged && zenBoard && previousZenOffset && document.documentElement.hasAttribute("data-lfs-zen-mode")) {
+    if (!newGamePage && zenBoardChanged && zenBoard && previousZenOffset && document.documentElement.hasAttribute("data-lfs-zen-mode")) {
       if (previousZenOffset[0]) zenBoard.style.setProperty("--lfs-zen-offset-x", previousZenOffset[0]);
       if (previousZenOffset[1]) zenBoard.style.setProperty("--lfs-zen-offset-y", previousZenOffset[1]);
     } else if (restorePlaylistZenMode && zenBoard && restoredZenOffset && document.documentElement.hasAttribute("data-lfs-zen-mode")) {
@@ -871,13 +892,14 @@
       || nextRect.some((value, index) => Math.abs(value - boardAnchoredElementsRect[index]) >= 0.1);
     boardAnchoredElementsRect = nextRect;
     const scale = boardSizeCap?.boardWidth && boardSizeCap.boardHeight
-      ? Math.min(1, rect.width / boardSizeCap.boardWidth, rect.height / boardSizeCap.boardHeight)
+      ? Math.min(rect.width / boardSizeCap.boardWidth, rect.height / boardSizeCap.boardHeight)
       : 1;
     const scaleValue = String(Math.round(scale * 1e6) / 1e6);
     const scaleChanged = root.style.getPropertyValue("--lfs-board-ui-scale") !== scaleValue;
     if (scaleChanged) {
       root.style.setProperty("--lfs-board-ui-scale", scaleValue);
       if (root.hasAttribute("data-lfs-zen-mode")) scheduleZenSideUpdate();
+      scheduleZenClockUpdate();
     }
     if (!choice || zenBoard.contains(choice)) {
       const promotionChanged = clearBoardAnchoredPromotion(choice);
@@ -2225,6 +2247,15 @@
     const fullscreenWindow = isFullscreenWindow();
     const fullscreenChanged = fullscreenWindow !== boardSizeCapWasFullscreen;
     boardSizeCapWasFullscreen = fullscreenWindow;
+    if (fullscreenChanged) {
+      fullscreenTransitioning = true;
+      clearTimeout(viewportSettleTimer);
+      viewportSettleTimer = setTimeout(() => {
+        fullscreenTransitioning = false;
+        syncBoardSizeCap();
+        persistBoardSizeCap();
+      }, 150);
+    }
     syncBoardSizeCap();
     if (fullscreenChanged) persistBoardSizeCap();
     scheduleBoardAnchoredElements();
