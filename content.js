@@ -498,13 +498,15 @@
       document.documentElement.append(zenToggle, analysisToolbar);
     }
 
-    const autoDisabled = isAnalysisAutoDisabled();
-    analysisEnabledInput.checked = settings.analysisEnabled && !autoDisabled;
-    analysisEnabledInput.disabled = autoDisabled;
-    analysisEnabledInput.title = autoDisabled ? "Automatisch deaktiviert (Spiel gegen anderen Spieler)" : "";
+    if (isAnalysisAutoDisabled()) {
+      analysisToolbar.remove();
+      return;
+    }
+    if (!analysisToolbar.isConnected) document.documentElement.append(analysisToolbar);
+
+    analysisEnabledInput.checked = settings.analysisEnabled;
     for (const [key, input] of analysisInputs) {
       input.checked = settings[key];
-      input.disabled = autoDisabled;
     }
 
     for (const [key, { label, parentKey }] of analysisRows) label.hidden = Boolean(parentKey) && !settings[parentKey];
@@ -1418,22 +1420,26 @@
     if (typeof document.querySelector !== "function" || typeof document.querySelectorAll !== "function") return false;
     if (document.querySelector(".bot-game, .bot-game__board")) return false;
     if (!document.querySelector(".round__app")) return false;
-    // Beendetes Spiel: Ergebnis oder Rematch aktivieren die Analyse wieder.
+    // Beendete Spiele erlauben die Analyse wieder.
     if (document.querySelector(".rcontrols .rematch, .game__meta__result, .round__app .game-over")) return false;
-    // Nur laufende Spiele zeigen Aufgeben/Abbrechen-Steuerung.
+    // Laufende Spiele zeigen Aufgabe-/Abbruch-Steuerung.
     if (!document.querySelector(".round__app .resign, .round__app .abort, .round__app .act-confirm")) return false;
     return ![...document.querySelectorAll(".round__app .player")].some(player =>
       player.classList.contains("bot") || player.querySelector(".bot, [data-bot]"));
   }
 
   function isAnalysisAutoDisabled() {
-    return Boolean(settings.analysisAutoDisableVsHumans && isHumanGame());
+    return isHumanGame();
   }
 
   let lastAnalysisAutoDisabled = false;
 
+  function getMovePreviewSettings() {
+    return lastAnalysisAutoDisabled ? { ...settings, userArrowMode: "normal" } : settings;
+  }
+
   function hasPvAnimationAnalysis() {
-    return settings.enabled && settings.analysisEnabled && (
+    return settings.enabled && settings.analysisEnabled && !isAnalysisAutoDisabled() && (
       settings.kingMovementFieldsEnabled || settings.selectedPieceWedgeEnabled
       || settings.threatenedPieceOutlineEnabled || settings.pinnedPieceOutlineEnabled
       || settings.defenseCirclesEnabled || settings.threatCenterOutlineEnabled
@@ -1465,6 +1471,10 @@
   }
 
   function previewPvMove(slider, index, moves = [...(slider._lfsPvRow?.querySelectorAll(":scope > .pv-san") ?? [])]) {
+    if (isAnalysisAutoDisabled()) {
+      clearPvPreview();
+      return;
+    }
     const row = slider._lfsPvRow;
     const move = moves[index];
     if (!move) return;
@@ -1516,12 +1526,17 @@
   }
 
   function beginPvSliderHover(slider, event) {
-    if (event.pointerType === "touch") return;
+    if (event.pointerType === "touch" || isAnalysisAutoDisabled()) return;
     pvHoveredSlider = slider;
     previewPvMoveAtPointer(slider, event.clientX);
   }
 
   function handlePvSliderPointerMove(event) {
+    if (isAnalysisAutoDisabled()) {
+      pvHoveredSlider = null;
+      clearPvPreview();
+      return;
+    }
     if (event.pointerType === "touch") return;
     const targetSlider = event.target?.closest?.('.pv_box[data-lfs-pv-sliders] input[type="range"]');
     if (targetSlider) pvHoveredSlider = targetSlider;
@@ -1722,7 +1737,7 @@
   }
 
   function syncPvPreview() {
-    if (!settings.enabled) {
+    if (!settings.enabled || isAnalysisAutoDisabled()) {
       for (const box of document.querySelectorAll(".pv_box[data-lfs-pv-sliders]")) {
         box.removeAttribute("data-lfs-pv-sliders");
         box.style.removeProperty("--lfs-pv-slider-area-height");
@@ -1964,6 +1979,7 @@
   function apply(root) {
     if (!root) return;
 
+    lastAnalysisAutoDisabled = isAnalysisAutoDisabled();
     root.toggleAttribute("data-lfs-disabled", !settings.enabled);
     root.toggleAttribute("data-lfs-hide-elo", settings.enabled && settings.hideEloRatings);
     if (!settings.enabled) {
@@ -1978,7 +1994,7 @@
       globalThis.LichessPieceBounce?.update(settings);
       globalThis.LichessMoveAnimation?.update(settings);
       globalThis.LichessSelectedPieceWedge?.update({ ...settings, selectedPieceWedgeEnabled: false });
-      globalThis.LichessMovePreview?.update(settings);
+      globalThis.LichessMovePreview?.update(getMovePreviewSettings());
       globalThis.LichessAutoThankMessage?.update(settings);
       globalThis.LichessEloHide?.update(settings);
       globalThis.LichessZenNextOpponent?.update(settings);
@@ -2011,7 +2027,6 @@
     const boardShapePercent = settings.boardFieldShape === "round" ? settings.boardRoundPercent : settings.boardBevelPercent;
     root.toggleAttribute("data-lfs-board-bevel", settings.boardBevelEnabled && boardShapePercent > 0);
     root.toggleAttribute("data-lfs-rund-comic", settings.pieceSet === "rund_comic");
-    lastAnalysisAutoDisabled = isAnalysisAutoDisabled();
     const analysisSettings = settings.analysisEnabled && !lastAnalysisAutoDisabled ? settings : {
       ...settings,
       threatColoringEnabled: false,
@@ -2101,7 +2116,7 @@
       root.style.setProperty(`--lfs-piece-${piece}`, `url("${chrome.runtime.getURL(asset)}")`);
     }
 
-    globalThis.LichessMovePreview?.update(settings);
+    globalThis.LichessMovePreview?.update(getMovePreviewSettings());
     root.toggleAttribute("data-lfs-ready", true);
     syncAnalysisToolbar();
     syncBoardLayout();
@@ -2420,8 +2435,8 @@
       if (zenMode) scheduleZenCenter();
       else syncNormalRoundLayout();
       scheduleZenClockUpdate();
-      if (isAnalysisAutoDisabled() !== lastAnalysisAutoDisabled) apply(document.documentElement);
     }
+    if (isAnalysisAutoDisabled() !== lastAnalysisAutoDisabled) apply(document.documentElement);
     if (records.some(isZenClockMutation)) scheduleZenClockUpdate();
     if (zenMode) {
       if (records.some(isZenMaterialMutation)) {

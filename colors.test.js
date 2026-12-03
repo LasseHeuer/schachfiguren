@@ -1746,6 +1746,7 @@ test("candidate preview prepares analysis before switching boards and retains pi
   const context = vm.createContext({
     document, Element,
     settings: { enabled: true, disableAnimations: false, moveAnimationDuration: 200, moveAnimationCurve: [0, 0, 1, -90] },
+    isAnalysisAutoDisabled: () => false,
     pvPreview: null, pvPreviewBoard: null, pvPreviewSlider: slider, pvPreviewFen: box.dataset.fen,
     pvPreviewSourceIndex: -1, pvPreviewSourceSlider: null, pvPreviewSourceRow: null,
     pvPreviewSourceFen: null, pvPreviewSourceOrientation: null, pvPreviewStepDuration: undefined,
@@ -1808,6 +1809,7 @@ test("candidate slider follows the pointer across overlapping rows", () => {
   const thirdSliderTarget = { closest: () => thirdSlider };
   const context = vm.createContext({
     settings: { pvSliderHoverThresholdPx: 0 },
+    isAnalysisAutoDisabled: () => false,
     pvHoveredSlider: slider,
     previewedX: [],
     cleared: false
@@ -1857,6 +1859,7 @@ test("candidate preview overlays update only after all animations settle", () =>
   const events = [];
   const context = vm.createContext({
     settings: { enabled: true, analysisEnabled: true, kingMovementFieldsEnabled: true },
+    isAnalysisAutoDisabled: () => false,
     pvPreview: board,
     pvAnimationPositionFrame: 0,
     pvAnimationInProgress: false,
@@ -4169,6 +4172,84 @@ test("a shortcut toggles the analysis display and ignores text inputs and auto-d
   assert.deepEqual(toggles, [false, true]);
   assert.equal(ignored.prevented, false);
   assert.equal(ignored.stopped, false);
+});
+
+test("analysis is unconditionally disabled in human games and its popup override is removed", () => {
+  const vm = require("node:vm");
+  const { readFileSync } = require("node:fs");
+  const { join } = require("node:path");
+  const source = readFileSync(join(__dirname, "content.js"), "utf8");
+  const isHumanGame = source.match(/function isHumanGame\(\) \{[\s\S]*?\n  \}/)?.[0];
+  const analysisGuard = source.match(/function isAnalysisAutoDisabled\(\) \{[\s\S]*?\n  \}/)?.[0];
+  assert.ok(isHumanGame && analysisGuard, "the human-game analysis guard is present");
+
+  const state = { round: true, finished: false, liveControls: true, botGame: false, botPlayer: false };
+  const context = vm.createContext({
+    settings: { analysisAutoDisableVsHumans: false },
+    document: {
+      querySelector(selector) {
+        if (selector === ".bot-game, .bot-game__board") return state.botGame ? {} : null;
+        if (selector === ".round__app") return state.round ? {} : null;
+        if (selector === ".rcontrols .rematch, .game__meta__result, .round__app .game-over") return state.finished ? {} : null;
+        if (selector === ".round__app .resign, .round__app .abort, .round__app .act-confirm") return state.liveControls ? {} : null;
+        return null;
+      },
+      querySelectorAll() {
+        return state.botPlayer ? [{ classList: { contains: name => name === "bot" }, querySelector: () => null }] : [];
+      },
+    },
+  });
+  vm.runInContext(`${isHumanGame}\n${analysisGuard}\nglobalThis.isAnalysisAutoDisabled = isAnalysisAutoDisabled;`, context);
+
+  assert.equal(context.isAnalysisAutoDisabled(), true, "the old false setting cannot enable analysis in a live human game");
+  state.finished = true;
+  assert.equal(context.isAnalysisAutoDisabled(), false, "finished human games allow analysis again");
+  state.finished = false;
+  state.botGame = true;
+  assert.equal(context.isAnalysisAutoDisabled(), false, "bot games are not classified as human games");
+  state.botGame = false;
+  state.botPlayer = true;
+  assert.equal(context.isAnalysisAutoDisabled(), false, "games against bot accounts are not classified as human games");
+
+  const movePreviewSettings = source.match(/function getMovePreviewSettings\(\) \{[\s\S]*?\n  \}/)?.[0];
+  assert.ok(movePreviewSettings, "move preview settings are gated separately");
+  const previewContext = vm.createContext({
+    settings: { userArrowMode: "rightClickPreview" },
+    lastAnalysisAutoDisabled: true,
+  });
+  vm.runInContext(`${movePreviewSettings}\nglobalThis.get = getMovePreviewSettings;`, previewContext);
+  assert.equal(previewContext.get().userArrowMode, "normal", "move previews are disabled during human games");
+  previewContext.lastAnalysisAutoDisabled = false;
+  assert.equal(previewContext.get().userArrowMode, "rightClickPreview", "move preview settings return after the game");
+
+  const popup = readFileSync(join(__dirname, "popup.html"), "utf8");
+  assert.doesNotMatch(popup, /data-setting="analysisAutoDisableVsHumans"/);
+  assert.equal(Object.hasOwn(globalThis.LichessSettings.defaults, "analysisAutoDisableVsHumans"), false);
+
+  const toolbarSync = source.match(/function syncAnalysisToolbar\(\) \{[\s\S]*?\n  \}/)?.[0];
+  assert.ok(toolbarSync, "the lower analysis toolbar sync is present");
+  const attached = [];
+  let humanGame = true;
+  const toolbar = { isConnected: true, remove() { this.isConnected = false; } };
+  let zenRemoved = false;
+  const toolbarContext = vm.createContext({
+    settings: { enabled: true, analysisEnabled: true },
+    isAnalysisAutoDisabled: () => humanGame,
+    analysisToolbar: toolbar,
+    zenToggle: { remove() { zenRemoved = true; } },
+    analysisEnabledInput: { checked: false },
+    analysisInputs: new Map(),
+    analysisRows: new Map(),
+    document: { documentElement: { append(element) { attached.push(element); element.isConnected = true; } } },
+  });
+  vm.runInContext(`${toolbarSync}\nglobalThis.sync = syncAnalysisToolbar;`, toolbarContext);
+  toolbarContext.sync();
+  assert.equal(toolbar.isConnected, false, "the lower analysis menu is removed during a live human game");
+  assert.equal(zenRemoved, false, "the Zen button stays visible during a live human game");
+  humanGame = false;
+  toolbarContext.sync();
+  assert.equal(attached.includes(toolbar), true, "the analysis menu returns after the game");
+  assert.equal(zenRemoved, false, "restoring the analysis menu does not replace the Zen button");
 });
 
 test("zen layout observer recenters on class-only puzzle layout changes", () => {
