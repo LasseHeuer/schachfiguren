@@ -3,8 +3,13 @@
   "name": "Lichess Figurensets",
   "version": "1.0.0",
   "description": "Figurensets, Brettfarben und weitere Lichess-Anpassungen mit zentralen Einstellungen.",
-  "permissions": ["storage", "downloads", "clipboardWrite", "unlimitedStorage", "offscreen"],
+  "permissions": ["storage", "downloads", "clipboardWrite", "offscreen"],
   "host_permissions": ["https://lichess.org/*"],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
+  "cross_origin_embedder_policy": { "value": "require-corp" },
+  "cross_origin_opener_policy": { "value": "same-origin" },
   "icons": {
     "128": "extension-icon.png"
   },
@@ -34,6 +39,8 @@
   "web_accessible_resources": [
     {
       "resources": [
+        "maia-game.html",
+        "dist/maia-board.js",
         "system_pixel/*.svg",
         "system_eckig/*.svg",
         "system_rund/*.svg",

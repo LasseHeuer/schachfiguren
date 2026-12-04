@@ -19,6 +19,19 @@
   let playlist = { items: [], activeQueue: [], activeIndex: null, activeStartedAt: null };
   let homePanel;
   let homeSide;
+  let maiaHomeButton;
+  let maiaDialog;
+  let maiaFrame;
+  let maiaPage;
+  let maiaBoard;
+  let maiaTable;
+  let maiaLobby;
+  let maiaMessageListenerInstalled = false;
+  const maiaThemeProperties = [
+    "--c-bg-page", "--c-bg", "--c-bg-box", "--c-bg-high", "--c-bg-low", "--c-bg-mid", "--c-bg-opaque", "--c-bg-zebra",
+    "--c-font", "--c-font-dim", "--c-font-clear", "--c-border", "--c-primary", "--c-primary-over", "--c-secondary", "--c-secondary-dim", "--c-bad", "--c-page-mask",
+    "--lfs-button-background-active", "--lfs-board-light-active", "--lfs-board-dark-active", "--lfs-board-gap-active", "--lfs-selected-square-color", "--lfs-check-square-color",
+  ];
   let playlistPage;
   let playlistPageLobby;
   let puzzleToolbar;
@@ -252,6 +265,7 @@
     }
 
     restorePlaylistPage();
+    if (lobby) syncMaiaHomeButton(lobby);
     const side = lobby?.querySelector(".lobby__side") ?? null;
     if (side !== homeSide) {
       restoreHomeSide();
@@ -486,6 +500,244 @@
     );
     updateHomeTimeline(now);
     startHomeTick();
+  }
+
+  function syncMaiaHomeButton(lobby) {
+    const computerButton = lobby.querySelector(".lobby__start__button--ai");
+    if (!computerButton?.parentElement) {
+      maiaHomeButton?.remove();
+      maiaHomeButton = null;
+      return;
+    }
+    if (!maiaHomeButton) {
+      maiaHomeButton = document.createElement("button");
+      maiaHomeButton.type = "button";
+      maiaHomeButton.className = computerButton.className
+        .replace("lobby__start__button--ai", "")
+        .trim() + " lfs-maia-home-button";
+      maiaHomeButton.textContent = "Lokal gegen Maia spielen";
+      maiaHomeButton.setAttribute("aria-label", "Lokales Spiel gegen Maia öffnen");
+      maiaHomeButton.addEventListener("click", openMaiaGame);
+    }
+    if (maiaHomeButton.parentElement !== computerButton.parentElement || maiaHomeButton.previousElementSibling !== computerButton) {
+      computerButton.parentElement.insertBefore(maiaHomeButton, computerButton.nextSibling);
+    }
+  }
+
+  function openMaiaGame() {
+    if (!maiaDialog) {
+      maiaDialog = document.createElement("dialog");
+      maiaDialog.className = "game-setup-dialog lfs-maia-game-dialog";
+      maiaDialog.setAttribute("aria-label", "Lokales Spiel gegen Maia");
+      const closeButton = document.createElement("button");
+      closeButton.className = "close-button";
+      closeButton.type = "button";
+      closeButton.textContent = "×";
+      closeButton.setAttribute("aria-label", "Dialog schließen");
+      closeButton.addEventListener("click", closeMaiaGame);
+      maiaFrame = document.createElement("iframe");
+      maiaFrame.className = "lfs-maia-game-frame";
+      maiaFrame.title = "Lokales Spiel gegen Maia";
+      maiaFrame.src = chrome.runtime.getURL("maia-game.html");
+      maiaFrame.addEventListener("load", () => {
+        maiaFrame.dataset.maiaLoaded = "true";
+        sendMaiaTheme();
+      });
+      maiaDialog.append(closeButton);
+      maiaDialog.append(maiaFrame);
+      maiaDialog.addEventListener("click", event => {
+        if (event.target === maiaDialog) maiaDialog.close();
+      });
+      document.body.append(maiaDialog);
+      if (!maiaMessageListenerInstalled) {
+        window.addEventListener("message", handleMaiaMessage);
+        maiaMessageListenerInstalled = true;
+      }
+    }
+    if (!maiaDialog.open) maiaDialog.showModal();
+    if (maiaFrame.dataset.maiaLoaded === "true") sendMaiaTheme();
+  }
+
+  function sendMaiaTheme() {
+    const themedElement = document.querySelector("main.lobby") ?? document.body;
+    const computedStyle = window.getComputedStyle(themedElement);
+    const variables = Object.fromEntries(maiaThemeProperties
+      .map(name => [name, computedStyle.getPropertyValue(name).trim()])
+      .filter(([, value]) => value));
+    maiaFrame.contentWindow.postMessage({
+      type: "lfs-maia-theme",
+      light: document.documentElement.classList.contains("light"),
+      fontFamily: computedStyle.fontFamily,
+      variables,
+    }, chrome.runtime.getURL("").replace(/\/$/, ""));
+  }
+
+  function handleMaiaMessage(event) {
+    if (event.source !== maiaFrame?.contentWindow || event.origin !== extensionOrigin()) return;
+    if (event.data?.type === "lfs-maia-board-state") maiaBoard?.update(event.data);
+    else if (event.data?.type === "lfs-maia-table" && maiaTable) {
+      const { status, moves, resign, promotion, choices, ply, pgn, undo } = event.data;
+      const button = (label, action, index) => {
+        const element = document.createElement("button");
+        element.type = "button";
+        element.className = "button button-metal";
+        element.textContent = label;
+        element.onclick = () => maiaFrame.contentWindow.postMessage({ type: "lfs-maia-table-action", action, index }, extensionOrigin());
+        return element;
+      };
+      const list = document.createElement("rmoves");
+      for (const [index, san] of moves.entries()) {
+        if (index % 2 === 0) {
+          const number = document.createElement("index");
+          number.textContent = String(index / 2 + 1);
+          list.append(number);
+        }
+        const move = document.createElement("kwdb");
+        move.classList.toggle("active", ply === index + 1);
+        move.append(button(san, "view", index + 1));
+        list.append(move);
+      }
+      const info = document.createElement("p");
+      info.setAttribute("role", "status");
+      info.textContent = status;
+      const controls = document.createElement("div");
+      controls.className = "rcontrols";
+      controls.append(button("Spiel-Erstellung", "back"));
+      controls.append(button("⏮", "view", 0), button("◀", "view", Math.max(0, ply - 1)),
+        button("▶", "view", Math.min(moves.length, ply + 1)), button("⏭", "view", moves.length));
+      if (typeof pgn === "string") {
+        const analyse = button("Auf Lichess analysieren", "");
+        analyse.onclick = async () => {
+          if (!window.confirm("Der Lichess-Import ist öffentlich. PGN kopieren und das Importformular öffnen? Dort kannst du die Computeranalyse anfordern.")) return;
+          try {
+            await navigator.clipboard.writeText(pgn);
+          } catch {
+            info.textContent = "Das PGN konnte nicht in die Zwischenablage kopiert werden.";
+            return;
+          }
+          window.location.assign("https://lichess.org/paste");
+        };
+        controls.append(analyse);
+      }
+      if (undo) controls.append(button("Rücknahme", "undo"));
+      if (resign) {
+        const resignButton = button("", "resign");
+        resignButton.classList.add("resign", "fbt");
+        resignButton.setAttribute("data-icon", "⚑");
+        resignButton.setAttribute("aria-label", "Aufgeben");
+        resignButton.title = "Aufgeben";
+        resignButton.onclick = () => {
+          const confirm = button("Aufgeben bestätigen", "resign");
+          confirm.classList.add("act-confirm");
+          resignButton.replaceWith(confirm);
+          confirm.after(button("Abbrechen", "view", ply));
+          confirm.focus();
+        };
+        controls.append(resignButton);
+      }
+      promotion.forEach((label, index) => controls.append(button(label, "promotion", index)));
+      choices.forEach((label, index) => controls.append(button(label, "move", index)));
+      const hadFocus = maiaTable.contains(document.activeElement);
+      maiaTable.tabIndex = -1;
+      maiaTable.replaceChildren(info, list, controls);
+      if (hadFocus) maiaTable.focus({ preventScroll: true });
+      maiaTable.onkeydown = event => {
+        if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+        event.preventDefault();
+        maiaFrame.contentWindow.postMessage({ type: "lfs-maia-table-action", action: "view",
+          index: Math.max(0, Math.min(moves.length, ply + (event.key === "ArrowLeft" ? -1 : 1))) }, extensionOrigin());
+      };
+      const active = list.querySelector(".active");
+      list.scrollTop = active ? active.offsetTop - list.offsetTop - list.clientHeight / 2 : 0;
+      maiaFrame.hidden = true;
+    } else if (event.data?.type === "lfs-maia-sound") {
+      window.postMessage({ channel: "lfs-maia-move-sound", san: event.data.san }, location.origin);
+    }
+    else if (event.data?.type === "lfs-maia-game-started") showMaiaGamePage();
+    else if (event.data?.type === "lfs-maia-setup") {
+      restoreMaiaGamePage();
+      maiaDialog.classList.remove("lfs-maia-game-dialog--playing");
+      if (!maiaDialog.open) maiaDialog.showModal();
+    } else if (event.data?.type === "lfs-maia-close") closeMaiaGame();
+  }
+
+  function showMaiaGamePage() {
+    const lobby = document.querySelector("main.lobby");
+    if (!lobby || typeof lobby.moveBefore !== "function") {
+      maiaDialog.classList.add("lfs-maia-game-dialog--playing");
+      return;
+    }
+    if (maiaDialog.open) maiaDialog.close();
+    maiaLobby = lobby;
+    maiaPage = document.createElement("section");
+    maiaPage.id = "lfs-maia-game-page";
+    maiaPage.className = "lfs-maia-game-page";
+    maiaPage.setAttribute("aria-label", "Lokale Partie gegen Maia");
+    for (const child of maiaLobby.children) child.setAttribute("data-lfs-maia-game-hidden", "");
+    maiaLobby.append(maiaPage);
+    // Moving a connected iframe with append() reloads its document.
+    maiaPage.moveBefore(maiaFrame, null);
+    const page = maiaPage;
+    const frame = maiaFrame;
+    if (!page.prepend) return;
+    const boardElement = document.createElement("div");
+    boardElement.className = "round__app__board main-board";
+    const ground = document.createElement("div");
+    boardElement.append(ground);
+    void import(chrome.runtime.getURL("dist/maia-board.js")).then(({ createBoard }) => {
+      if (maiaPage !== page) return;
+      const side = document.createElement("aside");
+      side.className = "round__side";
+      const app = document.createElement("div");
+      app.className = "round__app";
+      maiaTable = document.createElement("div");
+      maiaTable.className = "round__app__table";
+      frame.classList.add("round__app__table");
+      page.classList.add("round");
+      page.setAttribute("data-lfs-maia-layout-pending", "");
+      document.dispatchEvent(new Event("lfs-maia-round-layout"));
+      page.prepend(side, app);
+      app.append(boardElement, maiaTable);
+      app.moveBefore(frame, null);
+      window.scrollTo({ top: 0, behavior: "instant" });
+      maiaBoard = createBoard(ground, (from, to) => {
+        frame.contentWindow.postMessage({ type: "lfs-maia-board-move", from, to }, extensionOrigin());
+      });
+      frame.contentWindow.postMessage({ type: "lfs-maia-board-ready" }, extensionOrigin());
+    }).catch(error => {
+      boardElement.remove();
+      console.error("Maia Chessground:", error);
+    });
+  }
+
+  function extensionOrigin() {
+    return chrome.runtime.getURL("").replace(/\/$/, "");
+  }
+
+  function restoreMaiaGamePage() {
+    maiaBoard?.destroy();
+    maiaBoard = null;
+    maiaTable = null;
+    if (maiaPage) {
+      maiaFrame.classList.remove("round__app__table");
+      maiaFrame.hidden = false;
+      maiaDialog.moveBefore(maiaFrame, null);
+    }
+    maiaPage?.remove();
+    if (maiaPage) document.dispatchEvent(new Event("lfs-maia-round-layout-end"));
+    maiaPage = null;
+    maiaLobby?.querySelectorAll("[data-lfs-maia-game-hidden]").forEach(element => {
+      element.removeAttribute("data-lfs-maia-game-hidden");
+    });
+    maiaLobby = null;
+  }
+
+  function closeMaiaGame() {
+    restoreMaiaGamePage();
+    if (maiaDialog?.open) maiaDialog.close();
+    maiaDialog?.remove();
+    maiaDialog = null;
+    maiaFrame = null;
   }
 
   function renderPlaylistPage() {

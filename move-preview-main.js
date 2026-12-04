@@ -1,4 +1,29 @@
 (() => {
+  let maiaLayout;
+  document.addEventListener("lfs-maia-round-layout", () => {
+    if (maiaLayout) return;
+    const controller = maiaLayout = new AbortController();
+    void window.site?.asset?.loadCssPath?.("round")?.catch(error => console.error("Maia round CSS:", error));
+    const page = document.querySelector(".lfs-maia-game-page");
+    void (async () => {
+      if (!getComputedStyle(document.body).getPropertyValue("---zoom").trim()) {
+        const response = await fetch("/analysis", { signal: controller.signal });
+        if (!response.ok) throw new Error(`Lichess board preferences: ${response.status}`);
+        const analysis = new DOMParser().parseFromString(await response.text(), "text/html");
+        const zoom = analysis.body.style.getPropertyValue("---zoom").trim();
+        if (!controller.signal.aborted && /^\d{1,3}$/.test(zoom)) document.body.style.setProperty("---zoom", zoom);
+      }
+    })().catch(error => {
+      if (!controller.signal.aborted) console.error("Maia board zoom:", error);
+    }).finally(() => {
+      if (!controller.signal.aborted) page?.removeAttribute("data-lfs-maia-layout-pending");
+    });
+  });
+  document.addEventListener("lfs-maia-round-layout-end", () => {
+    maiaLayout?.abort();
+    maiaLayout = undefined;
+    window.site?.asset?.removeCssPath?.("round");
+  });
   const channel = "lfs-move-preview-fen";
   let scheduled = false;
   let subscribedEvents = null;

@@ -571,7 +571,8 @@
       return;
     }
     const board = findMainBoard();
-    const layout = board?.closest(".puzzle, .analyse, .round__app, .bot-game, .study__main, main") ?? null;
+    const layout = board?.closest(".lfs-maia-game-page.round")
+      ?? board?.closest(".puzzle, .analyse, .round__app, .bot-game, .study__main, main") ?? null;
     const nextZenBoard = [
       board?.closest(".round__app__board"),
       board?.closest(".puzzle__board"),

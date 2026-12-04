@@ -551,15 +551,143 @@ test("home playlist button shows the number of new and due puzzles", () => {
       homePanel ??= document.createElement("section");
     },
     getPanel: () => homePanel
-  `, { document });
+  `, { document, window: { setInterval: () => 1 } });
   api.setup({ items: [{ id: "Abc12", state: "new" }] });
   api.renderHomePanel();
   const panel = api.getPanel();
-  assert.equal(panel.children[0].textContent, "Rätsel-Playlist (1)");
+  assert.match(panel.children[0].attributes["aria-label"], /^Rätsel-Playlist \(1\), Rad zoomen/);
 
   api.setup({ items: [{ id: "Abc12", state: "new" }, { id: "Def34", state: "review", dueAt: 1 }] });
   api.renderHomePanel();
-  assert.equal(panel.children[0].textContent, "Rätsel-Playlist (2)");
+  assert.match(panel.children[0].attributes["aria-label"], /^Rätsel-Playlist \(2\), Rad zoomen/);
+});
+
+test("Maia home button opens a local game dialog in the current Lichess tab", () => {
+  const created = [];
+  const themeMessages = [];
+  const body = {
+    children: [],
+    append(element) {
+      if (element.parentElement?.children) element.parentElement.children.splice(element.parentElement.children.indexOf(element), 1);
+      this.children.push(element);
+      element.parentElement = this;
+    },
+  };
+  const lobbyChild = {
+    attributes: {},
+    setAttribute(name, value) { this.attributes[name] = value; },
+    removeAttribute(name) { delete this.attributes[name]; },
+  };
+  const lobby = {
+    moveBefore() {},
+    children: [lobbyChild],
+    append(element) {
+      if (element.parentElement?.children) element.parentElement.children.splice(element.parentElement.children.indexOf(element), 1);
+      this.children.push(element);
+      element.parentElement = this;
+    },
+    querySelectorAll(selector) {
+      return selector === "[data-lfs-maia-game-hidden]" ? this.children.filter(child => child.attributes?.["data-lfs-maia-game-hidden"] !== undefined) : [];
+    },
+  };
+  const startArea = { insertBefore(button, sibling) {
+    button.parentElement = this;
+    button.previousElementSibling = computerButton;
+    button.nextSibling = sibling;
+  } };
+  const computerButton = {
+    className: "button button-metal lobby__start__button lobby__start__button--ai",
+    parentElement: startArea,
+    nextSibling: null,
+  };
+  const document = {
+    body,
+    dispatchEvent() {},
+    documentElement: { classList: { contains: () => false } },
+    querySelector: selector => selector === "main.lobby" ? lobby : null,
+    createElement(tag) {
+      const element = {
+        tag, attributes: {}, listeners: {}, children: [], open: false,
+        setAttribute(name, value) { this.attributes[name] = value; },
+        addEventListener(name, handler) { this.listeners[name] = handler; },
+        append(child) {
+          if (child.parentElement?.children) child.parentElement.children.splice(child.parentElement.children.indexOf(child), 1);
+          this.children.push(child);
+          child.parentElement = this;
+        },
+        remove() {
+          if (this.parentElement?.children) this.parentElement.children.splice(this.parentElement.children.indexOf(this), 1);
+          this.parentElement = null;
+        },
+        showModal() { this.open = true; },
+        moveBefore(child) { this.append(child); },
+        close() { this.open = false; },
+        classList: { add() {}, remove() {} },
+        dataset: {},
+      };
+      if (tag === "iframe") element.contentWindow = { postMessage: (...args) => themeMessages.push(args) };
+      created.push(element);
+      return element;
+    },
+  };
+  const windowListeners = {};
+  const { api } = loadList("puzzle-playlist.js", `
+    syncMaiaHomeButton,
+    sync: () => {
+      const lobby = { querySelector: selector => selector === ".lobby__start__button--ai" ? computerButton : null };
+      syncMaiaHomeButton(lobby);
+      return maiaHomeButton;
+    }
+  `, {
+    document,
+    computerButton,
+    Event,
+    window: {
+      addEventListener: (name, handler) => { windowListeners[name] = handler; },
+      getComputedStyle: () => ({
+        fontFamily: "Roboto, sans-serif",
+        getPropertyValue: name => name === "--c-bg-page" ? "#17202a" : "",
+      }),
+    },
+    chrome: { runtime: { getURL: path => `chrome-extension://test/${path}` } },
+  });
+  const button = api.sync();
+  assert.equal(button.parentElement, startArea);
+  assert.equal(button.previousElementSibling, computerButton);
+  assert.equal(button.className, "button button-metal lobby__start__button lfs-maia-home-button");
+  assert.equal(button.textContent, "Lokal gegen Maia spielen");
+  button.listeners.click();
+  const dialog = created.find(element => element.tag === "dialog");
+  const frame = created.find(element => element.tag === "iframe");
+  assert.equal(dialog.parentElement, body);
+  assert.equal(dialog.open, true);
+  assert.match(dialog.className, /game-setup-dialog/);
+  assert.equal(frame.src, "chrome-extension://test/maia-game.html");
+  frame.listeners.load();
+  assert.equal(themeMessages[0][0].type, "lfs-maia-theme");
+  assert.equal(themeMessages[0][0].variables["--c-bg-page"], "#17202a");
+  assert.equal(themeMessages[0][0].fontFamily, "Roboto, sans-serif");
+  assert.equal(themeMessages[0][1], "chrome-extension://test");
+  windowListeners.message({ source: {}, origin: "chrome-extension://test", data: { type: "lfs-maia-close" } });
+  assert.equal(dialog.open, true);
+  windowListeners.message({ source: frame.contentWindow, origin: "chrome-extension://test", data: { type: "lfs-maia-game-started" } });
+  const gamePage = created.find(element => element.tag === "section");
+  assert.equal(dialog.open, false);
+  assert.equal(gamePage.parentElement, lobby);
+  assert.equal(frame.parentElement, gamePage);
+  assert.equal(lobbyChild.attributes["data-lfs-maia-game-hidden"], "");
+  windowListeners.message({ source: frame.contentWindow, origin: "chrome-extension://test", data: { type: "lfs-maia-setup" } });
+  assert.equal(dialog.open, true);
+  assert.equal(frame.parentElement, dialog);
+  assert.equal(lobbyChild.attributes["data-lfs-maia-game-hidden"], undefined);
+  windowListeners.message({ source: frame.contentWindow, origin: "chrome-extension://test", data: { type: "lfs-maia-close" } });
+  assert.equal(dialog.open, false);
+  assert.equal(dialog.parentElement, null);
+  const pageSource = readFileSync(join(__dirname, "maia-game.html"), "utf8");
+  const colorsScriptIndex = pageSource.indexOf('<script src="colors.js">');
+  const settingsScriptIndex = pageSource.indexOf('<script src="settings.js">');
+  assert.ok(colorsScriptIndex >= 0 && settingsScriptIndex > colorsScriptIndex);
+  assert.match(pageSource, /class="button button-metal lobby__start__button lobby__start__button--ai maia-button maia-button-primary"/);
 });
 
 test("playlist click opens the list when all saved cards are scheduled for later", () => {

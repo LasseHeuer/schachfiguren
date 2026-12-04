@@ -1376,6 +1376,14 @@ test("endgame badges stay above the zen clock timelines", () => {
   assert.equal(badges, 2147483647, "the endgame badges keep the highest layer inside the board");
 });
 
+test("TV mini-game cards keep their native board layout", () => {
+  const { readFileSync } = require("node:fs");
+  const { join } = require("node:path");
+  const css = readFileSync(join(__dirname, "extension.css"), "utf8");
+  assert.match(css, /\.now-playing\s*>\s*a:not\(\.mini-game\)\s*\{\s*display:\s*flex/);
+  assert.doesNotMatch(css, /\.now-playing\s*>\s*a\s*\{\s*display:\s*flex/);
+});
+
 test("last-move outlines redraw after viewport and fullscreen changes", () => {
   const vm = require("node:vm");
   const { readFileSync } = require("node:fs");

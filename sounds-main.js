@@ -232,6 +232,8 @@
       soundSettings = event.data.settings && typeof event.data.settings === "object" ? event.data.settings : {};
       customFiles = { ...customFiles, ...(event.data.files && typeof event.data.files === "object" ? event.data.files : {}) };
       if (window.site?.sound) preloadPageTransitionSounds(window.site.sound);
+    } else if (event.data?.channel === "lfs-maia-move-sound" && typeof event.data.san === "string" && document.querySelector(".lfs-maia-game-page.round")) {
+      window.site?.sound?.move?.({ san: event.data.san });
     } else if (event.data?.channel === "lfs-sound-preview" && typeof event.data.name === "string") {
       const sound = window.site?.sound;
       if (!sound?.play) return;
