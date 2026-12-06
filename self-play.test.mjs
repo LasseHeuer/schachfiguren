@@ -1,34 +1,34 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chooseSelfPlayTurn, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, selfPlayContinuations, selfPlayLine, selfPlaySettings, startSelfPlay } from "./self-play.mjs";
+import { chooseSelfPlayTurn, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, selfPlayContinuations, selfPlayGameCount, selfPlayLine, selfPlaySettings, startSelfPlay } from "./self-play.mjs";
 
 function play(state, uci, now = 1000, nodeId = state.active.nodeId) {
   return playSelfPlayMove(state, state.active.gameId, nodeId, uci, now);
 }
 
-test("starts with ten games by default and visits all ten before returning to the first", () => {
+test("starts with ten games and prefers alternating colors once available", () => {
   const state = loadSelfPlay();
   assert.equal(state.settings.poolSize, 10);
   startSelfPlay(state, {}, 1000);
   assert.equal(state.games.length, 10);
-  for (let gameId = 1; gameId <= 10; gameId += 1) {
-    assert.deepEqual(state.active, { gameId, nodeId: 0 });
-    play(state, "e2e4");
-  }
+  assert.equal(state.settings.maxGames, 90);
+  play(state, "e2e4");
+  assert.deepEqual(state.active, { gameId: 2, nodeId: 0 });
+  play(state, "d2d4");
   assert.deepEqual(state.active, { gameId: 1, nodeId: 1 });
+  play(state, "e7e5");
+  assert.deepEqual(state.active, { gameId: 3, nodeId: 0 });
 });
 
-test("cycles A/B/C and both colors, then revisits an earlier position without replacing its existing line", () => {
+test("revisits an earlier position without replacing its existing line", () => {
   const state = loadSelfPlay();
   startSelfPlay(state, { poolSize: 3 }, 1000);
-  for (const [nodeId, uci, color] of [[0, "e2e4", "white"], [1, "e7e5", "black"], [2, "g1f3", "white"]]) {
-    for (const gameId of [1, 2, 3]) {
-      assert.deepEqual(state.active, { gameId, nodeId });
-      assert.equal(selfPlayLine(state.games[gameId - 1], nodeId).history.at(-1).position.turn, color);
-      play(state, uci);
-    }
+  for (const uci of ["e2e4", "e7e5", "g1f3"]) {
+    state.active = { gameId: 1, nodeId: state.games[0].nodes.length - 1 };
+    play(state, uci);
   }
-  assert.deepEqual(state.active, { gameId: 1, nodeId: 0 });
+  assert.equal(chooseSelfPlayTurn({ ...state, games: [state.games[0]], step: 10 }, 1000).nodeId, 0);
+  state.active = { gameId: 1, nodeId: 0 };
   play(state, "d2d4");
   const game = state.games[0];
   const reloaded = loadSelfPlay(JSON.parse(JSON.stringify(state)));
@@ -37,9 +37,6 @@ test("cycles A/B/C and both colors, then revisits an earlier position without re
   assert.deepEqual(selfPlayLine(game, 3).moves.map(move => move.san), ["e4", "e5", "Nf3"]);
   assert.deepEqual(selfPlayLine(game, 4).moves.map(move => move.san), ["d4"]);
   assert.equal(startSelfPlay(reloaded, reloaded.settings, 2000), reloaded.active);
-  assert.deepEqual(reloaded.active, { gameId: 2, nodeId: 0 });
-  play(reloaded, "d2d4", 2000);
-  assert.deepEqual(reloaded.active, { gameId: 3, nodeId: 0 });
   assert.deepEqual(reloaded.games[0], game);
 });
 
@@ -58,7 +55,7 @@ test("review intervals grow on replay, can become due by time, and reuse the rec
   assert.equal(chooseSelfPlayTurn({ ...state, games: [game] }, 241_000).nodeId, 0);
 });
 
-test("checkmate closes only its branch and scheduled turns remain playable", () => {
+test("checkmate retires a game without deleting its moves", () => {
   const state = loadSelfPlay();
   startSelfPlay(state, { poolSize: 2 }, 1000);
   for (const [nodeId, uci] of ["f2f3", "e7e5", "g2g4", "d8h4"].entries()) {
@@ -69,10 +66,8 @@ test("checkmate closes only its branch and scheduled turns remain playable", () 
   const game = state.games[0];
   assert.equal(game.nodes[4].terminal, true);
   assert.equal(selfPlayLine(game, 4).winner, "black");
-  assert.notEqual(state.active.nodeId, 4);
-  assert.throws(() => play(state, "e2e4", 1000, 4), /nicht möglich/);
-  play(state, "g1h3", 1000, 2);
-  assert.equal(selfPlayLine(game, 5).ended, false);
+  assert.equal(selfPlayGameCount(state), 1);
+  assert.equal(state.active.gameId, 2);
   assert.equal(selfPlayLine(game, 4).endReason, "mate");
 });
 
@@ -113,11 +108,11 @@ test("adds a new game at each configured interval across reloads, then returns t
   play(state, "e2e4");
   state = loadSelfPlay(JSON.parse(JSON.stringify(state)));
   play(state, "d2d4");
-  assert.deepEqual(state.active, { gameId: 3, nodeId: 0 });
-  play(state, "c2c4");
+  assert.equal(state.games.length, 3);
   assert.deepEqual(state.active, { gameId: 1, nodeId: 1 });
   play(state, "e7e5");
-  assert.deepEqual(state.active, { gameId: 4, nodeId: 0 });
+  play(state, "c2c4");
+  assert.equal(state.games.length, 4);
 });
 
 test("adds only one game at a time when the collection already has twenty games", () => {
@@ -125,7 +120,6 @@ test("adds only one game at a time when the collection already has twenty games"
   startSelfPlay(state, { poolSize: 20, newGameEvery: 1 }, 1000);
   play(state, "e2e4");
   assert.equal(state.games.length, 21);
-  assert.deepEqual(state.active, { gameId: 21, nodeId: 0 });
 
   startSelfPlay(state, { poolSize: 10, newGameEvery: 1 }, 1000, true);
   assert.equal(state.games.length, 22);
@@ -183,25 +177,68 @@ test("removed positions stay out of rotation after reload without deleting conti
   assert.equal(selfPlayLine(state.games[0], 1).moves[0].san, "e4");
   removeSelfPlayPosition(state, 1, 1, 1000);
   assert.equal(state.active, null);
-  assert.equal(startSelfPlay(state, state.settings, 2000), null);
-  assert.deepEqual(startSelfPlay(state, state.settings, 2000, true), { gameId: 3, nodeId: 0 });
+  assert.deepEqual(startSelfPlay(state, state.settings, 2000), { gameId: 3, nodeId: 0 });
 });
 
 test("caps both automatic and manual additions at 100 and permits disabling automatic additions", () => {
   const state = loadSelfPlay();
-  startSelfPlay(state, { poolSize: 99, newGameEvery: 1 }, 1000);
+  startSelfPlay(state, { poolSize: 99, maxGames: 100, newGameEvery: 1 }, 1000);
   play(state, "e2e4");
-  assert.deepEqual(state.active, { gameId: 100, nodeId: 0 });
+  assert.equal(state.games.length, 99);
   play(state, "d2d4");
-  assert.deepEqual(state.active, { gameId: 2, nodeId: 0 });
-  startSelfPlay(state, { poolSize: 120, newGameEvery: 1 }, 1000, true);
+  assert.equal(state.games.length, 100);
+  const active = state.active;
+  startSelfPlay(state, { poolSize: 120, maxGames: 100, newGameEvery: 1 }, 1000, true);
   assert.equal(state.settings.poolSize, 100);
   assert.equal(state.games.length, 100);
-  assert.deepEqual(state.active, { gameId: 2, nodeId: 0 });
+  assert.equal(state.active, active);
 
   const disabled = loadSelfPlay();
   startSelfPlay(disabled, { poolSize: 2, newGameEvery: 0 }, 1000);
   play(disabled, "e2e4");
   play(disabled, "d2d4");
   assert.equal(disabled.games.length, 2);
+});
+
+test("removing a position switches games when another game is playable", () => {
+  const state = loadSelfPlay();
+  startSelfPlay(state, { poolSize: 2 }, 1000);
+  play(state, "e2e4");
+  play(state, "d2d4");
+  assert.deepEqual(state.active, { gameId: 1, nodeId: 1 });
+
+  removeSelfPlayPosition(state, 1, 0, 1000);
+  assert.equal(state.active.gameId, 2);
+  removeSelfPlayPosition(state, 2, 0, 1000);
+  removeSelfPlayPosition(state, 1, 1, 1000);
+  assert.equal(state.active.gameId, 2);
+  play(state, "d7d5");
+  assert.equal(state.active.gameId, 2);
+});
+
+test("lowering the target preserves games and raising it adds only one per interval", () => {
+  const state = loadSelfPlay();
+  startSelfPlay(state, { poolSize: 3, maxGames: 3, newGameEvery: 1 }, 1000);
+  const active = state.active;
+  startSelfPlay(state, { ...state.settings, maxGames: 2 }, 1000);
+  assert.equal(state.active, active);
+  play(state, "e2e4");
+  assert.equal(selfPlayGameCount(state), 3);
+  startSelfPlay(state, { ...state.settings, maxGames: 5 }, 1000);
+  assert.equal(selfPlayGameCount(state), 3);
+  play(state, "d2d4");
+  assert.equal(selfPlayGameCount(state), 4);
+});
+
+test("cycles through opening, middlegame and endgame and prefers the opposite color", () => {
+  const state = loadSelfPlay();
+  startSelfPlay(state, { poolSize: 4, moveInterval: 200 }, 1000);
+  for (const [game, depth] of state.games.map((game, index) => [game, [0, 20, 21, 60][index]])) {
+    for (let id = 1; id <= depth; id += 1) game.nodes.push({ ...game.nodes[0], parent: id - 1 });
+  }
+  for (const [lastDepth, gameId, nodeId] of [[0, 3, 21], [21, 4, 60], [60, 1, 0]]) {
+    state.lastDepth = lastDepth;
+    state.active = chooseSelfPlayTurn(state, 1000);
+    assert.deepEqual(state.active, { gameId, nodeId });
+  }
 });

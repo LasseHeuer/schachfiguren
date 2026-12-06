@@ -1613,7 +1613,8 @@
   var MAX_SELF_PLAY_GAMES = 100;
   var SELF_PLAY_SETTINGS = {
     poolSize: { label: "Partien beim ersten Start", min: 2, max: MAX_SELF_PLAY_GAMES, step: 1, initial: 10 },
-    newGameEvery: { label: "Neue Partie alle so vielen Z\xFCge (0 = aus)", min: 0, max: 500, step: 1, initial: 20 },
+    maxGames: { label: "Maximale Spiele", min: 1, max: MAX_SELF_PLAY_GAMES, step: 1, initial: 90 },
+    newGameEvery: { label: "Mindestabstand f\xFCr neue Partien in Z\xFCgen (0 = aus)", min: 0, max: 500, step: 1, initial: 20 },
     reviewEvery: { label: "Ein R\xFCcksprung je so vielen Besuchen einer Partie", min: 1, max: 30, step: 1, initial: 3 },
     moveInterval: { label: "Erster Wiederholungsabstand in anderen Z\xFCgen", min: 1, max: 200, step: 1, initial: 6 },
     minuteInterval: { label: "Erster Wiederholungsabstand in Minuten", min: 1, max: 1440, step: 1, initial: 15 },
@@ -1634,8 +1635,11 @@
     }
     return { ...value, lastNewGameStep: value.lastNewGameStep ?? value.step, settings: selfPlaySettings(value.settings) };
   }
+  function selfPlayGameCount(state) {
+    return state.games.filter((game2) => !game2.finished && game2.nodes.some((node) => !node.terminal && !node.excluded)).length;
+  }
   function addSelfPlayGame(state) {
-    if (state.games.length >= MAX_SELF_PLAY_GAMES) return null;
+    if (selfPlayGameCount(state) >= state.settings.maxGames) return null;
     const id = state.games.length + 1;
     state.games.push({ id, turns: 0, lastStep: -1, nodes: [createNode(null, null)] });
     return id;
@@ -1643,29 +1647,45 @@
   function createNode(parent, uci, terminal = false) {
     return { parent, uci, terminal, lastStep: -1, lastAt: 0, reviews: 0 };
   }
+  var phase = (depth) => depth < 20 ? 0 : depth < 60 ? 1 : 2;
   function chooseSelfPlayTurn(state, now) {
     const { settings, step } = state;
+    const previousGameId = state.active?.gameId;
     const eligible = (node) => !node.terminal && !node.excluded;
-    const game2 = state.games.reduce((oldest, candidate) => (!oldest || candidate.lastStep < oldest.lastStep) && candidate.nodes.some(eligible) ? candidate : oldest, null);
-    if (!game2) return null;
-    const parents = new Set(game2.nodes.slice(1).map((node) => node.parent));
-    const playable = game2.nodes.map((node, id) => ({ node, id })).filter(({ node }) => eligible(node));
-    const oldestFirst = (a, b) => a.node.lastStep - b.node.lastStep || a.id - b.id;
-    const tips = playable.filter(({ id }) => !parents.has(id)).sort(oldestFirst);
-    const earlier = playable.filter(({ id }) => parents.has(id)).sort(oldestFirst);
-    const due = earlier.find(({ node }) => {
-      const factor = Math.min(settings.maxFactor, settings.growth ** node.reviews);
-      return step - node.lastStep >= settings.moveInterval * factor || now - node.lastAt >= settings.minuteInterval * 6e4 * factor;
+    const candidates = state.games.flatMap((game2) => {
+      if (game2.finished || !game2.nodes.some(eligible)) return [];
+      const parents = new Set(game2.nodes.slice(1).map((node) => node.parent));
+      const playable = game2.nodes.map((node, id) => ({ node, id })).filter(({ node }) => eligible(node));
+      const oldestFirst = (a, b) => a.node.lastStep - b.node.lastStep || a.id - b.id;
+      const tips = playable.filter(({ id }) => !parents.has(id)).sort(oldestFirst);
+      const earlier = playable.filter(({ id }) => parents.has(id)).sort(oldestFirst);
+      const due = earlier.find(({ node }) => {
+        const factor = Math.min(settings.maxFactor, settings.growth ** node.reviews);
+        return step - node.lastStep >= settings.moveInterval * factor || now - node.lastAt >= settings.minuteInterval * 6e4 * factor;
+      });
+      const next2 = (game2.turns % settings.reviewEvery === 0 ? due : null) ?? tips[0] ?? due ?? earlier[0];
+      let depth = 0;
+      for (let id = next2.id; id !== 0; id = game2.nodes[id].parent) depth += 1;
+      return [{ gameId: game2.id, nodeId: next2.id, lastStep: game2.lastStep, depth }];
     });
-    const next = (game2.turns % settings.reviewEvery === 0 ? due : null) ?? tips[0] ?? due ?? earlier[0];
-    return { gameId: game2.id, nodeId: next.id };
+    const priority = (candidate) => state.lastDepth === void 0 ? 0 : Number(phase(candidate.depth) !== (phase(state.lastDepth) + 1) % 3) * 4 + Number(candidate.depth % 2 === state.lastDepth % 2) * 2 + Number(phase(candidate.depth) === phase(state.lastDepth));
+    const counts = [0, 0, 0];
+    for (const candidate of candidates) counts[phase(candidate.depth)] += 1;
+    const quota = Math.ceil(settings.maxGames / 3);
+    const advance = ({ depth }) => {
+      const current = phase(depth);
+      return current < 2 && counts[current] > quota && counts[current + 1] < quota ? depth : 0;
+    };
+    candidates.sort((a, b) => Number(a.gameId === previousGameId) - Number(b.gameId === previousGameId) || priority(a) - priority(b) || advance(b) - advance(a) || a.lastStep - b.lastStep);
+    const next = candidates[0];
+    return next ? { gameId: next.gameId, nodeId: next.nodeId } : null;
   }
   function startSelfPlay(state, settings, now, addGame = false) {
     const nextSettings = selfPlaySettings(settings);
     if (nextSettings.newGameEvery !== state.settings.newGameEvery) state.lastNewGameStep = state.step;
     state.settings = nextSettings;
     if (!state.games.length) {
-      while (state.games.length < state.settings.poolSize) addSelfPlayGame(state);
+      while (state.games.length < Math.min(state.settings.poolSize, state.settings.maxGames)) addSelfPlayGame(state);
     }
     const gameId = addGame ? addSelfPlayGame(state) : null;
     if (gameId !== null) {
@@ -1673,6 +1693,13 @@
       state.active = { gameId, nodeId: 0 };
     }
     state.active ??= chooseSelfPlayTurn(state, now);
+    if (!state.active && state.settings.newGameEvery) {
+      const id = addSelfPlayGame(state);
+      if (id !== null) {
+        state.lastNewGameStep = state.step;
+        state.active = { gameId: id, nodeId: 0 };
+      }
+    }
     return state.active;
   }
   function selfPlayLine(game2, nodeId) {
@@ -1722,15 +1749,36 @@
     const continuations = game2.nodes.filter((child) => child.parent === nodeId);
     if (continuations.length) node.reviews += 1;
     if (!continuations.some((child) => child.uci === canonical)) game2.nodes.push(createNode(nodeId, canonical, outcome.ended));
+    if (outcome.ended) {
+      const parents = new Set(game2.nodes.slice(1).map((child) => child.parent));
+      game2.finished = !game2.nodes.some((tip, id) => !parents.has(id) && !tip.terminal && !tip.excluded);
+    }
+    state.lastDepth = line.moves.length;
     state.step += 1;
     node.lastStep = game2.lastStep = state.step;
     node.lastAt = now;
     game2.turns += 1;
     state.lastResult = outcome.ended ? { gameId, winner: outcome.winner ?? null, reason: outcome.endReason } : null;
     const { newGameEvery } = state.settings;
-    const newGameId = newGameEvery && state.step - state.lastNewGameStep >= newGameEvery ? addSelfPlayGame(state) : null;
+    const openingGames = state.games.filter((game3) => {
+      if (game3.finished || !game3.nodes.some((node2) => !node2.terminal && !node2.excluded)) return false;
+      const depths = [];
+      return !game3.nodes.some((node2, id) => {
+        depths[id] = id === 0 ? 0 : depths[node2.parent] + 1;
+        return !node2.terminal && !node2.excluded && phase(depths[id]) !== 0;
+      });
+    }).length;
+    const delay = newGameEvery * (openingGames >= Math.ceil(state.settings.maxGames / 3) && state.settings.maxGames >= 30 ? 2 : 1);
+    const newGameId = newGameEvery && state.step - state.lastNewGameStep >= delay ? addSelfPlayGame(state) : null;
     if (newGameId !== null) state.lastNewGameStep = state.step;
-    state.active = newGameId === null ? chooseSelfPlayTurn(state, now) : { gameId: newGameId, nodeId: 0 };
+    state.active = chooseSelfPlayTurn(state, now);
+    if (!state.active && newGameEvery) {
+      const id = addSelfPlayGame(state);
+      if (id !== null) {
+        state.lastNewGameStep = state.step;
+        state.active = { gameId: id, nodeId: 0 };
+      }
+    }
     return san;
   }
   function removeSelfPlayPosition(state, gameId, nodeId, now) {
@@ -2314,6 +2362,8 @@
     return selfPlayContinuations(game.tree, nodeId, position);
   }
   function renderSelfPlayStatus() {
+    const target = document.querySelector('#self-play-settings input[name="maxGames"]');
+    target.nextElementSibling.textContent = `${selfPlayGameCount(selfPlayState)} / ${target.value}`;
     const { nodeId, position } = selfPlaySnapshot();
     const color = position.turn === "white" ? "Wei\xDF" : "Schwarz";
     const variations = currentSelfPlayContinuations();
@@ -2379,7 +2429,8 @@
         if (typeof result === "string") notifyParent("sound", { san: result });
         else if (!result) ui.gameStatus.textContent += " \xB7 Spielstand aus anderem Tab \xFCbernommen";
       } else {
-        ui.back.click();
+        game = null;
+        ui.gameStatus.textContent = "Keine Stellungen mehr im Fundus.";
         document.querySelector("#self-play-status").textContent = "Keine Stellungen mehr im Fundus.";
       }
       if (closeAfterSelfPlaySave) ui.close.click();
@@ -2397,17 +2448,12 @@
     const form = document.querySelector("#self-play-form");
     const controls = document.querySelector("#self-play-settings");
     const status = document.querySelector("#self-play-status");
-    const start = document.querySelector("#self-play-start");
-    const add = document.querySelector("#self-play-add");
-    const updateSetup = () => {
-      add.disabled = selfPlayState.games.length >= MAX_SELF_PLAY_GAMES;
-      form.elements.namedItem("poolSize").readOnly = selfPlayState.games.length > 0;
-    };
-    ui.back.addEventListener("click", updateSetup);
+    document.querySelector(".maia-board-layout").prepend(setup);
+    form.onsubmit = (event) => event.preventDefault();
     document.documentElement.dataset.selfPlay = "";
     document.title = document.querySelector("#local-game-title").textContent = "Self Play";
     ui.setup.hidden = true;
-    ui.back.textContent = "Einstellungen";
+    ui.back.hidden = true;
     ui.resign.hidden = true;
     ui.gameVariant.textContent = "Self Play";
     document.querySelector("#game-local-note").textContent = "Die Partien werden in diesem Browser gespeichert.";
@@ -2418,56 +2464,58 @@
       if (event.target.value) showSelfPlayVariation(Number(event.target.value));
     };
     for (const [key, { label, min, max, step }] of Object.entries(SELF_PLAY_SETTINGS)) {
+      if (key === "poolSize") continue;
       const field = document.createElement("label");
       const title = document.createElement("span");
       title.textContent = label;
       const input = document.createElement("input");
-      Object.assign(input, { name: key, type: "number", min, max, step, required: true });
-      field.append(title, input);
+      Object.assign(input, { name: key, type: "range", min, max, step });
+      const output = document.createElement("output");
+      const updateValue = () => {
+        output.textContent = key === "maxGames" ? `${selfPlayGameCount(selfPlayState)} / ${input.value}` : input.value;
+      };
+      input.oninput = () => {
+        const value = Number(input.value);
+        updateValue();
+        void updateSelfPlay((state) => {
+          startSelfPlay(state, { ...state.settings, [key]: value }, Date.now());
+          return true;
+        }).then(() => {
+          if (!game && selfPlayState.active) {
+            status.textContent = "";
+            showSelfPlayPosition(selfPlayState.active);
+          }
+          updateValue();
+        }).catch((error) => {
+          status.textContent = error.message;
+        });
+      };
+      field.append(title, input, output);
       controls.append(field);
     }
-    void loadSettings().then((state) => {
+    void loadSettings().then(async (state) => {
       selfPlayState = state;
-      if (state.active) start.textContent = "Self Play fortsetzen";
-      for (const [key, value] of Object.entries(state.settings)) form.elements.namedItem(key).value = value;
-      start.disabled = false;
-      updateSetup();
-      if (!state.games.length || state.active) form.requestSubmit(start);
-      else {
-        status.textContent = "Keine Stellungen mehr im Fundus.";
-        setup.hidden = false;
+      await updateSelfPlay((current) => {
+        startSelfPlay(current, current.settings, Date.now());
+        return true;
+      });
+      for (const [key, value] of Object.entries(selfPlayState.settings)) {
+        const input = form.elements.namedItem(key);
+        if (!input) continue;
+        input.value = value;
+        input.nextElementSibling.textContent = key === "maxGames" ? `${selfPlayGameCount(selfPlayState)} / ${value}` : value;
       }
+      if (selfPlayState.active) showSelfPlayPosition(selfPlayState.active);
+      else status.textContent = "Keine Stellungen mehr im Fundus.";
+      setup.hidden = false;
+      ui.game.hidden = false;
+      document.documentElement.dataset.maiaPlaying = "true";
+      notifyParent("game-started");
     }).catch((error) => {
       status.textContent = error.message;
       setup.hidden = false;
+      ui.game.hidden = false;
     });
-    form.onsubmit = async (event) => {
-      event.preventDefault();
-      if (start.disabled) return;
-      start.disabled = add.disabled = true;
-      try {
-        const settings = Object.fromEntries([...new FormData(form)].map(([key, value]) => [key, Number(value)]));
-        await updateSelfPlay((state) => startSelfPlay(state, settings, Date.now(), event.submitter === add));
-        if (!selfPlayState.active) {
-          status.textContent = "Keine Stellungen mehr im Fundus.";
-          setup.hidden = false;
-          return;
-        }
-        start.textContent = "Self Play fortsetzen";
-        setup.hidden = true;
-        ui.game.hidden = false;
-        document.documentElement.dataset.maiaPlaying = "true";
-        showSelfPlayPosition(selfPlayState.active);
-        notifyParent("game-started");
-        status.textContent = "";
-      } catch (error) {
-        status.textContent = error.message;
-        setup.hidden = false;
-      } finally {
-        start.disabled = false;
-        updateSetup();
-      }
-    };
   }
   function prepareGame() {
     const variant = ui.variant.value;

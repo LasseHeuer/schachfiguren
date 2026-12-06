@@ -3131,6 +3131,11 @@ main.lobby:has(> .lfs-maia-game-page.round) { display: contents; }
 .lfs-maia-game-page[data-lfs-maia-layout-pending] .main-board { visibility: hidden; }
 
 .lfs-maia-game-page.round > .round__side { grid-column: 1; }
+.lfs-maia-game-page.round[data-lfs-self-play] > iframe { grid-column: 1; grid-row: 1; height: 100%; min-height: 42rem; }
+.lfs-maia-game-page.round[data-lfs-self-play] > .round__side { display: none; }
+@media (max-width: 1100px) {
+  .lfs-maia-game-page.round[data-lfs-self-play] > iframe { grid-column: 1 / -1; grid-row: 2; }
+}
 
 .lfs-maia-style-panel {
   display: grid;

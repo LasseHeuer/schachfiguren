@@ -2,7 +2,7 @@ import { castlingSide } from "chessops/chess";
 import { makeSan } from "chessops/san";
 import { createChess960Fen, DEFAULT_MAIA_STYLE, estimateMaiaElo, getLegalMoves, moveDestination, moveToUci, normalizeMaiaStyle, positionFromFen, positionToFen, squareName } from "./maia-chess.mjs";
 import { endgameGlyphForColor, endgameGlyphSvg } from "./maia-endgame-glyphs.mjs";
-import { MAX_SELF_PLAY_GAMES, SELF_PLAY_SETTINGS, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, selfPlayContinuations, selfPlayLine, startSelfPlay } from "./self-play.mjs";
+import { SELF_PLAY_SETTINGS, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, selfPlayContinuations, selfPlayGameCount, selfPlayLine, startSelfPlay } from "./self-play.mjs";
 
 const STORAGE_KEY = "maiaLocalStrength";
 const SETUP_KEY = "maiaLocalSetup";
@@ -557,6 +557,8 @@ function currentSelfPlayContinuations() {
 }
 
 function renderSelfPlayStatus() {
+  const target = document.querySelector('#self-play-settings input[name="maxGames"]');
+  target.nextElementSibling.textContent = `${selfPlayGameCount(selfPlayState)} / ${target.value}`;
   const { nodeId, position } = selfPlaySnapshot();
   const color = position.turn === "white" ? "Weiß" : "Schwarz";
   const variations = currentSelfPlayContinuations();
@@ -628,7 +630,8 @@ async function saveSelfPlayMove(move) {
       if (typeof result === "string") notifyParent("sound", { san: result });
       else if (!result) ui.gameStatus.textContent += " · Spielstand aus anderem Tab übernommen";
     } else {
-      ui.back.click();
+      game = null;
+      ui.gameStatus.textContent = "Keine Stellungen mehr im Fundus.";
       document.querySelector("#self-play-status").textContent = "Keine Stellungen mehr im Fundus.";
     }
     if (closeAfterSelfPlaySave) ui.close.click();
@@ -647,17 +650,12 @@ function initializeSelfPlay() {
   const form = document.querySelector("#self-play-form");
   const controls = document.querySelector("#self-play-settings");
   const status = document.querySelector("#self-play-status");
-  const start = document.querySelector("#self-play-start");
-  const add = document.querySelector("#self-play-add");
-  const updateSetup = () => {
-    add.disabled = selfPlayState.games.length >= MAX_SELF_PLAY_GAMES;
-    form.elements.namedItem("poolSize").readOnly = selfPlayState.games.length > 0;
-  };
-  ui.back.addEventListener("click", updateSetup);
+  document.querySelector(".maia-board-layout").prepend(setup);
+  form.onsubmit = event => event.preventDefault();
   document.documentElement.dataset.selfPlay = "";
   document.title = document.querySelector("#local-game-title").textContent = "Self Play";
   ui.setup.hidden = true;
-  ui.back.textContent = "Einstellungen";
+  ui.back.hidden = true;
   ui.resign.hidden = true;
   ui.gameVariant.textContent = "Self Play";
   document.querySelector("#game-local-note").textContent = "Die Partien werden in diesem Browser gespeichert.";
@@ -668,56 +666,56 @@ function initializeSelfPlay() {
     if (event.target.value) showSelfPlayVariation(Number(event.target.value));
   };
   for (const [key, { label, min, max, step }] of Object.entries(SELF_PLAY_SETTINGS)) {
+    if (key === "poolSize") continue;
     const field = document.createElement("label");
     const title = document.createElement("span");
     title.textContent = label;
     const input = document.createElement("input");
-    Object.assign(input, { name: key, type: "number", min, max, step, required: true });
-    field.append(title, input);
+    Object.assign(input, { name: key, type: "range", min, max, step });
+    const output = document.createElement("output");
+    const updateValue = () => {
+      output.textContent = key === "maxGames" ? `${selfPlayGameCount(selfPlayState)} / ${input.value}` : input.value;
+    };
+    input.oninput = () => {
+      const value = Number(input.value);
+      updateValue();
+      void updateSelfPlay(state => {
+        startSelfPlay(state, { ...state.settings, [key]: value }, Date.now());
+        return true;
+      }).then(() => {
+        if (!game && selfPlayState.active) {
+          status.textContent = "";
+          showSelfPlayPosition(selfPlayState.active);
+        }
+        updateValue();
+      }).catch(error => { status.textContent = error.message; });
+    };
+    field.append(title, input, output);
     controls.append(field);
   }
-  void loadSettings().then(state => {
+  void loadSettings().then(async state => {
     selfPlayState = state;
-    if (state.active) start.textContent = "Self Play fortsetzen";
-    for (const [key, value] of Object.entries(state.settings)) form.elements.namedItem(key).value = value;
-    start.disabled = false;
-    updateSetup();
-    if (!state.games.length || state.active) form.requestSubmit(start);
-    else {
-      status.textContent = "Keine Stellungen mehr im Fundus.";
-      setup.hidden = false;
+    await updateSelfPlay(current => {
+      startSelfPlay(current, current.settings, Date.now());
+      return true;
+    });
+    for (const [key, value] of Object.entries(selfPlayState.settings)) {
+      const input = form.elements.namedItem(key);
+      if (!input) continue;
+      input.value = value;
+      input.nextElementSibling.textContent = key === "maxGames" ? `${selfPlayGameCount(selfPlayState)} / ${value}` : value;
     }
+    if (selfPlayState.active) showSelfPlayPosition(selfPlayState.active);
+    else status.textContent = "Keine Stellungen mehr im Fundus.";
+    setup.hidden = false;
+    ui.game.hidden = false;
+    document.documentElement.dataset.maiaPlaying = "true";
+    notifyParent("game-started");
   }).catch(error => {
     status.textContent = error.message;
     setup.hidden = false;
+    ui.game.hidden = false;
   });
-  form.onsubmit = async event => {
-    event.preventDefault();
-    if (start.disabled) return;
-    start.disabled = add.disabled = true;
-    try {
-      const settings = Object.fromEntries([...new FormData(form)].map(([key, value]) => [key, Number(value)]));
-      await updateSelfPlay(state => startSelfPlay(state, settings, Date.now(), event.submitter === add));
-      if (!selfPlayState.active) {
-        status.textContent = "Keine Stellungen mehr im Fundus.";
-        setup.hidden = false;
-        return;
-      }
-      start.textContent = "Self Play fortsetzen";
-      setup.hidden = true;
-      ui.game.hidden = false;
-      document.documentElement.dataset.maiaPlaying = "true";
-      showSelfPlayPosition(selfPlayState.active);
-      notifyParent("game-started");
-      status.textContent = "";
-    } catch (error) {
-      status.textContent = error.message;
-      setup.hidden = false;
-    } finally {
-      start.disabled = false;
-      updateSetup();
-    }
-  };
 }
 
 function prepareGame() {

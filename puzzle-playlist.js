@@ -788,7 +788,7 @@
       const active = list.querySelector(".bfCf");
       list.scrollTop = active ? active.offsetTop - list.offsetTop - list.clientHeight / 2 : 0;
       list.scrollLeft = active ? active.offsetLeft - list.offsetLeft - list.clientWidth / 2 : 0;
-      maiaFrame.hidden = true;
+      maiaFrame.hidden = localGameMode !== "self-play";
     } else if (event.data?.type === "lfs-maia-sound") {
       window.postMessage({ channel: "lfs-maia-move-sound", san: event.data.san }, location.origin);
     }
@@ -813,6 +813,7 @@
     maiaPage.id = "lfs-maia-game-page";
     maiaPage.className = "lfs-maia-game-page";
     if (localGameMode !== "self-play") maiaPage.setAttribute("data-lfs-local-bot", "");
+    else maiaPage.setAttribute("data-lfs-self-play", "");
     maiaPage.setAttribute("aria-label", localGameMode === "self-play" ? "Self Play" : "Lokale Partie gegen Maia");
     for (const child of maiaLobby.children) child.setAttribute("data-lfs-maia-game-hidden", "");
     maiaLobby.append(maiaPage);
@@ -848,18 +849,17 @@
       app.className = "round__app";
       maiaTable = document.createElement("div");
       maiaTable.className = "round__app__table";
-      frame.classList.add("round__app__table");
+      if (localGameMode !== "self-play") frame.classList.add("round__app__table");
       page.classList.add("round");
       page.setAttribute("data-lfs-maia-layout-pending", "");
       document.dispatchEvent(new Event("lfs-maia-round-layout"));
       page.prepend(side, app);
       app.append(boardStack, maiaTable);
-      app.moveBefore(frame, null);
+      if (localGameMode !== "self-play") app.moveBefore(frame, null);
       window.scrollTo({ top: 0, behavior: "instant" });
       maiaBoard = createBoard(ground, (from, to) => {
         frame.contentWindow.postMessage({ type: "lfs-maia-board-move", from, to }, extensionOrigin());
       });
-      if (localGameMode === "self-play") document.dispatchEvent(new Event("lfs-self-play-zen-start"));
       frame.contentWindow.postMessage({ type: "lfs-maia-board-ready" }, extensionOrigin());
     }).catch(error => {
       boardElement.remove();

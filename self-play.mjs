@@ -6,7 +6,8 @@ import { moveDestination, moveToUci, positionToFen } from "./maia-chess.mjs";
 export const MAX_SELF_PLAY_GAMES = 100;
 export const SELF_PLAY_SETTINGS = {
   poolSize: { label: "Partien beim ersten Start", min: 2, max: MAX_SELF_PLAY_GAMES, step: 1, initial: 10 },
-  newGameEvery: { label: "Neue Partie alle so vielen Züge (0 = aus)", min: 0, max: 500, step: 1, initial: 20 },
+  maxGames: { label: "Maximale Spiele", min: 1, max: MAX_SELF_PLAY_GAMES, step: 1, initial: 90 },
+  newGameEvery: { label: "Mindestabstand für neue Partien in Zügen (0 = aus)", min: 0, max: 500, step: 1, initial: 20 },
   reviewEvery: { label: "Ein Rücksprung je so vielen Besuchen einer Partie", min: 1, max: 30, step: 1, initial: 3 },
   moveInterval: { label: "Erster Wiederholungsabstand in anderen Zügen", min: 1, max: 200, step: 1, initial: 6 },
   minuteInterval: { label: "Erster Wiederholungsabstand in Minuten", min: 1, max: 1440, step: 1, initial: 15 },
@@ -39,8 +40,12 @@ export function loadSelfPlay(value) {
   return { ...value, lastNewGameStep: value.lastNewGameStep ?? value.step, settings: selfPlaySettings(value.settings) };
 }
 
+export function selfPlayGameCount(state) {
+  return state.games.filter(game => !game.finished && game.nodes.some(node => !node.terminal && !node.excluded)).length;
+}
+
 function addSelfPlayGame(state) {
-  if (state.games.length >= MAX_SELF_PLAY_GAMES) return null;
+  if (selfPlayGameCount(state) >= state.settings.maxGames) return null;
   const id = state.games.length + 1;
   state.games.push({ id, turns: 0, lastStep: -1, nodes: [createNode(null, null)] });
   return id;
@@ -50,23 +55,42 @@ function createNode(parent, uci, terminal = false) {
   return { parent, uci, terminal, lastStep: -1, lastAt: 0, reviews: 0 };
 }
 
+const phase = depth => depth < 20 ? 0 : depth < 60 ? 1 : 2;
+
 export function chooseSelfPlayTurn(state, now) {
   const { settings, step } = state;
+  const previousGameId = state.active?.gameId;
   const eligible = node => !node.terminal && !node.excluded;
-  const game = state.games.reduce((oldest, candidate) =>
-    (!oldest || candidate.lastStep < oldest.lastStep) && candidate.nodes.some(eligible) ? candidate : oldest, null);
-  if (!game) return null;
-  const parents = new Set(game.nodes.slice(1).map(node => node.parent));
-  const playable = game.nodes.map((node, id) => ({ node, id })).filter(({ node }) => eligible(node));
-  const oldestFirst = (a, b) => a.node.lastStep - b.node.lastStep || a.id - b.id;
-  const tips = playable.filter(({ id }) => !parents.has(id)).sort(oldestFirst);
-  const earlier = playable.filter(({ id }) => parents.has(id)).sort(oldestFirst);
-  const due = earlier.find(({ node }) => {
-    const factor = Math.min(settings.maxFactor, settings.growth ** node.reviews);
-    return step - node.lastStep >= settings.moveInterval * factor || now - node.lastAt >= settings.minuteInterval * 60_000 * factor;
+  const candidates = state.games.flatMap(game => {
+    if (game.finished || !game.nodes.some(eligible)) return [];
+    const parents = new Set(game.nodes.slice(1).map(node => node.parent));
+    const playable = game.nodes.map((node, id) => ({ node, id })).filter(({ node }) => eligible(node));
+    const oldestFirst = (a, b) => a.node.lastStep - b.node.lastStep || a.id - b.id;
+    const tips = playable.filter(({ id }) => !parents.has(id)).sort(oldestFirst);
+    const earlier = playable.filter(({ id }) => parents.has(id)).sort(oldestFirst);
+    const due = earlier.find(({ node }) => {
+      const factor = Math.min(settings.maxFactor, settings.growth ** node.reviews);
+      return step - node.lastStep >= settings.moveInterval * factor || now - node.lastAt >= settings.minuteInterval * 60_000 * factor;
+    });
+    const next = (game.turns % settings.reviewEvery === 0 ? due : null) ?? tips[0] ?? due ?? earlier[0];
+    let depth = 0;
+    for (let id = next.id; id !== 0; id = game.nodes[id].parent) depth += 1;
+    return [{ gameId: game.id, nodeId: next.id, lastStep: game.lastStep, depth }];
   });
-  const next = (game.turns % settings.reviewEvery === 0 ? due : null) ?? tips[0] ?? due ?? earlier[0];
-  return { gameId: game.id, nodeId: next.id };
+  const priority = candidate => state.lastDepth === undefined ? 0 :
+    Number(phase(candidate.depth) !== (phase(state.lastDepth) + 1) % 3) * 4 +
+    Number(candidate.depth % 2 === state.lastDepth % 2) * 2 + Number(phase(candidate.depth) === phase(state.lastDepth));
+  const counts = [0, 0, 0];
+  for (const candidate of candidates) counts[phase(candidate.depth)] += 1;
+  const quota = Math.ceil(settings.maxGames / 3);
+  const advance = ({ depth }) => {
+    const current = phase(depth);
+    return current < 2 && counts[current] > quota && counts[current + 1] < quota ? depth : 0;
+  };
+  candidates.sort((a, b) => Number(a.gameId === previousGameId) - Number(b.gameId === previousGameId) ||
+    priority(a) - priority(b) || advance(b) - advance(a) || a.lastStep - b.lastStep);
+  const next = candidates[0];
+  return next ? { gameId: next.gameId, nodeId: next.nodeId } : null;
 }
 
 export function startSelfPlay(state, settings, now, addGame = false) {
@@ -74,7 +98,7 @@ export function startSelfPlay(state, settings, now, addGame = false) {
   if (nextSettings.newGameEvery !== state.settings.newGameEvery) state.lastNewGameStep = state.step;
   state.settings = nextSettings;
   if (!state.games.length) {
-    while (state.games.length < state.settings.poolSize) addSelfPlayGame(state);
+    while (state.games.length < Math.min(state.settings.poolSize, state.settings.maxGames)) addSelfPlayGame(state);
   }
   const gameId = addGame ? addSelfPlayGame(state) : null;
   if (gameId !== null) {
@@ -82,6 +106,13 @@ export function startSelfPlay(state, settings, now, addGame = false) {
     state.active = { gameId, nodeId: 0 };
   }
   state.active ??= chooseSelfPlayTurn(state, now);
+  if (!state.active && state.settings.newGameEvery) {
+    const id = addSelfPlayGame(state);
+    if (id !== null) {
+      state.lastNewGameStep = state.step;
+      state.active = { gameId: id, nodeId: 0 };
+    }
+  }
   return state.active;
 }
 
@@ -135,6 +166,11 @@ export function playSelfPlayMove(state, gameId, nodeId, uci, now) {
   const continuations = game.nodes.filter(child => child.parent === nodeId);
   if (continuations.length) node.reviews += 1;
   if (!continuations.some(child => child.uci === canonical)) game.nodes.push(createNode(nodeId, canonical, outcome.ended));
+  if (outcome.ended) {
+    const parents = new Set(game.nodes.slice(1).map(child => child.parent));
+    game.finished = !game.nodes.some((tip, id) => !parents.has(id) && !tip.terminal && !tip.excluded);
+  }
+  state.lastDepth = line.moves.length;
 
   state.step += 1;
   node.lastStep = game.lastStep = state.step;
@@ -142,9 +178,25 @@ export function playSelfPlayMove(state, gameId, nodeId, uci, now) {
   game.turns += 1;
   state.lastResult = outcome.ended ? { gameId, winner: outcome.winner ?? null, reason: outcome.endReason } : null;
   const { newGameEvery } = state.settings;
-  const newGameId = newGameEvery && state.step - state.lastNewGameStep >= newGameEvery ? addSelfPlayGame(state) : null;
+  const openingGames = state.games.filter(game => {
+    if (game.finished || !game.nodes.some(node => !node.terminal && !node.excluded)) return false;
+    const depths = [];
+    return !game.nodes.some((node, id) => {
+      depths[id] = id === 0 ? 0 : depths[node.parent] + 1;
+      return !node.terminal && !node.excluded && phase(depths[id]) !== 0;
+    });
+  }).length;
+  const delay = newGameEvery * (openingGames >= Math.ceil(state.settings.maxGames / 3) && state.settings.maxGames >= 30 ? 2 : 1);
+  const newGameId = newGameEvery && state.step - state.lastNewGameStep >= delay ? addSelfPlayGame(state) : null;
   if (newGameId !== null) state.lastNewGameStep = state.step;
-  state.active = newGameId === null ? chooseSelfPlayTurn(state, now) : { gameId: newGameId, nodeId: 0 };
+  state.active = chooseSelfPlayTurn(state, now);
+  if (!state.active && newGameEvery) {
+    const id = addSelfPlayGame(state);
+    if (id !== null) {
+      state.lastNewGameStep = state.step;
+      state.active = { gameId: id, nodeId: 0 };
+    }
+  }
   return san;
 }
 
