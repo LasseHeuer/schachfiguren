@@ -3235,7 +3235,43 @@ main.lobby:has(> .lfs-maia-game-page.round) { display: contents; }
 }
 
 .lfs-maia-game-page.round iframe[hidden] { display: none !important; }
-.lfs-maia-game-page.round rmoves { flex: 1; min-height: 0; overflow: auto; }
+.lfs-maia-game-page.round r7lv {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.lfs-maia-game-page.round .round__app__table > .rcontrols {
+  flex: 0 1 auto;
+  min-height: min-content;
+}
+
+.lfs-maia-game-page.round r7lv .col1-moves {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.lfs-maia-game-page.round r7lv dv2x {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.lfs-maia-game-page.round .lfs-round-move {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+@media (min-width: 701px) {
+  .lfs-maia-game-page.round r7lv .col1-moves { display: contents; }
+  .lfs-maia-game-page.round r7lv .col1-moves > .fbt { display: none; }
+}
 
 html[data-lfs-zen-mode] .lfs-maia-game-page > .round__side { visibility: hidden; }
 html[data-lfs-zen-mode] .lfs-maia-game-page .lfs-maia-style-panel { visibility: visible; }

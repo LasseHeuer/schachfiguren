@@ -1425,6 +1425,7 @@
 
   function isHumanGame() {
     if (typeof document.querySelector !== "function" || typeof document.querySelectorAll !== "function") return false;
+    if (document.querySelector(".lfs-maia-game-page[data-lfs-local-bot].round")) return false;
     if (document.querySelector(".bot-game, .bot-game__board")) return false;
     if (!document.querySelector(".round__app")) return false;
     // Beendete Spiele erlauben die Analyse wieder.

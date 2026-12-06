@@ -613,6 +613,8 @@
   function handleMaiaMessage(event) {
     if (event.source !== maiaFrame?.contentWindow || event.origin !== extensionOrigin()) return;
     if (event.data?.type === "lfs-maia-board-state") {
+      const app = maiaPage?.querySelector(".round__app");
+      if (app && typeof event.data.fen === "string") app.dataset.fen = event.data.fen;
       maiaBoard?.update(event.data);
       renderMaiaMaterial(event.data.captures, event.data.orientation);
       renderMaiaPromotionMenu(event.data.promotion, event.data.promotionPieces, event.data.promotionSquare, event.data.orientation);
@@ -643,27 +645,51 @@
         element.onclick = () => maiaFrame.contentWindow.postMessage({ type: "lfs-maia-table-action", action, index }, extensionOrigin());
         return element;
       };
-      const list = document.createElement("rmoves");
+      const iconButton = (label, icon, action, index) => {
+        const element = button("", action, index);
+        element.className = "fbt";
+        element.dataset.icon = icon;
+        element.title = label;
+        element.setAttribute("aria-label", label);
+        return element;
+      };
+      const replay = document.createElement("r7lv");
+      const navigation = document.createElement("maxn");
+      const spacer = document.createElement("div");
+      spacer.className = "noop";
+      navigation.append(spacer);
+      for (const [label, icon, target] of [
+        ["Erste Stellung", "\ue035", 0], ["Vorheriger Zug", "\ue037", ply - 1],
+        ["Nächster Zug", "\ue036", ply + 1], ["Letzte Stellung", "\ue034", moves.length]
+      ]) {
+        const control = iconButton(label, icon, "view", target);
+        control.classList.add("repeatable");
+        control.disabled = target < 0 || target > moves.length || target === ply;
+        navigation.append(control);
+      }
+      navigation.append(spacer.cloneNode());
+      const list = document.createElement("dv2x");
       for (const [index, san] of moves.entries()) {
         if (index % 2 === 0) {
-          const number = document.createElement("index");
+          const number = document.createElement("ukxz");
           number.textContent = String(index / 2 + 1);
           list.append(number);
         }
-        const move = document.createElement("kwdb");
-        move.classList.toggle("active", ply === index + 1);
-        move.append(button(san, "view", index + 1));
+        const move = document.createElement("aux8");
+        move.classList.toggle("bfCf", ply === index + 1);
+        const select = button(san, "view", index + 1);
+        select.className = "lfs-round-move";
+        move.append(select);
         list.append(move);
       }
       const info = document.createElement("p");
+      info.className = "status";
       info.setAttribute("role", "status");
       info.textContent = status;
       const controls = document.createElement("div");
-      controls.className = "rcontrols";
+      controls.className = "follow-up";
       const selfPlay = localGameMode === "self-play";
       controls.append(button(selfPlay ? "Einstellungen" : "Spiel-Erstellung", "back"));
-      controls.append(button("⏮", "view", 0), button("◀", "view", Math.max(0, ply - 1)),
-        button("▶", "view", Math.min(moves.length, ply + 1)), button("⏭", "view", moves.length));
       if (typeof pgn === "string") {
         const analyse = button("Auf Lichess analysieren", "");
         analyse.onclick = async () => {
@@ -679,20 +705,37 @@
         controls.append(analyse);
       }
       if (undo) controls.append(button("Rücknahme", "undo"));
+      const actions = document.createElement("div");
+      actions.className = "rcontrols";
       if (resign) {
+        const icons = document.createElement("div");
+        icons.className = "ricons";
         const resignButton = button("", "resign");
-        resignButton.classList.add("resign", "fbt");
-        resignButton.setAttribute("data-icon", "⚑");
-        resignButton.setAttribute("aria-label", "Aufgeben");
+        resignButton.className = "fbt resign";
         resignButton.title = "Aufgeben";
+        resignButton.setAttribute("aria-label", "Aufgeben");
+        const flag = document.createElement("span");
+        flag.dataset.icon = "\ue040";
+        resignButton.append(flag);
         resignButton.onclick = () => {
-          const confirm = button("Aufgeben bestätigen", "resign");
-          confirm.classList.add("act-confirm");
-          resignButton.replaceWith(confirm);
-          confirm.after(button("Abbrechen", "view", ply));
+          const confirmation = document.createElement("div");
+          confirmation.className = "act-confirm";
+          const confirm = iconButton("Aufgeben bestätigen", "\ue040", "resign");
+          confirm.classList.add("yes");
+          const cancel = iconButton("Abbrechen", "\ue02a");
+          cancel.classList.add("no");
+          cancel.onclick = () => {
+            icons.classList.remove("confirm");
+            confirmation.remove();
+            resignButton.focus();
+          };
+          confirmation.append(confirm, cancel);
+          icons.classList.add("confirm");
+          icons.append(confirmation);
           confirm.focus();
         };
-        controls.append(resignButton);
+        icons.append(resignButton);
+        actions.append(icons);
       }
       choices.forEach((label, index) => controls.append(button(label, "move", index)));
       if (selfPlay) {
@@ -717,10 +760,20 @@
       }
       const hadFocus = maiaTable.contains(document.activeElement);
       maiaTable.tabIndex = -1;
-      maiaTable.replaceChildren(info, list, controls);
+      const compact = document.createElement("div");
+      compact.className = "col1-moves";
+      const previous = iconButton("Vorheriger Zug", "\ue037", "view", ply - 1);
+      const next = iconButton("Nächster Zug", "\ue036", "view", ply + 1);
+      previous.disabled = ply === 0;
+      next.disabled = ply === moves.length;
+      compact.append(previous, list, next);
+      replay.append(navigation, compact);
+      actions.append(info, controls);
+      maiaTable.replaceChildren(replay, actions);
       if (hadFocus) maiaTable.focus({ preventScroll: true });
-      const active = list.querySelector(".active");
+      const active = list.querySelector(".bfCf");
       list.scrollTop = active ? active.offsetTop - list.offsetTop - list.clientHeight / 2 : 0;
+      list.scrollLeft = active ? active.offsetLeft - list.offsetLeft - list.clientWidth / 2 : 0;
       maiaFrame.hidden = true;
     } else if (event.data?.type === "lfs-maia-sound") {
       window.postMessage({ channel: "lfs-maia-move-sound", san: event.data.san }, location.origin);
@@ -745,6 +798,7 @@
     maiaPage = document.createElement("section");
     maiaPage.id = "lfs-maia-game-page";
     maiaPage.className = "lfs-maia-game-page";
+    if (localGameMode !== "self-play") maiaPage.setAttribute("data-lfs-local-bot", "");
     maiaPage.setAttribute("aria-label", localGameMode === "self-play" ? "Self Play" : "Lokale Partie gegen Maia");
     for (const child of maiaLobby.children) child.setAttribute("data-lfs-maia-game-hidden", "");
     maiaLobby.append(maiaPage);

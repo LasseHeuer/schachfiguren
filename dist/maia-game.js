@@ -1741,6 +1741,7 @@
 
   // maia-game-app.mjs
   var STORAGE_KEY = "maiaLocalStrength";
+  var SETUP_KEY = "maiaLocalSetup";
   var SELF_PLAY_KEY = "localSelfPlay";
   var selfPlay = new URLSearchParams(window.location.search).get("mode") === "self-play";
   var STYLE_CONTROLS = [
@@ -2084,12 +2085,21 @@
   }
   async function loadSettings() {
     const keys = Object.keys(globalThis.LichessSettings?.defaults ?? {});
-    const stored = await chrome.storage.local.get([...selfPlay ? [SELF_PLAY_KEY] : [STORAGE_KEY, "maiaLocalStyle", "novaLocalStyle"], ...keys]);
+    const stored = await chrome.storage.local.get([...selfPlay ? [SELF_PLAY_KEY] : [STORAGE_KEY, SETUP_KEY, "maiaLocalStyle", "novaLocalStyle"], ...keys]);
     if (globalThis.LichessSettings) pieceSettings = globalThis.LichessSettings.normalize(stored);
     if (selfPlay) return loadSelfPlay(stored[SELF_PLAY_KEY]);
     strength = stored[STORAGE_KEY] ? ratings.normalizeState(stored[STORAGE_KEY]) : ratings.createState();
     maiaStyle = { ...normalizeMaiaStyle(stored.maiaLocalStyle), elo: ratings.clampRating(stored.maiaLocalStyle?.elo ?? 1420) };
     novaStyle = normalizeNovaStyle(stored.novaLocalStyle ?? {});
+    const setup = stored[SETUP_KEY];
+    if (setup) {
+      for (const key of ["engine", "variant", "side"]) {
+        if ([...ui[key].options].some((option) => option.value === setup[key])) ui[key].value = setup[key];
+      }
+      ui.seedInput.value = typeof setup.seed === "string" ? setup.seed : "";
+      ui.engine.dispatchEvent(new Event("change"));
+      ui.variant.dispatchEvent(new Event("change"));
+    }
     syncStyleControls();
     if (stored[STORAGE_KEY]) renderGraph();
     else await saveStrength();
@@ -2737,6 +2747,12 @@ ${[...moves, score].join(" ")}`;
       }
       const setup = prepareGame();
       setSetupDisabled(true);
+      await chrome.storage.local.set({ [SETUP_KEY]: {
+        engine: ui.engine.value,
+        variant: ui.variant.value,
+        side: ui.side.value,
+        seed: ui.seedInput.value.trim()
+      } });
       setEngineStatus(engineReady ? `${engineName()} ist bereit. Die Zugberechnung l\xE4uft lokal.` : `${engineName()} wird lokal vorbereitet \u2026`);
       startGame(setup);
       if (!engineReady) initWorker();
@@ -2797,6 +2813,9 @@ ${[...moves, score].join(" ")}`;
   if (selfPlay) initializeSelfPlay();
   else {
     initializeStyleControls();
-    void loadSettings().catch((error) => setEngineStatus(error instanceof Error ? error.message : String(error), true));
+    ui.start.disabled = true;
+    void loadSettings().catch((error) => setEngineStatus(error instanceof Error ? error.message : String(error), true)).finally(() => {
+      ui.start.disabled = false;
+    });
   }
 })();
