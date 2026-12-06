@@ -340,7 +340,7 @@
       piece.style.backgroundRepeat = sourceStyle.backgroundRepeat;
       piece.style.mask = sourceStyle.mask;
       piece.style.webkitMask = sourceStyle.webkitMask;
-      piece.style.filter = sourceStyle.filter;
+      if (!drag.board.closest(".lfs-maia-game-page")) piece.style.filter = sourceStyle.filter;
     }
     const svg = createSvgElement("svg", { viewBox: "0 0 100 100", "aria-hidden": "true" });
     svg.classList.add("lfs-move-preview-drag-paths");

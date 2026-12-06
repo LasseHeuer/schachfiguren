@@ -2597,7 +2597,10 @@ test("normal round panel alignment does not chase a transitioning offset", () =>
   const context = vm.createContext({
     document: {
       documentElement: { hasAttribute: () => false },
-      querySelector: () => board,
+      querySelector: selector => {
+        assert.match(selector, /:not\(\.lfs-maia-game-page\)/, "the normal round fit must not target local Maia games");
+        return board;
+      },
       dispatchEvent: event => { if (event.type === "scroll") scrollEvents++; }
     },
     Event: class { constructor(type) { this.type = type; } },
@@ -2608,6 +2611,7 @@ test("normal round panel alignment does not chase a transitioning offset", () =>
     cancelAnimationFrame(id) { frames.delete(id); },
     clearNormalRoundLayout() { clearCalls++; },
     schedulePvPreviewSync() {},
+    settings: { enabled: true },
     normalRoundLayoutTimer: 0
   });
   vm.runInContext(`let normalRoundApp, normalRoundSide, normalRoundTable, normalRoundFrame = 0;\n${syncFunction}\nglobalThis.sync = syncNormalRoundLayout;`, context);

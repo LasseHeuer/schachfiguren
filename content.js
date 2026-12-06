@@ -754,7 +754,7 @@
     const measureAfterFrame = () => {
       normalRoundFrame = requestAnimationFrame(() => {
         if (document.documentElement.hasAttribute("data-lfs-zen-mode")) return;
-        const board = document.querySelector(".round .round__app .main-board cg-board");
+        const board = document.querySelector(".round:not(.lfs-maia-game-page) .round__app .main-board cg-board");
         const app = board?.closest(".round__app");
         const round = app?.closest(".round");
         const side = round?.querySelector(".round__side");

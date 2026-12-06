@@ -677,15 +677,26 @@
         }
         const move = document.createElement("aux8");
         move.classList.toggle("bfCf", ply === index + 1);
-        const select = button(san, "view", index + 1);
-        select.className = "lfs-round-move";
-        move.append(select);
+        move.textContent = san.startsWith("P") ? san.slice(1) : san;
+        move.tabIndex = 0;
+        move.setAttribute("role", "button");
+        move.setAttribute("aria-label", `Zug ${index + 1}: ${move.textContent}`);
+        move.onclick = () => maiaFrame.contentWindow.postMessage({ type: "lfs-maia-table-action", action: "view", index: index + 1 }, extensionOrigin());
+        move.onkeydown = event => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            move.click();
+          }
+        };
         list.append(move);
       }
       const info = document.createElement("p");
       info.className = "status";
       info.setAttribute("role", "status");
       info.textContent = status;
+      const result = document.createElement("div");
+      result.className = "result-wrap";
+      result.append(info);
       const controls = document.createElement("div");
       controls.className = "follow-up";
       const selfPlay = localGameMode === "self-play";
@@ -718,6 +729,7 @@
         flag.dataset.icon = "\ue040";
         resignButton.append(flag);
         resignButton.onclick = () => {
+          resignButton.hidden = true;
           const confirmation = document.createElement("div");
           confirmation.className = "act-confirm";
           const confirm = iconButton("Aufgeben bestätigen", "\ue040", "resign");
@@ -727,6 +739,7 @@
           cancel.onclick = () => {
             icons.classList.remove("confirm");
             confirmation.remove();
+            resignButton.hidden = false;
             resignButton.focus();
           };
           confirmation.append(confirm, cancel);
@@ -768,7 +781,8 @@
       next.disabled = ply === moves.length;
       compact.append(previous, list, next);
       replay.append(navigation, compact);
-      actions.append(info, controls);
+      list.append(result);
+      actions.append(controls);
       maiaTable.replaceChildren(replay, actions);
       if (hadFocus) maiaTable.focus({ preventScroll: true });
       const active = list.querySelector(".bfCf");
