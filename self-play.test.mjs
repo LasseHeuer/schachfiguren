@@ -120,6 +120,18 @@ test("adds a new game at each configured interval across reloads, then returns t
   assert.deepEqual(state.active, { gameId: 4, nodeId: 0 });
 });
 
+test("adds only one game at a time when the collection already has twenty games", () => {
+  const state = loadSelfPlay();
+  startSelfPlay(state, { poolSize: 20, newGameEvery: 1 }, 1000);
+  play(state, "e2e4");
+  assert.equal(state.games.length, 21);
+  assert.deepEqual(state.active, { gameId: 21, nodeId: 0 });
+
+  startSelfPlay(state, { poolSize: 10, newGameEvery: 1 }, 1000, true);
+  assert.equal(state.games.length, 22);
+  assert.deepEqual(state.active, { gameId: 22, nodeId: 0 });
+});
+
 test("changing the insertion interval starts a fresh delay instead of adding a game immediately", () => {
   const state = loadSelfPlay();
   startSelfPlay(state, { poolSize: 2, newGameEvery: 3 }, 1000);
