@@ -24,7 +24,11 @@
   let maiaFrame;
   let maiaPage;
   let maiaBoard;
+  let maiaPromotionMenu;
+  let maiaMaterialTop;
+  let maiaMaterialBottom;
   let maiaTable;
+  let maiaTableState;
   let maiaStyleSide;
   let maiaStylePanel;
   let maiaStyleInputs = new Map();
@@ -577,9 +581,23 @@
     }, chrome.runtime.getURL("").replace(/\/$/, ""));
   }
 
+  function handleMaiaGameNavigation(event) {
+    if (!maiaPage || !maiaTableState || !["ArrowLeft", "ArrowRight"].includes(event.key)
+      || event.altKey || event.ctrlKey || event.metaKey
+      || event.target?.closest?.("input, select, textarea, [contenteditable='true']")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    maiaFrame.contentWindow.postMessage({ type: "lfs-maia-table-action", action: "view",
+      index: Math.max(0, Math.min(maiaTableState.moveCount, maiaTableState.ply + (event.key === "ArrowLeft" ? -1 : 1))) }, extensionOrigin());
+  }
+
   function handleMaiaMessage(event) {
     if (event.source !== maiaFrame?.contentWindow || event.origin !== extensionOrigin()) return;
-    if (event.data?.type === "lfs-maia-board-state") maiaBoard?.update(event.data);
+    if (event.data?.type === "lfs-maia-board-state") {
+      maiaBoard?.update(event.data);
+      renderMaiaMaterial(event.data.captures, event.data.orientation);
+      renderMaiaPromotionMenu(event.data.promotion, event.data.promotionPieces, event.data.promotionSquare, event.data.orientation);
+    }
     else if (event.data?.type === "lfs-maia-style-state") {
       const allowedKeys = new Set(["aggression", "defense", "sacrifice", "risk", "exchanges"]);
       maiaStyleControls = Array.isArray(event.data.controls) ? event.data.controls.filter(control => allowedKeys.has(control?.key)) : [];
@@ -590,7 +608,8 @@
       renderMaiaStylePanel();
     }
     else if (event.data?.type === "lfs-maia-table" && maiaTable) {
-      const { status, moves, resign, promotion, choices, ply, pgn, undo } = event.data;
+      const { status, moves, resign, choices, ply, pgn, undo } = event.data;
+      maiaTableState = { ply, moveCount: moves.length };
       const button = (label, action, index) => {
         const element = document.createElement("button");
         element.type = "button";
@@ -649,18 +668,11 @@
         };
         controls.append(resignButton);
       }
-      promotion.forEach((label, index) => controls.append(button(label, "promotion", index)));
       choices.forEach((label, index) => controls.append(button(label, "move", index)));
       const hadFocus = maiaTable.contains(document.activeElement);
       maiaTable.tabIndex = -1;
       maiaTable.replaceChildren(info, list, controls);
       if (hadFocus) maiaTable.focus({ preventScroll: true });
-      maiaTable.onkeydown = event => {
-        if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
-        event.preventDefault();
-        maiaFrame.contentWindow.postMessage({ type: "lfs-maia-table-action", action: "view",
-          index: Math.max(0, Math.min(moves.length, ply + (event.key === "ArrowLeft" ? -1 : 1))) }, extensionOrigin());
-      };
       const active = list.querySelector(".active");
       list.scrollTop = active ? active.offsetTop - list.offsetTop - list.clientHeight / 2 : 0;
       maiaFrame.hidden = true;
@@ -697,7 +709,18 @@
     const boardElement = document.createElement("div");
     boardElement.className = "round__app__board main-board";
     const ground = document.createElement("div");
-    boardElement.append(ground);
+    maiaPromotionMenu = document.createElement("div");
+    maiaPromotionMenu.id = "promotion-choice";
+    maiaPromotionMenu.className = "lfs-maia-promotion-menu";
+    maiaPromotionMenu.hidden = true;
+    boardElement.append(ground, maiaPromotionMenu);
+    const boardStack = document.createElement("div");
+    boardStack.className = "lfs-maia-board-stack";
+    maiaMaterialTop = document.createElement("div");
+    maiaMaterialTop.className = "material material-top";
+    maiaMaterialBottom = document.createElement("div");
+    maiaMaterialBottom.className = "material material-bottom";
+    boardStack.append(maiaMaterialTop, boardElement, maiaMaterialBottom);
     void import(chrome.runtime.getURL("dist/maia-board.js")).then(({ createBoard }) => {
       if (maiaPage !== page) return;
       const side = document.createElement("aside");
@@ -715,7 +738,7 @@
       page.setAttribute("data-lfs-maia-layout-pending", "");
       document.dispatchEvent(new Event("lfs-maia-round-layout"));
       page.prepend(side, app);
-      app.append(boardElement, maiaTable);
+      app.append(boardStack, maiaTable);
       app.moveBefore(frame, null);
       window.scrollTo({ top: 0, behavior: "instant" });
       maiaBoard = createBoard(ground, (from, to) => {
@@ -726,6 +749,73 @@
       boardElement.remove();
       console.error("Maia Chessground:", error);
     });
+  }
+
+  function renderMaiaPromotionMenu(labels, pieces, square, orientation) {
+    if (!maiaPromotionMenu) return;
+    maiaPromotionMenu.replaceChildren();
+    const pieceLetters = { queen: "q", rook: "r", bishop: "b", knight: "n" };
+    if (!Array.isArray(labels) || !labels.length || !Array.isArray(pieces) || pieces.length !== labels.length
+      || pieces.some(role => !pieceLetters[role]) || !/^[a-h][18]$/.test(square ?? "")) {
+      maiaPromotionMenu.hidden = true;
+      return;
+    }
+    const file = square.charCodeAt(0) - 97;
+    const rank = Number(square[1]);
+    const color = rank === 8 ? "w" : "b";
+    const column = orientation === "black" ? 7 - file : file;
+    const row = orientation === "black" ? rank - 1 : 8 - rank;
+    labels.forEach((label, index) => {
+      const choice = document.createElement("button");
+      choice.type = "button";
+      choice.style.left = `${column * 12.5}%`;
+      choice.style.top = `${(row + (row === 7 ? -index : index)) * 12.5}%`;
+      choice.setAttribute("aria-label", `Umwandeln in ${label}`);
+      choice.title = label;
+      const rankAtChoice = rank === 8 ? rank - index : rank + index;
+      choice.dataset.lfsPromotionTone = (file + rankAtChoice) % 2 === 0 ? "light" : "dark";
+      const image = document.createElement("piece");
+      image.className = `${color === "w" ? "white" : "black"} ${pieces[index]}`;
+      image.setAttribute("aria-hidden", "true");
+      choice.append(image);
+      choice.onclick = () => maiaFrame.contentWindow.postMessage({
+        type: "lfs-maia-table-action", action: "promotion", index,
+      }, extensionOrigin());
+      maiaPromotionMenu.append(choice);
+    });
+    maiaPromotionMenu.hidden = false;
+  }
+
+  function renderMaiaMaterial(captures, orientation) {
+    if (!maiaMaterialTop || !maiaMaterialBottom) return;
+    const value = { pawn: 1, knight: 3, bishop: 3, rook: 5, queen: 9 };
+    const roles = ["pawn", "knight", "bishop", "rook", "queen"];
+    const sideValue = side => (captures?.[side] ?? []).reduce((total, role) => total + (value[role] ?? 0), 0);
+    const totals = { white: sideValue("white"), black: sideValue("black") };
+    const topPlayer = orientation === "black" ? "white" : "black";
+    const bottomPlayer = topPlayer === "white" ? "black" : "white";
+    for (const [element, player] of [[maiaMaterialTop, topPlayer], [maiaMaterialBottom, bottomPlayer]]) {
+      element.replaceChildren();
+      const counts = new Map();
+      for (const role of captures?.[player] ?? []) counts.set(role, (counts.get(role) ?? 0) + 1);
+      for (const role of roles) {
+        const count = counts.get(role) ?? 0;
+        if (!count) continue;
+        const group = document.createElement("div");
+        for (let index = 0; index < count; index += 1) {
+          const piece = document.createElement("mpiece");
+          piece.className = role;
+          group.append(piece);
+        }
+        element.append(group);
+      }
+      const advantage = totals[player] - totals[player === "white" ? "black" : "white"];
+      if (advantage > 0) {
+        const score = document.createElement("score");
+        score.textContent = `+${advantage}`;
+        element.append(score);
+      }
+    }
   }
 
   function extensionOrigin() {
@@ -797,7 +887,11 @@
   function restoreMaiaGamePage() {
     maiaBoard?.destroy();
     maiaBoard = null;
+    maiaPromotionMenu = null;
+    maiaMaterialTop = null;
+    maiaMaterialBottom = null;
     maiaTable = null;
+    maiaTableState = null;
     maiaStyleSide = null;
     maiaStylePanel = null;
     maiaStyleInputs = new Map();
@@ -1315,6 +1409,7 @@
   document.addEventListener("fullscreenchange", scheduleZenToolbarPosition);
   document.addEventListener("scroll", scheduleZenToolbarPosition, true);
   document.addEventListener("lfs-board-layout", scheduleZenToolbarPosition);
+  document.addEventListener("keydown", handleMaiaGameNavigation, true);
   document.addEventListener("click", handleNativePuzzleContinue, true);
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && homePanel) updateHomeTimeline(Date.now());

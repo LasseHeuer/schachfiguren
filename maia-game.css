@@ -139,6 +139,7 @@ button, select, input { color: inherit; }
 .maia-square-check { box-shadow: inset 0 0 0 5px var(--lfs-check-square-color, #ee5649); }
 .maia-square:focus-visible { z-index: 2; outline: 3px solid #ffdf54; outline-offset: -3px; }
 .maia-square img { width: 88%; height: 88%; object-fit: contain; pointer-events: none; user-select: none; }
+.maia-endgame-glyph { position: absolute; z-index: 9; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .maia-coordinate { position: absolute; z-index: 1; color: #26301f; font-size: clamp(0.48rem, 1.25vw, 0.72rem); font-weight: 750; line-height: 1; pointer-events: none; }
 .maia-square-light .maia-coordinate { color: #769656; }
 .maia-square-dark .maia-coordinate { color: #eeeed2; }

@@ -164,6 +164,13 @@ export function moveDestination(position, move) {
   return side ? kingCastlesTo(position.turn, side) : move.to;
 }
 
+export function capturedPiece(position, move) {
+  const target = position.board.get(move.to);
+  if (target) return target;
+  if (position.epSquare !== move.to) return undefined;
+  return position.board.get(move.to + (position.turn === "white" ? -8 : 8));
+}
+
 export function squareName(square) {
   return makeSquare(square);
 }

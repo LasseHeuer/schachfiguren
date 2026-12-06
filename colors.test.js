@@ -1376,6 +1376,17 @@ test("endgame badges stay above the zen clock timelines", () => {
   assert.equal(badges, 2147483647, "the endgame badges keep the highest layer inside the board");
 });
 
+test("Maia promotion choices stay above Chessground and clickable", () => {
+  const { readFileSync } = require("node:fs");
+  const { join } = require("node:path");
+  const css = readFileSync(join(__dirname, "extension.css"), "utf8");
+  const layer = pattern => Number(css.match(pattern)?.[1]);
+  const board = layer(/body \.cg-wrap\s*\{\s*position:\s*relative;\s*z-index:\s*(\d+)\s*!important;/);
+  const promotion = layer(/\.lfs-maia-promotion-menu\s*\{[\s\S]*?z-index:\s*(\d+)\s*!important;/);
+  assert.ok(Number.isFinite(board) && Number.isFinite(promotion));
+  assert.ok(promotion > board, "promotion choices must render and receive clicks above the board");
+});
+
 test("TV mini-game cards keep their native board layout", () => {
   const { readFileSync } = require("node:fs");
   const { join } = require("node:path");
@@ -5691,7 +5702,7 @@ ${marker}`));
       const result = await evaluate(`(() => {
         const sandbox = document.createElement('div');
         sandbox.className = 'lfs-material-size-check';
-        sandbox.innerHTML = '<style>.lfs-material-size-check .material { display:flex; flex-wrap:nowrap; align-items:center; height:40px; line-height:0; white-space:nowrap } .lfs-material-size-check .material > div { display:inline-block!important; margin-inline-start:10px } .lfs-material-size-check .material mpiece { display:inline-block; width:32px; height:32px; margin-inline-start:-10px } .lfs-material-size-check .material mpiece.pawn { margin-inline-start:-15px } .lfs-material-size-check .analyse__player_strip { display:none }</style>';
+        sandbox.innerHTML = '<style>.lfs-material-size-check .material { display:flex; flex-wrap:nowrap; align-items:center; height:40px; line-height:0; white-space:nowrap } .lfs-material-size-check .material > div { display:inline-block!important; margin-inline-start:10px } .lfs-material-size-check .material mpiece { width:32px; height:32px; margin-inline-start:-10px } .lfs-material-size-check .material mpiece.pawn { margin-inline-start:-15px } .lfs-material-size-check .analyse__player_strip { display:none }</style>';
         document.body.append(sandbox);
         const root = document.documentElement;
         const results = [];
@@ -5707,7 +5718,6 @@ ${marker}`));
           sandbox.append(host);
           host.querySelector('.material-bottom').style.cssText = 'writing-mode:vertical-rl;flex-direction:column';
           for (const group of host.querySelectorAll('.material > div')) group.style.setProperty('display', 'inline-block', 'important');
-          for (const piece of host.querySelectorAll('.material mpiece')) piece.style.setProperty('display', 'inline-block', 'important');
           for (const scale of [1, 0.5]) {
             root.toggleAttribute('data-lfs-zen-mode', scale !== 1);
             root.style.setProperty('--lfs-board-ui-scale', String(scale));

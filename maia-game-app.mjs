@@ -1,6 +1,7 @@
 import { castlingSide } from "chessops/chess";
 import { makeSan } from "chessops/san";
 import { createChess960Fen, DEFAULT_MAIA_STYLE, getLegalMoves, moveDestination, moveToUci, normalizeMaiaStyle, positionFromFen, positionToFen, squareName } from "./maia-chess.mjs";
+import { endgameGlyphForColor, endgameGlyphSvg } from "./maia-endgame-glyphs.mjs";
 
 const STORAGE_KEY = "maiaLocalStrength";
 const STYLE_CONTROLS = [
@@ -85,8 +86,7 @@ window.addEventListener("message", event => {
     const { action, index } = event.data;
     if (action === "back") ui.back.click();
     else if (action === "resign") ui.resign.click();
-    else if (action === "promotion") ui.promotionChoices.children[index]?.click();
-    else if (action === "move") ui.moveChoices.children[index]?.click();
+    else if (action === "promotion" || action === "move") choosePendingMove(action, index);
     else if (action === "view" && Number.isInteger(index) && index >= 0 && index <= game.moves.length) {
       game.view = index === game.moves.length ? null : index;
       game.analysis = null;
@@ -107,7 +107,7 @@ window.addEventListener("message", event => {
       game.analysis = game.analysis ? null : (game.history[game.view]?.position ?? game.position).clone();
     }
     if (["view", "undo", "analysis"].includes(action)) {
-      ui.promotionChoices.hidden = ui.moveChoices.hidden = true;
+      clearPendingMoveChoice();
       renderBoard();
       publishTable();
     }
@@ -130,11 +130,11 @@ window.addEventListener("message", event => {
 
 function publishTable() {
   if (!game || !document.documentElement.classList.contains("maia-native-board")) return;
-  const choices = element => element.hidden ? [] : Array.from(element.children, button => button.textContent);
+  const choices = type => game.pendingChoice?.type === type ? game.pendingChoice.labels : [];
   window.parent.postMessage({ type: "lfs-maia-table", status: game.analysis ? "Lokale Analyse" : ui.gameStatus.textContent,
     moves: game.moves.map(move => move.san), resign: !ui.resign.hidden, pgn: game.pgn,
     ply: game.view ?? game.moves.length, analysis: !!game.analysis, undo: !game.ended && game.moves.length > 0,
-    promotion: choices(ui.promotionChoices), choices: choices(ui.moveChoices) }, "https://lichess.org");
+    choices: choices("move") }, "https://lichess.org");
 }
 new MutationObserver(publishTable).observe(ui.game, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden"] });
 
@@ -296,8 +296,17 @@ function renderBoard() {
   const snapshot = game.history[game.view];
   const position = game.analysis ?? snapshot?.position ?? game.position;
   const lastMove = game.analysis ? null : snapshot ? snapshot.lastMove : game.lastMove;
+  const endgame = game.ended && game.view === null && !game.analysis
+    ? { reason: game.endReason, winner: game.winner ?? "draw" }
+    : null;
   if (document.documentElement.classList.contains("maia-native-board")) {
-    const playable = !!game.analysis || (!snapshot && !game.thinking && !game.ended && position.turn === game.playerColor);
+    const promotion = game.pendingChoice?.type === "promotion" ? game.pendingChoice : null;
+    const playable = !promotion && (!!game.analysis || (!snapshot && !game.thinking && !game.ended && position.turn === game.playerColor));
+    const captures = { white: [], black: [] };
+    for (const role of ["pawn", "knight", "bishop", "rook", "queen"]) {
+      const difference = position.board.pieces("white", role).size() - position.board.pieces("black", role).size();
+      if (difference) captures[difference > 0 ? "white" : "black"].push(...Array(Math.abs(difference)).fill(role));
+    }
     const dests = new Map();
     for (const move of playable ? getLegalMoves(position) : []) {
       const from = squareName(move.from);
@@ -308,7 +317,10 @@ function renderBoard() {
     window.parent.postMessage({ type: "lfs-maia-board-state", fen: positionToFen(position),
       orientation: game.playerColor, turn: position.turn, check: position.isCheck(),
       lastMove: lastMove && [squareName(lastMove.from), squareName(lastMove.to)],
-      color: playable ? position.turn : undefined, dests: [...dests] }, "https://lichess.org");
+      color: playable ? position.turn : undefined, dests: [...dests], endgame,
+      pendingPromotion: game.pendingChoice?.type === "promotion",
+      promotion: promotion?.labels, promotionPieces: promotion?.moves.map(move => move.promotion),
+      promotionSquare: promotion && squareName(promotion.moves[0].to), captures }, "https://lichess.org");
     return;
   }
   const legal = !game.thinking && !game.ended && position.turn === game.playerColor && game.selectedFrom !== null
@@ -349,6 +361,15 @@ function renderBoard() {
         image.draggable = false;
         image.dataset.color = piece.color;
         button.append(image);
+      }
+      const endgameGlyph = piece?.role === "king" ? endgameGlyphForColor(endgame, piece.color) : undefined;
+      if (endgameGlyph) {
+        const badge = document.createElementNS(SVG_NS, "svg");
+        badge.setAttribute("class", "maia-endgame-glyph");
+        badge.setAttribute("viewBox", "0 0 100 100");
+        badge.setAttribute("aria-hidden", "true");
+        badge.innerHTML = endgameGlyphSvg(endgameGlyph);
+        button.append(badge);
       }
       if ((game.playerColor === "white" && file === 0) || (game.playerColor === "black" && file === 7)) {
         const rankLabel = document.createElement("span");
@@ -412,6 +433,7 @@ function startGame(setup) {
     repetition: new Map(),
     thinking: false,
     ended: false,
+    pendingChoice: null,
   };
   game.repetition.set(positionKey(game.position), 1);
   game.history = [{ position: game.position.clone(), lastMove: null }];
@@ -557,41 +579,56 @@ async function makeBotMove() {
 }
 
 function showMoveChoices(moves, label) {
+  game.pendingChoice = { type: "move", moves, labels: moves.map(label) };
+  ui.promotionChoices.hidden = true;
   ui.moveChoices.replaceChildren();
-  for (const move of moves) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "button button-metal maia-button";
-      button.textContent = label(move);
-    button.addEventListener("click", () => {
-      ui.moveChoices.hidden = true;
-      playMove(move, !!game.analysis);
-    }, { once: true });
+  for (const [index, labelText] of game.pendingChoice.labels.entries()) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "button button-metal maia-button";
+    button.textContent = labelText;
+    button.addEventListener("click", () => choosePendingMove("move", index), { once: true });
     ui.moveChoices.append(button);
   }
   ui.moveChoices.hidden = false;
+  publishTable();
 }
 
 function requestMoveChoice(moves) {
-  const promotions = moves.filter((move) => move.promotion);
+    const promotions = ["queen", "rook", "bishop", "knight"].map(role => moves.find(move => move.promotion === role)).filter(Boolean);
   if (promotions.length) {
-    ui.promotionChoices.replaceChildren();
     const names = { queen: "Dame", rook: "Turm", bishop: "Läufer", knight: "Springer" };
-    for (const move of promotions) {
+    game.pendingChoice = { type: "promotion", moves: promotions, labels: promotions.map((move) => names[move.promotion]) };
+    ui.moveChoices.hidden = true;
+    ui.promotionChoices.replaceChildren();
+    for (const [index, label] of game.pendingChoice.labels.entries()) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "button button-metal maia-button";
-      button.textContent = names[move.promotion];
-      button.addEventListener("click", () => {
-        ui.promotionChoices.hidden = true;
-        playMove(move, !!game.analysis);
-      }, { once: true });
+      button.textContent = label;
+      button.addEventListener("click", () => choosePendingMove("promotion", index), { once: true });
       ui.promotionChoices.append(button);
     }
     ui.promotionChoices.hidden = false;
+    publishTable();
     return;
   }
   showMoveChoices(moves, (move) => castlingSide(game.position, move) ? `Rochade ${makeSan(game.position, move)}` : `Normaler Zug ${makeSan(game.position, move)}`);
+}
+
+function choosePendingMove(type, index) {
+  const pending = game?.pendingChoice;
+  if (pending?.type !== type || !Number.isInteger(index)) return;
+  const move = pending.moves[index];
+  if (!move) return;
+  clearPendingMoveChoice();
+  playMove(move, !!game.analysis);
+}
+
+function clearPendingMoveChoice() {
+  if (game) game.pendingChoice = null;
+  ui.promotionChoices.hidden = true;
+  ui.moveChoices.hidden = true;
 }
 
 function handleBoardClick(event) {
@@ -618,15 +655,15 @@ function handleBoardSquare(square) {
   const piece = game.position.board.get(square);
   if (piece?.color === game.playerColor && allMoves.some((move) => move.from === square)) {
     game.selectedFrom = square;
-    ui.promotionChoices.hidden = true;
-    ui.moveChoices.hidden = true;
   } else {
     game.selectedFrom = null;
   }
+  clearPendingMoveChoice();
   renderBoard();
 }
 
 function playMove(move, analysis = false) {
+  clearPendingMoveChoice();
   if (analysis && game?.analysis) {
     game.analysis.play(move);
     renderBoard();
@@ -656,20 +693,24 @@ function playMove(move, analysis = false) {
   const outcome = position.outcome();
   if (outcome) {
     const result = outcome.winner === undefined ? "draw" : outcome.winner === currentGame.playerColor ? "win" : "loss";
-    finishGame(result, result === "draw" ? "Remis" : result === "win" ? "Du hast gewonnen" : "Maia hat gewonnen");
+    const reason = position.isCheckmate() ? "mate" : position.isStalemate() ? "stalemate" : "draw";
+    finishGame(result, result === "draw" ? "Remis" : result === "win" ? "Du hast gewonnen" : "Maia hat gewonnen", reason);
     return;
   }
   if (position.halfmoves >= 100 || repetitions >= 3) {
-    finishGame("draw", position.halfmoves >= 100 ? "Remis nach der 50-Züge-Regel" : "Remis durch dreifache Stellungswiederholung");
+    finishGame("draw", position.halfmoves >= 100 ? "Remis nach der 50-Züge-Regel" : "Remis durch dreifache Stellungswiederholung", "draw");
     return;
   }
   if (position.turn !== currentGame.playerColor) void makeBotMove();
   else ui.gameStatus.textContent = "Du bist am Zug";
 }
 
-function finishGame(result, message) {
+function finishGame(result, message, reason) {
   if (!game || game.ended) return;
   game.ended = true;
+  game.result = result;
+  game.endReason = reason;
+  game.winner = result === "draw" ? null : result === "win" ? game.playerColor : game.playerColor === "white" ? "black" : "white";
   const score = result === "draw" ? "1/2-1/2" : (result === "win") === (game.playerColor === "white") ? "1-0" : "0-1";
   const tags = [`[White "${game.playerColor === "white" ? "Spieler" : "Maia"}"]`,
     `[Black "${game.playerColor === "black" ? "Spieler" : "Maia"}"]`, `[Result "${score}"]`];
@@ -684,8 +725,7 @@ function finishGame(result, message) {
   void saveStrength();
   ui.gameStatus.textContent = `${message} · neue Schätzung: ${profile.playerRating} Elo`;
   ui.resign.hidden = true;
-  ui.promotionChoices.hidden = true;
-  ui.moveChoices.hidden = true;
+  clearPendingMoveChoice();
   updateGameLabels();
   renderBoard();
 }
@@ -757,7 +797,7 @@ ui.close.addEventListener("click", () => {
   if (window.parent !== window) notifyParent("close");
   else window.location.assign("https://lichess.org/");
 });
-ui.resign.addEventListener("click", () => finishGame("loss", "Du hast aufgegeben"));
+ui.resign.addEventListener("click", () => finishGame("loss", "Du hast aufgegeben", "resign"));
 
 initializeStyleControls();
 void loadSettings().catch((error) => setEngineStatus(error instanceof Error ? error.message : String(error), true));

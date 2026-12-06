@@ -1559,6 +1559,32 @@
     return { fen, index: Math.max(0, Math.min(959, Math.trunc(Number(index) || 0))) };
   }
 
+  // maia-endgame-glyphs.mjs
+  var LOSER_GLYPHS = { mate: "mate", resign: "resign", timeout: "abandoned", outoftime: "outoftime" };
+  var DRAW_GLYPHS = { stalemate: "stalemate", draw: "draw", insufficientMaterialClaim: "draw", timeout: "draw", outoftime: "draw" };
+  var GLYPH_PATHS = {
+    mate: ["#df5353", '<path fill="none" stroke="#fff" stroke-width="8" d="M38 18 33 82M62 18l-5 64M20 40h60M18 62h60"/>'],
+    resign: ["#df5353", '<path fill="#fff" transform="translate(10 10) scale(.8)" d="M20 14h8v72h-8zm8 4h45c4 0 6 3 3 6l-9 19 9 19c3 3 1 6-3 6H28z"/>'],
+    abandoned: ["#df5353", '<path fill="#fff" transform="translate(11 11) scale(.78)" d="M18 12h10v76H18zm10 0h28v10H28zm0 66h28v10H28zM47 42h25L62 32l7-7 23 24-23 24-7-7 10-10H47z"/>'],
+    outoftime: ["#df5353", '<circle cx="50" cy="50" r="32" fill="none" stroke="#fff" stroke-width="8"/><path fill="#fff" d="M46 30h8v22h-8zm0 18h20v8H46z"/>'],
+    unknown: ["#df5353", '<path fill="#fff" transform="translate(10 10) scale(.8)" d="M18 18h12l20 20 20-20h12v12L62 50l20 20v12H70L50 62 30 82H18V70l20-20L18 30z"/>'],
+    draw: ["#82c2ef", '<path fill="#fff" transform="translate(10 10) scale(.8)" d="M18 27h64v12H18zm0 34h64v12H18z"/>'],
+    stalemate: ["#82c2ef", '<path fill="none" stroke="#fff" stroke-width="9" d="M31 48v-9c0-11 8-19 19-19s19 8 19 19v9"/><path fill="#fff" d="M24 43h52v38H24z"/><circle cx="50" cy="59" r="4" fill="#82c2ef"/><path fill="#82c2ef" d="M47 60h6v12h-6z"/>']
+  };
+  function svgForGlyph(glyph) {
+    const [fill, path] = GLYPH_PATHS[glyph] ?? GLYPH_PATHS.unknown;
+    return `<defs><filter id="a"><feDropShadow dx="4" dy="7" flood-opacity=".5" stdDeviation="5"/></filter></defs><g transform="matrix(.4 0 0 .4 71 -12)"><circle cx="50" cy="50" r="50" fill="${fill}" filter="url(#a)"/>${path}</g>`;
+  }
+  function endgameGlyphForColor(endgame, color) {
+    if (!endgame) return void 0;
+    if (endgame.winner === "draw" || !endgame.winner) return DRAW_GLYPHS[endgame.reason];
+    if (color === endgame.winner) return void 0;
+    return LOSER_GLYPHS[endgame.reason] ?? "unknown";
+  }
+  function endgameGlyphSvg(glyph) {
+    return svgForGlyph(glyph);
+  }
+
   // maia-game-app.mjs
   var STORAGE_KEY = "maiaLocalStrength";
   var STYLE_CONTROLS = [
@@ -1661,8 +1687,7 @@
       const { action, index } = event.data;
       if (action === "back") ui.back.click();
       else if (action === "resign") ui.resign.click();
-      else if (action === "promotion") ui.promotionChoices.children[index]?.click();
-      else if (action === "move") ui.moveChoices.children[index]?.click();
+      else if (action === "promotion" || action === "move") choosePendingMove(action, index);
       else if (action === "view" && Number.isInteger(index) && index >= 0 && index <= game.moves.length) {
         game.view = index === game.moves.length ? null : index;
         game.analysis = null;
@@ -1693,7 +1718,7 @@
         game.analysis = game.analysis ? null : (game.history[game.view]?.position ?? game.position).clone();
       }
       if (["view", "undo", "analysis"].includes(action)) {
-        ui.promotionChoices.hidden = ui.moveChoices.hidden = true;
+        clearPendingMoveChoice();
         renderBoard();
         publishTable();
       }
@@ -1715,7 +1740,7 @@
   });
   function publishTable() {
     if (!game || !document.documentElement.classList.contains("maia-native-board")) return;
-    const choices = (element) => element.hidden ? [] : Array.from(element.children, (button) => button.textContent);
+    const choices = (type) => game.pendingChoice?.type === type ? game.pendingChoice.labels : [];
     window.parent.postMessage({
       type: "lfs-maia-table",
       status: game.analysis ? "Lokale Analyse" : ui.gameStatus.textContent,
@@ -1725,8 +1750,7 @@
       ply: game.view ?? game.moves.length,
       analysis: !!game.analysis,
       undo: !game.ended && game.moves.length > 0,
-      promotion: choices(ui.promotionChoices),
-      choices: choices(ui.moveChoices)
+      choices: choices("move")
     }, "https://lichess.org");
   }
   new MutationObserver(publishTable).observe(ui.game, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden"] });
@@ -1872,8 +1896,15 @@
     const snapshot = game.history[game.view];
     const position = game.analysis ?? snapshot?.position ?? game.position;
     const lastMove = game.analysis ? null : snapshot ? snapshot.lastMove : game.lastMove;
+    const endgame = game.ended && game.view === null && !game.analysis ? { reason: game.endReason, winner: game.winner ?? "draw" } : null;
     if (document.documentElement.classList.contains("maia-native-board")) {
-      const playable = !!game.analysis || !snapshot && !game.thinking && !game.ended && position.turn === game.playerColor;
+      const promotion = game.pendingChoice?.type === "promotion" ? game.pendingChoice : null;
+      const playable = !promotion && (!!game.analysis || !snapshot && !game.thinking && !game.ended && position.turn === game.playerColor);
+      const captures = { white: [], black: [] };
+      for (const role of ["pawn", "knight", "bishop", "rook", "queen"]) {
+        const difference = position.board.pieces("white", role).size() - position.board.pieces("black", role).size();
+        if (difference) captures[difference > 0 ? "white" : "black"].push(...Array(Math.abs(difference)).fill(role));
+      }
       const dests = /* @__PURE__ */ new Map();
       for (const move of playable ? getLegalMoves(position) : []) {
         const from = squareName(move.from);
@@ -1889,7 +1920,13 @@
         check: position.isCheck(),
         lastMove: lastMove && [squareName(lastMove.from), squareName(lastMove.to)],
         color: playable ? position.turn : void 0,
-        dests: [...dests]
+        dests: [...dests],
+        endgame,
+        pendingPromotion: game.pendingChoice?.type === "promotion",
+        promotion: promotion?.labels,
+        promotionPieces: promotion?.moves.map((move) => move.promotion),
+        promotionSquare: promotion && squareName(promotion.moves[0].to),
+        captures
       }, "https://lichess.org");
       return;
     }
@@ -1928,6 +1965,15 @@
           image.draggable = false;
           image.dataset.color = piece.color;
           button.append(image);
+        }
+        const endgameGlyph = piece?.role === "king" ? endgameGlyphForColor(endgame, piece.color) : void 0;
+        if (endgameGlyph) {
+          const badge = document.createElementNS(SVG_NS, "svg");
+          badge.setAttribute("class", "maia-endgame-glyph");
+          badge.setAttribute("viewBox", "0 0 100 100");
+          badge.setAttribute("aria-hidden", "true");
+          badge.innerHTML = endgameGlyphSvg(endgameGlyph);
+          button.append(badge);
         }
         if (game.playerColor === "white" && file === 0 || game.playerColor === "black" && file === 7) {
           const rankLabel = document.createElement("span");
@@ -1987,7 +2033,8 @@
       lastMove: null,
       repetition: /* @__PURE__ */ new Map(),
       thinking: false,
-      ended: false
+      ended: false,
+      pendingChoice: null
     };
     game.repetition.set(positionKey(game.position), 1);
     game.history = [{ position: game.position.clone(), lastMove: null }];
@@ -2126,40 +2173,53 @@
     }
   }
   function showMoveChoices(moves, label) {
+    game.pendingChoice = { type: "move", moves, labels: moves.map(label) };
+    ui.promotionChoices.hidden = true;
     ui.moveChoices.replaceChildren();
-    for (const move of moves) {
+    for (const [index, labelText] of game.pendingChoice.labels.entries()) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "button button-metal maia-button";
-      button.textContent = label(move);
-      button.addEventListener("click", () => {
-        ui.moveChoices.hidden = true;
-        playMove(move, !!game.analysis);
-      }, { once: true });
+      button.textContent = labelText;
+      button.addEventListener("click", () => choosePendingMove("move", index), { once: true });
       ui.moveChoices.append(button);
     }
     ui.moveChoices.hidden = false;
+    publishTable();
   }
   function requestMoveChoice(moves) {
-    const promotions = moves.filter((move) => move.promotion);
+    const promotions = ["queen", "rook", "bishop", "knight"].map((role) => moves.find((move) => move.promotion === role)).filter(Boolean);
     if (promotions.length) {
-      ui.promotionChoices.replaceChildren();
       const names = { queen: "Dame", rook: "Turm", bishop: "L\xE4ufer", knight: "Springer" };
-      for (const move of promotions) {
+      game.pendingChoice = { type: "promotion", moves: promotions, labels: promotions.map((move) => names[move.promotion]) };
+      ui.moveChoices.hidden = true;
+      ui.promotionChoices.replaceChildren();
+      for (const [index, label] of game.pendingChoice.labels.entries()) {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "button button-metal maia-button";
-        button.textContent = names[move.promotion];
-        button.addEventListener("click", () => {
-          ui.promotionChoices.hidden = true;
-          playMove(move, !!game.analysis);
-        }, { once: true });
+        button.textContent = label;
+        button.addEventListener("click", () => choosePendingMove("promotion", index), { once: true });
         ui.promotionChoices.append(button);
       }
       ui.promotionChoices.hidden = false;
+      publishTable();
       return;
     }
     showMoveChoices(moves, (move) => castlingSide(game.position, move) ? `Rochade ${makeSan(game.position, move)}` : `Normaler Zug ${makeSan(game.position, move)}`);
+  }
+  function choosePendingMove(type, index) {
+    const pending = game?.pendingChoice;
+    if (pending?.type !== type || !Number.isInteger(index)) return;
+    const move = pending.moves[index];
+    if (!move) return;
+    clearPendingMoveChoice();
+    playMove(move, !!game.analysis);
+  }
+  function clearPendingMoveChoice() {
+    if (game) game.pendingChoice = null;
+    ui.promotionChoices.hidden = true;
+    ui.moveChoices.hidden = true;
   }
   function handleBoardClick(event) {
     const squareControl = event.target.closest("[data-square]");
@@ -2183,14 +2243,14 @@
     const piece = game.position.board.get(square);
     if (piece?.color === game.playerColor && allMoves.some((move) => move.from === square)) {
       game.selectedFrom = square;
-      ui.promotionChoices.hidden = true;
-      ui.moveChoices.hidden = true;
     } else {
       game.selectedFrom = null;
     }
+    clearPendingMoveChoice();
     renderBoard();
   }
   function playMove(move, analysis = false) {
+    clearPendingMoveChoice();
     if (analysis && game?.analysis) {
       game.analysis.play(move);
       renderBoard();
@@ -2219,19 +2279,23 @@
     const outcome = position.outcome();
     if (outcome) {
       const result = outcome.winner === void 0 ? "draw" : outcome.winner === currentGame.playerColor ? "win" : "loss";
-      finishGame(result, result === "draw" ? "Remis" : result === "win" ? "Du hast gewonnen" : "Maia hat gewonnen");
+      const reason = position.isCheckmate() ? "mate" : position.isStalemate() ? "stalemate" : "draw";
+      finishGame(result, result === "draw" ? "Remis" : result === "win" ? "Du hast gewonnen" : "Maia hat gewonnen", reason);
       return;
     }
     if (position.halfmoves >= 100 || repetitions >= 3) {
-      finishGame("draw", position.halfmoves >= 100 ? "Remis nach der 50-Z\xFCge-Regel" : "Remis durch dreifache Stellungswiederholung");
+      finishGame("draw", position.halfmoves >= 100 ? "Remis nach der 50-Z\xFCge-Regel" : "Remis durch dreifache Stellungswiederholung", "draw");
       return;
     }
     if (position.turn !== currentGame.playerColor) void makeBotMove();
     else ui.gameStatus.textContent = "Du bist am Zug";
   }
-  function finishGame(result, message) {
+  function finishGame(result, message, reason) {
     if (!game || game.ended) return;
     game.ended = true;
+    game.result = result;
+    game.endReason = reason;
+    game.winner = result === "draw" ? null : result === "win" ? game.playerColor : game.playerColor === "white" ? "black" : "white";
     const score = result === "draw" ? "1/2-1/2" : result === "win" === (game.playerColor === "white") ? "1-0" : "0-1";
     const tags = [
       `[White "${game.playerColor === "white" ? "Spieler" : "Maia"}"]`,
@@ -2251,8 +2315,7 @@ ${[...moves, score].join(" ")}`;
     void saveStrength();
     ui.gameStatus.textContent = `${message} \xB7 neue Sch\xE4tzung: ${profile.playerRating} Elo`;
     ui.resign.hidden = true;
-    ui.promotionChoices.hidden = true;
-    ui.moveChoices.hidden = true;
+    clearPendingMoveChoice();
     updateGameLabels();
     renderBoard();
   }
@@ -2322,7 +2385,7 @@ ${[...moves, score].join(" ")}`;
     if (window.parent !== window) notifyParent("close");
     else window.location.assign("https://lichess.org/");
   });
-  ui.resign.addEventListener("click", () => finishGame("loss", "Du hast aufgegeben"));
+  ui.resign.addEventListener("click", () => finishGame("loss", "Du hast aufgegeben", "resign"));
   initializeStyleControls();
   void loadSettings().catch((error) => setEngineStatus(error instanceof Error ? error.message : String(error), true));
 })();

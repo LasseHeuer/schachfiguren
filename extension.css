@@ -2057,6 +2057,7 @@ html:not([data-lfs-disabled]) .material > div {
 }
 
 html:not([data-lfs-disabled]) .material mpiece {
+  display: inline-block !important;
   width: var(--lfs-material-size) !important;
   height: var(--lfs-material-size) !important;
   margin-inline-start: calc(-6.25px * var(--lfs-board-ui-scale, 1) * var(--lfs-material-scale, 1)) !important;
@@ -3163,6 +3164,17 @@ main.lobby:has(> .lfs-maia-game-page.round) { display: contents; }
   min-width: 0;
 }
 
+.lfs-maia-board-stack {
+  display: flex;
+  grid-area: 1 / 1;
+  width: 100%;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.lfs-maia-board-stack > .material { min-height: var(--lfs-material-size, 20px); }
+
 .lfs-maia-game-page .main-board {
   position: relative;
   min-width: 0;
@@ -3182,6 +3194,35 @@ main.lobby:has(> .lfs-maia-game-page.round) { display: contents; }
   width: 100%;
   height: 100%;
 }
+
+.lfs-maia-promotion-menu {
+  position: absolute;
+  inset: 0;
+  z-index: 2147483647 !important;
+  background: #0005;
+  pointer-events: auto !important;
+}
+
+.lfs-maia-promotion-menu[hidden] { display: none; }
+.lfs-maia-promotion-menu > button {
+  position: absolute;
+  width: 12.5%;
+  height: 12.5%;
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--c-border, #3b4049);
+  background: var(--c-bg-box, #22252b);
+  cursor: pointer;
+}
+.lfs-maia-promotion-menu > button[data-lfs-promotion-tone="light"] { background-color: var(--lfs-board-light-active, #f0d9b5); }
+.lfs-maia-promotion-menu > button[data-lfs-promotion-tone="dark"] { background-color: var(--lfs-board-dark-active, #b58863); }
+.lfs-maia-promotion-menu > button > piece { position: relative; display: block; width: 100%; height: 100%; transform: none; pointer-events: none; }
+.lfs-maia-promotion-menu > button:hover,
+.lfs-maia-promotion-menu > button:focus-visible { outline: 2px solid var(--c-primary, #83b4ff); outline-offset: -2px; }
 
 .lfs-maia-game-page.round .round__app__table {
   display: flex;

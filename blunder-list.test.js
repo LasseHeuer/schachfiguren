@@ -693,6 +693,45 @@ test("Maia home button opens a local game dialog in the current Lichess tab", ()
   assert.match(pageSource, /class="button button-metal lobby__start__button lobby__start__button--ai maia-button maia-button-primary"/);
 });
 
+test("Maia game uses arrow keys to navigate through moves regardless of move-list focus", () => {
+  const { api, context } = loadList("puzzle-playlist.js", `
+    handleMaiaGameNavigation,
+    setupNavigation: (ply, moveCount) => {
+      maiaPage = {};
+      maiaTable = {};
+      maiaTableState = { ply, moveCount };
+      maiaFrame = { contentWindow: { postMessage: message => { globalThis.maiaNavigation = message; } } };
+    }
+  `);
+  const handleKeydown = api.handleMaiaGameNavigation;
+  assert.equal(typeof handleKeydown, "function");
+  assert.match(readFileSync(join(__dirname, "puzzle-playlist.js"), "utf8"),
+    /document\.addEventListener\("keydown", handleMaiaGameNavigation, true\)/);
+
+  const sendKey = (key, target = { closest: () => null }) => {
+    let prevented = false;
+    let stopped = false;
+    handleKeydown({ key, target, preventDefault: () => { prevented = true; }, stopPropagation: () => { stopped = true; } });
+    return { prevented, stopped };
+  };
+
+  api.setupNavigation(3, 6);
+  assert.deepEqual(sendKey("ArrowLeft"), { prevented: true, stopped: true });
+  assert.equal(context.maiaNavigation.index, 2);
+  api.setupNavigation(3, 6);
+  sendKey("ArrowRight");
+  assert.equal(context.maiaNavigation.index, 4);
+  api.setupNavigation(0, 6);
+  sendKey("ArrowLeft");
+  assert.equal(context.maiaNavigation.index, 0);
+  api.setupNavigation(6, 6);
+  sendKey("ArrowRight");
+  assert.equal(context.maiaNavigation.index, 6);
+  api.setupNavigation(3, 6);
+  assert.deepEqual(sendKey("ArrowLeft", { closest: () => ({ tagName: "INPUT" }) }), { prevented: false, stopped: false });
+  assert.equal(context.maiaNavigation.index, 6);
+});
+
 test("playlist click opens the list when all saved cards are scheduled for later", () => {
   const { api, assigned, context } = loadList("puzzle-playlist.js", `
     ensureHomeClickHandler,

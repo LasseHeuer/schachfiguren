@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { castlingSide } from "chessops/chess";
 import { parseSquare } from "chessops/util";
-import { chooseMaiaMove, createChess960Fen, DEFAULT_MAIA_STYLE, getLegalMoves, moveDestination, movePolicyIndex, normalizeMaiaStyle, parseUciMove, positionFromFen } from "./maia-chess.mjs";
+import { capturedPiece, chooseMaiaMove, createChess960Fen, DEFAULT_MAIA_STYLE, getLegalMoves, moveDestination, movePolicyIndex, normalizeMaiaStyle, parseUciMove, positionFromFen } from "./maia-chess.mjs";
+import { endgameGlyphForColor, endgameGlyphSvg, endgameShapes } from "./maia-endgame-glyphs.mjs";
 
 test("Maia style settings are clamped and neutral settings preserve move sampling", () => {
   assert.deepEqual(normalizeMaiaStyle({ aggression: -5, defense: 140, sacrifice: "invalid", risk: 25 }), {
@@ -51,6 +52,38 @@ test("Maia move policy indices match the official board and promotion layout", (
 
   const promotion = positionFromFen("3rk3/4P3/8/8/8/8/8/4K3 w - - 0 1");
   assert.equal(movePolicyIndex(promotion, parseUciMove("e7d8r")), 4237);
+  assert.deepEqual(getLegalMoves(promotion)
+    .filter(move => move.from === parseSquare("e7") && moveDestination(promotion, move) === parseSquare("d8"))
+    .map(move => move.promotion)
+    .sort(), ["bishop", "knight", "queen", "rook"]);
+  for (const move of getLegalMoves(promotion).filter(move => move.from === parseSquare("e7") && move.to === parseSquare("d8"))) {
+    const promoted = promotion.clone();
+    promoted.play(move);
+    assert.equal(promoted.board.get(parseSquare("d8")).role, move.promotion);
+    assert.equal(promoted.board.get(parseSquare("e7")), undefined);
+  }
+  const capture = getLegalMoves(promotion).find(move => move.from === parseSquare("e7") && move.to === parseSquare("d8"));
+  assert.equal(capturedPiece(promotion, capture).color, "black");
+  assert.equal(capturedPiece(promotion, capture).role, "rook");
+
+  const enPassant = positionFromFen("7k/8/8/3pP3/8/8/8/4K3 w - d6 0 1");
+  const enPassantMove = getLegalMoves(enPassant).find(move => move.from === parseSquare("e5") && move.to === parseSquare("d6"));
+  assert.equal(capturedPiece(enPassant, enPassantMove).color, "black");
+  assert.equal(capturedPiece(enPassant, enPassantMove).role, "pawn");
+});
+
+test("Maia endgame glyphs match Lichess result glyphs on the correct kings", () => {
+  const fen = "3rk3/4P3/8/8/8/8/8/4K3 w - - 0 1";
+  const mate = { reason: "mate", winner: "white" };
+  assert.deepEqual(endgameShapes(fen, mate).map(shape => shape.orig), ["e8"]);
+  assert.equal(endgameGlyphForColor(mate, "white"), undefined);
+  assert.equal(endgameGlyphForColor(mate, "black"), "mate");
+  assert.match(endgameGlyphSvg("mate"), /fill="#df5353"/);
+  assert.match(endgameGlyphSvg("mate"), /stroke-width="8"/);
+
+  const stalemate = { reason: "stalemate", winner: "draw" };
+  assert.deepEqual(endgameShapes(fen, stalemate).map(shape => shape.orig), ["e1", "e8"]);
+  assert.equal(endgameGlyphForColor(stalemate, "white"), "stalemate");
 });
 
 test("standard positions expose the expected initial legal moves", () => {
