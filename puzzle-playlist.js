@@ -20,6 +20,8 @@
   let homePanel;
   let homeSide;
   let maiaHomeButton;
+  let selfPlayHomeButton;
+  let localGameMode;
   let maiaDialog;
   let maiaFrame;
   let maiaPage;
@@ -29,6 +31,7 @@
   let maiaMaterialBottom;
   let maiaTable;
   let maiaTableState;
+  let selfPlayZenRemove;
   let maiaStyleSide;
   let maiaStylePanel;
   let maiaStyleInputs = new Map();
@@ -516,6 +519,8 @@
     if (!computerButton?.parentElement) {
       maiaHomeButton?.remove();
       maiaHomeButton = null;
+      selfPlayHomeButton?.remove();
+      selfPlayHomeButton = null;
       return;
     }
     if (!maiaHomeButton) {
@@ -526,18 +531,32 @@
         .trim() + " lfs-maia-home-button";
       maiaHomeButton.textContent = "Lokal gegen Maia spielen";
       maiaHomeButton.setAttribute("aria-label", "Lokales Spiel gegen Maia öffnen");
-      maiaHomeButton.addEventListener("click", openMaiaGame);
+      maiaHomeButton.addEventListener("click", () => openMaiaGame());
     }
     if (maiaHomeButton.parentElement !== computerButton.parentElement || maiaHomeButton.previousElementSibling !== computerButton) {
       computerButton.parentElement.insertBefore(maiaHomeButton, computerButton.nextSibling);
     }
+    if (!selfPlayHomeButton) {
+      selfPlayHomeButton = document.createElement("button");
+      selfPlayHomeButton.type = "button";
+      selfPlayHomeButton.className = maiaHomeButton.className;
+      selfPlayHomeButton.textContent = "Self Play";
+      selfPlayHomeButton.addEventListener("click", () => openMaiaGame("self-play"));
+    }
+    if (selfPlayHomeButton.parentElement !== computerButton.parentElement || selfPlayHomeButton.previousElementSibling !== maiaHomeButton) {
+      computerButton.parentElement.insertBefore(selfPlayHomeButton, maiaHomeButton.nextSibling);
+    }
   }
 
-  function openMaiaGame() {
+  function openMaiaGame(mode = "maia") {
+    if (maiaDialog && localGameMode !== mode) closeMaiaGame();
+    localGameMode = mode;
+    const selfPlay = mode === "self-play";
     if (!maiaDialog) {
+      const title = selfPlay ? "Self Play" : "Lokales Spiel gegen Maia";
       maiaDialog = document.createElement("dialog");
       maiaDialog.className = "game-setup-dialog lfs-maia-game-dialog";
-      maiaDialog.setAttribute("aria-label", "Lokales Spiel gegen Maia");
+      maiaDialog.setAttribute("aria-label", title);
       const closeButton = document.createElement("button");
       closeButton.className = "close-button";
       closeButton.type = "button";
@@ -546,8 +565,8 @@
       closeButton.addEventListener("click", closeMaiaGame);
       maiaFrame = document.createElement("iframe");
       maiaFrame.className = "lfs-maia-game-frame";
-      maiaFrame.title = "Lokales Spiel gegen Maia";
-      maiaFrame.src = chrome.runtime.getURL("maia-game.html");
+      maiaFrame.title = title;
+      maiaFrame.src = chrome.runtime.getURL("maia-game.html") + (selfPlay ? "?mode=self-play" : "");
       maiaFrame.addEventListener("load", () => {
         maiaFrame.dataset.maiaLoaded = "true";
         sendMaiaTheme();
@@ -599,16 +618,22 @@
       renderMaiaPromotionMenu(event.data.promotion, event.data.promotionPieces, event.data.promotionSquare, event.data.orientation);
     }
     else if (event.data?.type === "lfs-maia-style-state") {
-      const allowedKeys = new Set(["aggression", "defense", "sacrifice", "risk", "exchanges"]);
-      maiaStyleControls = Array.isArray(event.data.controls) ? event.data.controls.filter(control => allowedKeys.has(control?.key)) : [];
-      maiaStyle = Object.fromEntries(maiaStyleControls.map(({ key }) => {
+      const allowedKeys = new Set(["elo", "aggression", "defense", "sacrifice", "risk", "exchanges", "classical"]);
+      const controls = Array.isArray(event.data.controls) ? event.data.controls.filter(control => allowedKeys.has(control?.key)) : [];
+      if (controls.map(control => control.key).join() !== maiaStyleControls.map(control => control.key).join()) {
+        maiaStylePanel?.remove();
+        maiaStyleInputs.clear();
+      }
+      maiaStyleControls = controls;
+      maiaStyle = Object.fromEntries(maiaStyleControls.map(({ key, min = 0, max = 100 }) => {
         const value = Number(event.data.style?.[key]);
-        return [key, Number.isFinite(value) ? Math.max(0, Math.min(100, Math.round(value))) : 50];
+        const fallback = key === "elo" ? 1420 : 50;
+        return [key, Number.isFinite(value) ? Math.max(min, Math.min(max, Math.round(value))) : fallback];
       }));
       renderMaiaStylePanel();
     }
     else if (event.data?.type === "lfs-maia-table" && maiaTable) {
-      const { status, moves, resign, choices, ply, pgn, undo } = event.data;
+      const { status, moves, resign, choices, ply, pgn, undo, variations, canRemovePosition } = event.data;
       maiaTableState = { ply, moveCount: moves.length };
       const button = (label, action, index) => {
         const element = document.createElement("button");
@@ -635,7 +660,8 @@
       info.textContent = status;
       const controls = document.createElement("div");
       controls.className = "rcontrols";
-      controls.append(button("Spiel-Erstellung", "back"));
+      const selfPlay = localGameMode === "self-play";
+      controls.append(button(selfPlay ? "Einstellungen" : "Spiel-Erstellung", "back"));
       controls.append(button("⏮", "view", 0), button("◀", "view", Math.max(0, ply - 1)),
         button("▶", "view", Math.min(moves.length, ply + 1)), button("⏭", "view", moves.length));
       if (typeof pgn === "string") {
@@ -669,6 +695,26 @@
         controls.append(resignButton);
       }
       choices.forEach((label, index) => controls.append(button(label, "move", index)));
+      if (selfPlay) {
+        const remove = button("Stellung entfernen", "remove-position");
+        remove.disabled = !canRemovePosition;
+        controls.append(remove, button("Startseite", "close"));
+        if (!selfPlayZenRemove) {
+          selfPlayZenRemove = button("Stellung entfernen", "remove-position");
+          selfPlayZenRemove.classList.add("lfs-self-play-zen-remove");
+          document.body.append(selfPlayZenRemove);
+        }
+        selfPlayZenRemove.disabled = remove.disabled;
+      }
+      if (selfPlay && variations?.length) {
+        const select = document.createElement("select");
+        select.setAttribute("aria-label", "Gespeicherte Fortsetzungen");
+        select.append(new Option("Fortsetzung ansehen", ""), ...variations.map(({ san, id }) => new Option(san, String(id))));
+        select.onchange = () => {
+          if (select.value) maiaFrame.contentWindow.postMessage({ type: "lfs-maia-table-action", action: "variation", index: Number(select.value) }, extensionOrigin());
+        };
+        controls.append(select);
+      }
       const hadFocus = maiaTable.contains(document.activeElement);
       maiaTable.tabIndex = -1;
       maiaTable.replaceChildren(info, list, controls);
@@ -688,6 +734,7 @@
   }
 
   function showMaiaGamePage() {
+    if (maiaPage) return;
     const lobby = document.querySelector("main.lobby");
     if (!lobby || typeof lobby.moveBefore !== "function") {
       maiaDialog.classList.add("lfs-maia-game-dialog--playing");
@@ -698,7 +745,7 @@
     maiaPage = document.createElement("section");
     maiaPage.id = "lfs-maia-game-page";
     maiaPage.className = "lfs-maia-game-page";
-    maiaPage.setAttribute("aria-label", "Lokale Partie gegen Maia");
+    maiaPage.setAttribute("aria-label", localGameMode === "self-play" ? "Self Play" : "Lokale Partie gegen Maia");
     for (const child of maiaLobby.children) child.setAttribute("data-lfs-maia-game-hidden", "");
     maiaLobby.append(maiaPage);
     // Moving a connected iframe with append() reloads its document.
@@ -744,6 +791,7 @@
       maiaBoard = createBoard(ground, (from, to) => {
         frame.contentWindow.postMessage({ type: "lfs-maia-board-move", from, to }, extensionOrigin());
       });
+      if (localGameMode === "self-play") document.dispatchEvent(new Event("lfs-self-play-zen-start"));
       frame.contentWindow.postMessage({ type: "lfs-maia-board-ready" }, extensionOrigin());
     }).catch(error => {
       boardElement.remove();
@@ -823,11 +871,11 @@
   }
 
   function renderMaiaStylePanel() {
-    if (!maiaStyleSide || !maiaStyleControls.length) return;
+    if (localGameMode === "self-play" || !maiaStyleSide || !maiaStyleControls.length) return;
     if (maiaStylePanel?.isConnected) {
       for (const [key, input] of maiaStyleInputs) {
         input.value = String(maiaStyle[key]);
-        input.nextElementSibling.textContent = `${maiaStyle[key]}%`;
+        input.nextElementSibling.textContent = `${maiaStyle[key]}${key === "elo" ? " Elo" : "%"}`;
       }
       return;
     }
@@ -837,9 +885,9 @@
     maiaStylePanel.setAttribute("aria-labelledby", "lfs-maia-style-title");
     const heading = document.createElement("h2");
     heading.id = "lfs-maia-style-title";
-    heading.textContent = "Maia-Spielstil";
+    heading.textContent = "Spielstil";
     const note = document.createElement("p");
-    note.textContent = "50 = Maia ohne Stilkorrektur. Änderungen gelten für den nächsten Maia-Zug.";
+    note.textContent = "50 entspricht einem neutralen Stil. Änderungen gelten für den nächsten Zug des Gegners.";
     maiaStylePanel.append(heading, note);
 
     const controls = document.createElement("div");
@@ -852,16 +900,17 @@
       title.textContent = control.label;
       const input = document.createElement("input");
       input.type = "range";
-      input.min = "0";
-      input.max = "100";
+      input.min = String(control.min ?? 0);
+      input.max = String(control.max ?? 100);
       input.step = "1";
       input.value = String(maiaStyle[control.key]);
       input.setAttribute("aria-label", control.label);
       const value = document.createElement("output");
-      value.textContent = `${input.value}%`;
+      const unit = control.key === "elo" ? " Elo" : "%";
+      value.textContent = `${input.value}${unit}`;
       input.addEventListener("input", () => {
         maiaStyle[control.key] = Number(input.value);
-        value.textContent = `${input.value}%`;
+        value.textContent = `${input.value}${unit}`;
         publishMaiaStyle();
       });
       input.addEventListener("change", () => publishMaiaStyle(true));
@@ -885,6 +934,11 @@
   }
 
   function restoreMaiaGamePage() {
+    if (maiaPage && localGameMode === "self-play" && document.documentElement.hasAttribute?.("data-lfs-zen-mode")) {
+      document.dispatchEvent(new Event("lfs-self-play-zen-end"));
+    }
+    selfPlayZenRemove?.remove();
+    selfPlayZenRemove = null;
     maiaBoard?.destroy();
     maiaBoard = null;
     maiaPromotionMenu = null;
@@ -915,6 +969,19 @@
     maiaDialog?.remove();
     maiaDialog = null;
     maiaFrame = null;
+  }
+
+  function handleSelfPlayHomeLink(event) {
+    if (!maiaPage || localGameMode !== "self-play" || event.defaultPrevented || event.button !== 0
+      || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest?.("a[href]");
+    if (!link || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
+    const destination = new URL(link.href, location.href);
+    if (destination.origin !== location.origin || destination.search || destination.hash
+      || !/^\/(?:[a-z]{2,3}(?:-[a-z0-9]+)*\/?)?$/i.test(destination.pathname)
+      || destination.pathname.replace(/\/$/, "") !== location.pathname.replace(/\/$/, "")) return;
+    event.preventDefault();
+    maiaFrame.contentWindow.postMessage({ type: "lfs-maia-table-action", action: "close" }, extensionOrigin());
   }
 
   function renderPlaylistPage() {
@@ -1410,6 +1477,7 @@
   document.addEventListener("scroll", scheduleZenToolbarPosition, true);
   document.addEventListener("lfs-board-layout", scheduleZenToolbarPosition);
   document.addEventListener("keydown", handleMaiaGameNavigation, true);
+  document.addEventListener("click", handleSelfPlayHomeLink, true);
   document.addEventListener("click", handleNativePuzzleContinue, true);
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && homePanel) updateHomeTimeline(Date.now());

@@ -15,6 +15,11 @@ export function normalizeMaiaStyle(value = {}) {
   }));
 }
 
+export function estimateMaiaElo(elo, style) {
+  const deviation = Object.values(normalizeMaiaStyle(style)).reduce((sum, value) => sum + Math.abs(value - 50), 0);
+  return Math.max(600, Math.round(elo - deviation / 2));
+}
+
 export function positionFromFen(value) {
   const parsed = parseFen(value);
   if (parsed.isErr) throw parsed.error;

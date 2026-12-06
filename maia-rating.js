@@ -111,13 +111,14 @@
     return state;
   }
 
-  function recordResult(value, result, variant = "standard") {
+  function recordResult(value, result, variant = "standard", botEstimate) {
     const state = normalizeState(value);
     const profile = state.profiles[variant === "chess960" ? "chess960" : "standard"];
     const score = result === "win" ? 1 : result === "loss" ? 0 : result === "draw" ? 0.5 : null;
     if (score === null) throw new TypeError("Result must be win, draw, or loss");
 
-    const expected = 1 / (1 + 10 ** ((profile.botRating - profile.playerRating) / 400));
+    const botRating = clampRating(botEstimate ?? profile.botRating);
+    const expected = 1 / (1 + 10 ** ((botRating - profile.playerRating) / 400));
     const kFactor = profile.games < 10 ? 40 : profile.games < 30 ? 28 : 20;
     profile.playerRating = clampRating(profile.playerRating + kFactor * (score - expected));
     profile.botRating = botRatingFor(profile.playerRating);
@@ -126,7 +127,7 @@
     profile.history.push({
       game: profile.games,
       playerRating: profile.playerRating,
-      botRating: profile.botRating,
+      botRating: botEstimate == null ? profile.botRating : botRating,
       event: result,
     });
     profile.results = profile.results.slice(-HISTORY_LIMIT);

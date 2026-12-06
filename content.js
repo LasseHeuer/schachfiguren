@@ -689,6 +689,12 @@
     scheduleZenClockUpdate();
   }
 
+  document.addEventListener("lfs-self-play-zen-start", () => {
+    syncBoardLayout();
+    setZenMode(true);
+  });
+  document.addEventListener("lfs-self-play-zen-end", () => setZenMode(false));
+
   function handleZenShortcut(event) {
     if (!settings.enabled) return;
     const key = event.key?.toLowerCase();

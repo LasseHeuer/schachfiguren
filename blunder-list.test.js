@@ -590,16 +590,24 @@ test("Maia home button opens a local game dialog in the current Lichess tab", ()
       return selector === "[data-lfs-maia-game-hidden]" ? this.children.filter(child => child.attributes?.["data-lfs-maia-game-hidden"] !== undefined) : [];
     },
   };
-  const startArea = { insertBefore(button, sibling) {
-    button.parentElement = this;
-    button.previousElementSibling = computerButton;
-    button.nextSibling = sibling;
-  } };
+  const startArea = {
+    children: [],
+    insertBefore(button, sibling) {
+      if (button.parentElement === this) this.children.splice(this.children.indexOf(button), 1);
+      this.children.splice(sibling ? this.children.indexOf(sibling) : this.children.length, 0, button);
+      this.children.forEach((child, index) => {
+        child.parentElement = this;
+        child.previousElementSibling = this.children[index - 1] ?? null;
+        child.nextSibling = this.children[index + 1] ?? null;
+      });
+    },
+  };
   const computerButton = {
     className: "button button-metal lobby__start__button lobby__start__button--ai",
     parentElement: startArea,
     nextSibling: null,
   };
+  startArea.children.push(computerButton);
   const document = {
     body,
     dispatchEvent() {},
@@ -656,6 +664,9 @@ test("Maia home button opens a local game dialog in the current Lichess tab", ()
   assert.equal(button.previousElementSibling, computerButton);
   assert.equal(button.className, "button button-metal lobby__start__button lfs-maia-home-button");
   assert.equal(button.textContent, "Lokal gegen Maia spielen");
+  const selfPlayButton = button.nextSibling;
+  assert.equal(selfPlayButton.textContent, "Self Play");
+  assert.equal(api.sync().nextSibling, selfPlayButton);
   button.listeners.click();
   const dialog = created.find(element => element.tag === "dialog");
   const frame = created.find(element => element.tag === "iframe");
@@ -683,6 +694,16 @@ test("Maia home button opens a local game dialog in the current Lichess tab", ()
   windowListeners.message({ source: frame.contentWindow, origin: "chrome-extension://test", data: { type: "lfs-maia-close" } });
   assert.equal(dialog.open, false);
   assert.equal(dialog.parentElement, null);
+  selfPlayButton.listeners.click();
+  const selfPlayDialog = created.filter(element => element.tag === "dialog").at(-1);
+  const selfPlayFrame = created.filter(element => element.tag === "iframe").at(-1);
+  assert.equal(selfPlayDialog.open, true);
+  assert.equal(selfPlayFrame.src, "chrome-extension://test/maia-game.html?mode=self-play");
+  windowListeners.message({ source: selfPlayFrame.contentWindow, origin: "chrome-extension://test", data: { type: "lfs-maia-game-started" } });
+  const selfPlayPage = created.filter(element => element.tag === "section").at(-1);
+  assert.equal(selfPlayPage.className, gamePage.className);
+  assert.equal(selfPlayFrame.parentElement, selfPlayPage);
+  assert.equal(selfPlayPage.attributes["aria-label"], "Self Play");
   const pageSource = readFileSync(join(__dirname, "maia-game.html"), "utf8");
   const colorsScriptIndex = pageSource.indexOf('<script src="colors.js">');
   const settingsScriptIndex = pageSource.indexOf('<script src="settings.js">');

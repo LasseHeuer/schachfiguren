@@ -102,6 +102,10 @@ button, select, input { color: inherit; }
 .maia-button-quiet { background: transparent; }
 .maia-button-quiet:hover:not(:disabled) { background: var(--panel-raised); }
 #start-game { width: 100%; }
+#self-play-setup .maia-form-grid { margin-top: 1rem; }
+:root[data-self-play] #game-style-panel,
+:root[data-self-play] .maia-footer,
+.maia-native-board #self-play-fallback-nav { display: none; }
 :root:not([data-maia-playing="true"]) #close-maia-game { display: none; }
 
 .maia-side-note { padding: 0.8rem 0.4rem; color: var(--muted); }
@@ -123,6 +127,7 @@ button, select, input { color: inherit; }
 .maia-game-topbar { margin-bottom: 1rem; }
 .maia-game-topbar p { margin: 0; font-weight: 650; }
 .maia-board-layout { display: grid; grid-template-columns: minmax(170px, 210px) minmax(0, 1.25fr) minmax(250px, 330px); align-items: start; gap: clamp(0.8rem, 2vw, 1.6rem); }
+:root[data-self-play]:not(.maia-native-board) .maia-board-layout { grid-template-columns: minmax(0, 1fr) minmax(220px, 330px); }
 .maia-style-panel { display: grid; align-content: start; gap: 0.8rem; min-width: 0; padding: 1rem; border: 1px solid var(--line); border-radius: 0.6rem; background: var(--panel); }
 .maia-style-panel h2 { margin: -0.65rem 0 0.15rem; font-size: 1rem; }
 .maia-board-column { min-width: 0; width: min(100%, 720px); margin: 0 auto; }
@@ -166,7 +171,8 @@ button, select, input { color: inherit; }
   .maia-setup { grid-template-columns: minmax(0, 1fr); }
   .maia-side-note { padding: 0.2rem 0.25rem; }
   .maia-side-note p { max-width: 68ch; }
-  .maia-board-layout { grid-template-columns: minmax(0, 1fr); }
+  .maia-board-layout,
+  :root[data-self-play]:not(.maia-native-board) .maia-board-layout { grid-template-columns: minmax(0, 1fr); }
   .maia-board-column { width: min(100%, 680px); }
   .maia-style-panel { width: min(100%, 680px); margin: 0 auto; }
   .maia-move-panel { width: min(100%, 680px); min-height: auto; margin: 0 auto; }

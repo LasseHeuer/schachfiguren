@@ -11627,30 +11627,69 @@ ${u}`, c = r.createShaderModule({ code: d, label: t.name });
   function moveToUci(move) {
     return makeUci(move);
   }
+  function moveDestination(position, move) {
+    const side = castlingSide(position, move);
+    return side ? kingCastlesTo(position.turn, side) : move.to;
+  }
 
   // maia-engine-worker.mjs
   var MODEL_BYTES = 45790054;
   var session;
   var modelUrl = "";
   var wasmPaths = "";
+  var nova = false;
   async function loadSession(buffer) {
     we.wasm.wasmPaths = wasmPaths;
     we.wasm.numThreads = 1;
-    session = await Kp.create(buffer, { executionProviders: ["wasm"], graphOptimizationLevel: "basic" });
+    session = await Kp.create(buffer, {
+      executionProviders: ["wasm"],
+      graphOptimizationLevel: "basic",
+      ...nova && { externalData: [{ path: "nova_v3b.onnx.data", data: `${modelUrl}.data` }] }
+    });
     self.postMessage({ type: "status", status: "ready" });
   }
   async function loadBundledModel() {
     self.postMessage({ type: "status", status: "loading-model" });
     const response = await fetch(modelUrl);
-    if (!response.ok) throw new Error(`Mitgeliefertes Maia-Modell konnte nicht geladen werden (${response.status})`);
+    if (!response.ok) throw new Error(`Das Modell konnte nicht geladen werden (${response.status})`);
     const buffer = await response.arrayBuffer();
-    if (buffer.byteLength !== MODEL_BYTES) throw new Error("Die mitgelieferte Maia-Datei ist unvollst\xE4ndig oder besch\xE4digt.");
+    if (buffer.byteLength !== (nova ? 1252431 : MODEL_BYTES)) throw new Error("Die Modelldatei ist unvollst\xE4ndig oder besch\xE4digt.");
     await loadSession(buffer);
+  }
+  async function inferNova(fen, moves, position, elo, style) {
+    const [board, turn, castling, ep] = fen.split(" ");
+    const planes = new Float32Array(18 * 64);
+    board.split("/").forEach((rank, row) => {
+      let file = 0;
+      for (const piece of rank) {
+        const index = "PNBRQKpnbrqk".indexOf(piece);
+        if (index < 0) file += Number(piece);
+        else planes[index * 64 + (7 - row) * 8 + file++] = 1;
+      }
+    });
+    if (turn === "w") planes.fill(1, 12 * 64, 13 * 64);
+    for (const [index, right] of [..."KQkq"].entries()) {
+      if (castling.includes(right)) planes.fill(1, (13 + index) * 64, (14 + index) * 64);
+    }
+    if (ep !== "-") planes[17 * 64 + ep.charCodeAt(0) - 97] = 1;
+    const { logits } = await session.run({
+      positions: new qe("float32", planes, [1, 18, 8, 8]),
+      conditioning: new qe("float32", Float32Array.of((elo - 800) / 1900, style.classical / 100, style.aggression / 100), [1, 3])
+    });
+    const scores = moves.map((move) => {
+      const offset = { knight: 4096, bishop: 8192, rook: 12288 }[move.promotion] ?? 0;
+      return logits.data[offset + move.from * 64 + moveDestination(position, move)];
+    });
+    const max = Math.max(...scores);
+    const weights = scores.map((score) => Math.exp(score - max));
+    let target = Math.random() * weights.reduce((sum, weight) => sum + weight, 0);
+    return moveToUci(moves.find((_, index) => (target -= weights[index]) < 0) ?? moves.at(-1));
   }
   function infer(positionFen, eloSelf, eloOppo, style) {
     const position = positionFromFen(positionFen);
     const moves = getLegalMoves(position);
     if (!moves.length) throw new Error("F\xFCr diese Stellung gibt es keinen legalen Zug.");
+    if (nova) return inferNova(positionFen, moves, position, eloSelf, style);
     const input = {
       tokens: new qe("float32", encodeMaiaBoard(position), [1, 64, 12]),
       elo_self: new qe("float32", Float32Array.of(eloSelf), [1]),
@@ -11665,6 +11704,7 @@ ${u}`, c = r.createShaderModule({ code: d, label: t.name });
   self.onmessage = async ({ data }) => {
     try {
       if (data.type === "init") {
+        nova = data.engine === "nova";
         wasmPaths = data.wasmPaths;
         modelUrl = data.modelUrl;
         if (!modelUrl) throw new Error("Der Pfad zum mitgelieferten Maia-Modell fehlt.");
