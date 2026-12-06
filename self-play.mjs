@@ -22,9 +22,10 @@ export function selfPlaySettings(values = {}) {
 }
 
 export function loadSelfPlay(value) {
-  if (value === undefined) return { version: 1, settings: selfPlaySettings(), step: 0, games: [], active: null, lastResult: null };
+  if (value === undefined) return { version: 1, settings: selfPlaySettings(), step: 0, lastNewGameStep: 0, games: [], active: null, lastResult: null };
   const nonnegative = n => Number.isSafeInteger(n) && n >= 0;
-  if (value?.version !== 1 || !nonnegative(value.step) || !Array.isArray(value.games) ||
+  if (value?.version !== 1 || !nonnegative(value.step) ||
+    (value.lastNewGameStep !== undefined && (!nonnegative(value.lastNewGameStep) || value.lastNewGameStep > value.step)) || !Array.isArray(value.games) ||
     !value.games.every((game, index) => game?.id === index + 1 && nonnegative(game.turns) &&
       Number.isSafeInteger(game.lastStep) && Array.isArray(game.nodes) && game.nodes.length &&
       game.nodes.every((node, id) => node && nonnegative(node.reviews) && Number.isSafeInteger(node.lastStep) &&
@@ -35,7 +36,7 @@ export function loadSelfPlay(value) {
       value.games[value.active.gameId - 1].nodes[value.active.nodeId].excluded === true))) {
     throw new Error("Der Self-Play-Spielstand konnte nicht gelesen werden.");
   }
-  return { ...value, settings: selfPlaySettings(value.settings) };
+  return { ...value, lastNewGameStep: value.lastNewGameStep ?? value.step, settings: selfPlaySettings(value.settings) };
 }
 
 function addSelfPlayGame(state) {
@@ -69,12 +70,17 @@ export function chooseSelfPlayTurn(state, now) {
 }
 
 export function startSelfPlay(state, settings, now, addGame = false) {
-  state.settings = selfPlaySettings(settings);
+  const nextSettings = selfPlaySettings(settings);
+  if (nextSettings.newGameEvery !== state.settings.newGameEvery) state.lastNewGameStep = state.step;
+  state.settings = nextSettings;
   if (!state.games.length) {
     while (state.games.length < state.settings.poolSize) addSelfPlayGame(state);
   }
   const gameId = addGame ? addSelfPlayGame(state) : null;
-  if (gameId !== null) state.active = { gameId, nodeId: 0 };
+  if (gameId !== null) {
+    state.lastNewGameStep = state.step;
+    state.active = { gameId, nodeId: 0 };
+  }
   state.active ??= chooseSelfPlayTurn(state, now);
   return state.active;
 }
@@ -136,7 +142,8 @@ export function playSelfPlayMove(state, gameId, nodeId, uci, now) {
   game.turns += 1;
   state.lastResult = outcome.ended ? { gameId, winner: outcome.winner ?? null, reason: outcome.endReason } : null;
   const { newGameEvery } = state.settings;
-  const newGameId = newGameEvery && state.step % newGameEvery === 0 ? addSelfPlayGame(state) : null;
+  const newGameId = newGameEvery && state.step - state.lastNewGameStep >= newGameEvery ? addSelfPlayGame(state) : null;
+  if (newGameId !== null) state.lastNewGameStep = state.step;
   state.active = newGameId === null ? chooseSelfPlayTurn(state, now) : { gameId: newGameId, nodeId: 0 };
   return san;
 }

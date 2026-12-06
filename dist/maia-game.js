@@ -1627,12 +1627,12 @@
     }));
   }
   function loadSelfPlay(value) {
-    if (value === void 0) return { version: 1, settings: selfPlaySettings(), step: 0, games: [], active: null, lastResult: null };
+    if (value === void 0) return { version: 1, settings: selfPlaySettings(), step: 0, lastNewGameStep: 0, games: [], active: null, lastResult: null };
     const nonnegative = (n) => Number.isSafeInteger(n) && n >= 0;
-    if (value?.version !== 1 || !nonnegative(value.step) || !Array.isArray(value.games) || !value.games.every((game2, index) => game2?.id === index + 1 && nonnegative(game2.turns) && Number.isSafeInteger(game2.lastStep) && Array.isArray(game2.nodes) && game2.nodes.length && game2.nodes.every((node, id) => node && nonnegative(node.reviews) && Number.isSafeInteger(node.lastStep) && nonnegative(node.lastAt) && typeof node.terminal === "boolean" && (id === 0 ? node.parent === null && !node.terminal : nonnegative(node.parent) && node.parent < id && typeof node.uci === "string" && /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(node.uci)))) || value.active !== null && (!nonnegative(value.active?.gameId) || !nonnegative(value.active?.nodeId) || value.games[value.active.gameId - 1]?.nodes[value.active.nodeId]?.terminal !== false || value.games[value.active.gameId - 1].nodes[value.active.nodeId].excluded === true)) {
+    if (value?.version !== 1 || !nonnegative(value.step) || value.lastNewGameStep !== void 0 && (!nonnegative(value.lastNewGameStep) || value.lastNewGameStep > value.step) || !Array.isArray(value.games) || !value.games.every((game2, index) => game2?.id === index + 1 && nonnegative(game2.turns) && Number.isSafeInteger(game2.lastStep) && Array.isArray(game2.nodes) && game2.nodes.length && game2.nodes.every((node, id) => node && nonnegative(node.reviews) && Number.isSafeInteger(node.lastStep) && nonnegative(node.lastAt) && typeof node.terminal === "boolean" && (id === 0 ? node.parent === null && !node.terminal : nonnegative(node.parent) && node.parent < id && typeof node.uci === "string" && /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(node.uci)))) || value.active !== null && (!nonnegative(value.active?.gameId) || !nonnegative(value.active?.nodeId) || value.games[value.active.gameId - 1]?.nodes[value.active.nodeId]?.terminal !== false || value.games[value.active.gameId - 1].nodes[value.active.nodeId].excluded === true)) {
       throw new Error("Der Self-Play-Spielstand konnte nicht gelesen werden.");
     }
-    return { ...value, settings: selfPlaySettings(value.settings) };
+    return { ...value, lastNewGameStep: value.lastNewGameStep ?? value.step, settings: selfPlaySettings(value.settings) };
   }
   function addSelfPlayGame(state) {
     if (state.games.length >= MAX_SELF_PLAY_GAMES) return null;
@@ -1661,12 +1661,17 @@
     return { gameId: game2.id, nodeId: next.id };
   }
   function startSelfPlay(state, settings, now, addGame = false) {
-    state.settings = selfPlaySettings(settings);
+    const nextSettings = selfPlaySettings(settings);
+    if (nextSettings.newGameEvery !== state.settings.newGameEvery) state.lastNewGameStep = state.step;
+    state.settings = nextSettings;
     if (!state.games.length) {
       while (state.games.length < state.settings.poolSize) addSelfPlayGame(state);
     }
     const gameId = addGame ? addSelfPlayGame(state) : null;
-    if (gameId !== null) state.active = { gameId, nodeId: 0 };
+    if (gameId !== null) {
+      state.lastNewGameStep = state.step;
+      state.active = { gameId, nodeId: 0 };
+    }
     state.active ??= chooseSelfPlayTurn(state, now);
     return state.active;
   }
@@ -1723,7 +1728,8 @@
     game2.turns += 1;
     state.lastResult = outcome.ended ? { gameId, winner: outcome.winner ?? null, reason: outcome.endReason } : null;
     const { newGameEvery } = state.settings;
-    const newGameId = newGameEvery && state.step % newGameEvery === 0 ? addSelfPlayGame(state) : null;
+    const newGameId = newGameEvery && state.step - state.lastNewGameStep >= newGameEvery ? addSelfPlayGame(state) : null;
+    if (newGameId !== null) state.lastNewGameStep = state.step;
     state.active = newGameId === null ? chooseSelfPlayTurn(state, now) : { gameId: newGameId, nodeId: 0 };
     return san;
   }

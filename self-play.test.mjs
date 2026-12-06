@@ -120,6 +120,23 @@ test("adds a new game at each configured interval across reloads, then returns t
   assert.deepEqual(state.active, { gameId: 4, nodeId: 0 });
 });
 
+test("changing the insertion interval starts a fresh delay instead of adding a game immediately", () => {
+  const state = loadSelfPlay();
+  startSelfPlay(state, { poolSize: 2, newGameEvery: 3 }, 1000);
+  play(state, "e2e4");
+  play(state, "d2d4");
+  play(state, "e7e5");
+  assert.equal(state.games.length, 3);
+  assert.equal(state.lastNewGameStep, 3);
+
+  startSelfPlay(state, { ...state.settings, newGameEvery: 2 }, 1000);
+  play(state, "e2e4");
+  assert.equal(state.games.length, 3);
+  play(state, "e7e5");
+  assert.equal(state.games.length, 4);
+  assert.equal(state.lastNewGameStep, 5);
+});
+
 test("resuming never fills a saved collection up to the configured starting size", () => {
   const state = loadSelfPlay();
   startSelfPlay(state, { poolSize: 2 }, 1000);
@@ -130,6 +147,16 @@ test("resuming never fills a saved collection up to the configured starting size
   assert.equal(saved.games.length, 2);
   assert.equal(saved.active, active);
   assert.equal(saved.games[0].nodes[1].uci, "e2e4");
+});
+
+test("older saved games resume with the insertion interval anchored to the saved step", () => {
+  const state = loadSelfPlay();
+  startSelfPlay(state, { poolSize: 2, newGameEvery: 20 }, 1000);
+  play(state, "e2e4");
+  const saved = JSON.parse(JSON.stringify(state));
+  delete saved.lastNewGameStep;
+  const reloaded = loadSelfPlay(saved);
+  assert.equal(reloaded.lastNewGameStep, reloaded.step);
 });
 
 test("removed positions stay out of rotation after reload without deleting continuations", () => {
