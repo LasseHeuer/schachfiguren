@@ -326,10 +326,21 @@
       capturedBoardSizeCap = true;
     }
     if (!keepSize) return;
+    const localBoardStack = wrapper.closest(".lfs-maia-board-stack");
+    if (localBoardStack && !fullscreenWindow && !fullscreenTransitioning) {
+      // Zen can render the local board smaller than the size captured before entering it.
+      const { width, height } = wrapper.getBoundingClientRect();
+      if (width > 0 && height > 0 && (width < boardSizeCap.width || height < boardSizeCap.height)) {
+        const boardRect = board.getBoundingClientRect();
+        boardSizeCap = { width, height, boardWidth: boardRect.width, boardHeight: boardRect.height };
+        capturedBoardSizeCap = true;
+      }
+    }
     const wrappers = new Set([...document.querySelectorAll(primaryBoardSelector)]
       .map(candidate => candidate.closest(".cg-wrap"))
       .filter(Boolean));
     wrappers.add(wrapper);
+    if (localBoardStack) wrappers.add(localBoardStack);
     for (const previousWrapper of boardSizeCapWrappers) {
       if (wrappers.has(previousWrapper)) continue;
       previousWrapper.removeAttribute("data-lfs-board-size-cap");

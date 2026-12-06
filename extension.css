@@ -3175,6 +3175,13 @@ main.lobby:has(> .lfs-maia-game-page.round) { display: contents; }
 
 .lfs-maia-board-stack > .material { min-height: var(--lfs-material-size, 20px); }
 
+.lfs-maia-board-stack[data-lfs-board-size-cap] {
+  max-width: var(--lfs-board-size-cap-width);
+  justify-self: center;
+}
+
+.lfs-maia-board-stack[data-lfs-board-size-fixed] { width: var(--lfs-board-size-cap-width); }
+
 .lfs-maia-game-page .main-board {
   position: relative;
   min-width: 0;
