@@ -697,7 +697,7 @@ test("Maia home button opens a local game dialog in the current Lichess tab", ()
   selfPlayButton.listeners.click();
   const selfPlayDialog = created.filter(element => element.tag === "dialog").at(-1);
   const selfPlayFrame = created.filter(element => element.tag === "iframe").at(-1);
-  assert.equal(selfPlayDialog.open, true);
+  assert.equal(selfPlayDialog.open, false);
   assert.equal(selfPlayFrame.src, "chrome-extension://test/maia-game.html?mode=self-play");
   windowListeners.message({ source: selfPlayFrame.contentWindow, origin: "chrome-extension://test", data: { type: "lfs-maia-game-started" } });
   const selfPlayPage = created.filter(element => element.tag === "section").at(-1);

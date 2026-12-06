@@ -570,6 +570,7 @@
       maiaFrame.addEventListener("load", () => {
         maiaFrame.dataset.maiaLoaded = "true";
         sendMaiaTheme();
+        if (maiaBoard) maiaFrame.contentWindow.postMessage({ type: "lfs-maia-board-ready" }, extensionOrigin());
       });
       maiaDialog.append(closeButton);
       maiaDialog.append(maiaFrame);
@@ -582,7 +583,8 @@
         maiaMessageListenerInstalled = true;
       }
     }
-    if (!maiaDialog.open) maiaDialog.showModal();
+    if (selfPlay) showMaiaGamePage();
+    else if (!maiaDialog.open) maiaDialog.showModal();
     if (maiaFrame.dataset.maiaLoaded === "true") sendMaiaTheme();
   }
 
@@ -700,7 +702,7 @@
       const controls = document.createElement("div");
       controls.className = "follow-up";
       const selfPlay = localGameMode === "self-play";
-      controls.append(button(selfPlay ? "Einstellungen" : "Spiel-Erstellung", "back"));
+      if (!selfPlay) controls.append(button("Spiel-Erstellung", "back"));
       if (typeof pgn === "string") {
         const analyse = button("Auf Lichess analysieren", "");
         analyse.onclick = async () => {
@@ -796,7 +798,7 @@
     else if (event.data?.type === "lfs-maia-setup") {
       restoreMaiaGamePage();
       maiaDialog.classList.remove("lfs-maia-game-dialog--playing");
-      if (!maiaDialog.open) maiaDialog.showModal();
+      if (localGameMode !== "self-play" && !maiaDialog.open) maiaDialog.showModal();
     } else if (event.data?.type === "lfs-maia-close") closeMaiaGame();
   }
 
@@ -805,6 +807,7 @@
     const lobby = document.querySelector("main.lobby");
     if (!lobby || typeof lobby.moveBefore !== "function") {
       maiaDialog.classList.add("lfs-maia-game-dialog--playing");
+      if (localGameMode === "self-play") maiaDialog.setAttribute("open", "");
       return;
     }
     if (maiaDialog.open) maiaDialog.close();

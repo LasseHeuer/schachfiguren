@@ -84,6 +84,7 @@ test("castling replays from storage and alternative encodings do not create dupl
   assert.equal(game.nodes.at(-1).uci, "e1h1");
   const snapshot = selfPlayLine(game, 7).history.at(-1);
   assert.equal(snapshot.position.board.kingOf("white"), 6);
+  assert.deepEqual(snapshot.captures, { white: [], black: [] });
   assert.deepEqual(snapshot.lastMove, { from: 4, to: 6 });
 });
 
@@ -177,7 +178,8 @@ test("removed positions stay out of rotation after reload without deleting conti
   assert.equal(selfPlayLine(state.games[0], 1).moves[0].san, "e4");
   removeSelfPlayPosition(state, 1, 1, 1000);
   assert.equal(state.active, null);
-  assert.deepEqual(startSelfPlay(state, state.settings, 2000), { gameId: 3, nodeId: 0 });
+  assert.equal(startSelfPlay(state, state.settings, 2000), null);
+  assert.equal(state.games.length, 2);
 });
 
 test("caps both automatic and manual additions at 100 and permits disabling automatic additions", () => {
@@ -200,6 +202,30 @@ test("caps both automatic and manual additions at 100 and permits disabling auto
   assert.equal(disabled.games.length, 2);
 });
 
+test("capture history belongs to the displayed line, including en passant and equal exchanges", () => {
+  const state = loadSelfPlay();
+  startSelfPlay(state, { poolSize: 2 }, 1000);
+  for (const [nodeId, uci] of ["e2e4", "a7a6", "e4e5", "d7d5", "e5d6", "c7d6"].entries()) {
+    state.active = { gameId: 1, nodeId };
+    play(state, uci);
+  }
+  const [first, second] = state.games;
+  const { history } = selfPlayLine(first, 6);
+  assert.deepEqual(history[4].captures, { white: [], black: [] });
+  assert.deepEqual(history[5].captures, { white: ["pawn"], black: [] });
+  assert.deepEqual(history[6].captures, { white: ["pawn"], black: ["pawn"] });
+  assert.deepEqual(selfPlayLine(second, 0).history[0].captures, { white: [], black: [] });
+});
+
+test("reopening at the limit resumes a played game instead of an unused starting position", () => {
+  const state = loadSelfPlay();
+  startSelfPlay(state, { poolSize: 2, maxGames: 2 }, 1000);
+  play(state, "e2e4");
+  assert.deepEqual(state.active, { gameId: 2, nodeId: 0 });
+  assert.deepEqual(startSelfPlay(state, state.settings, 2000, false, true), { gameId: 1, nodeId: 1 });
+  assert.equal(state.games.length, 2);
+});
+
 test("removing a position switches games when another game is playable", () => {
   const state = loadSelfPlay();
   startSelfPlay(state, { poolSize: 2 }, 1000);
@@ -212,6 +238,7 @@ test("removing a position switches games when another game is playable", () => {
   removeSelfPlayPosition(state, 2, 0, 1000);
   removeSelfPlayPosition(state, 1, 1, 1000);
   assert.equal(state.active.gameId, 2);
+  assert.deepEqual(selfPlayContinuations(state.games[0], 0, selfPlayLine(state.games[0], 0).history[0].position), []);
   play(state, "d7d5");
   assert.equal(state.active.gameId, 2);
 });
@@ -228,6 +255,35 @@ test("lowering the target preserves games and raising it adds only one per inter
   assert.equal(selfPlayGameCount(state), 3);
   play(state, "d2d4");
   assert.equal(selfPlayGameCount(state), 4);
+});
+
+test("a game ending at the limit starts a fresh refill delay", () => {
+  const state = loadSelfPlay();
+  startSelfPlay(state, { poolSize: 2, maxGames: 2, newGameEvery: 2 }, 1000);
+  for (const [nodeId, uci] of ["f2f3", "e7e5", "g2g4", "d8h4"].entries()) {
+    state.active = { gameId: 1, nodeId };
+    play(state, uci);
+  }
+  assert.equal(selfPlayGameCount(state), 1);
+  assert.equal(state.games.length, 2);
+  play(state, "e2e4");
+  assert.equal(state.games.length, 2);
+  play(state, "e7e5");
+  assert.equal(selfPlayGameCount(state), 2);
+  assert.equal(state.games.length, 3);
+});
+
+test("unplayable but unfinished games still occupy a slot at the limit", () => {
+  const state = loadSelfPlay();
+  startSelfPlay(state, { poolSize: 2, maxGames: 2, newGameEvery: 1 }, 1000);
+  removeSelfPlayPosition(state, 1, 0, 1000);
+  play(state, "e2e4");
+  assert.equal(state.games.length, 2);
+  assert.equal(selfPlayGameCount(state), 2);
+  removeSelfPlayPosition(state, 2, 0, 1000);
+  removeSelfPlayPosition(state, 2, 1, 1000);
+  assert.equal(startSelfPlay(state, state.settings, 2000), null);
+  assert.equal(state.games.length, 2);
 });
 
 test("cycles through opening, middlegame and endgame and prefers the opposite color", () => {

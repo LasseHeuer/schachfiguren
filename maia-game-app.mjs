@@ -109,12 +109,13 @@ window.addEventListener("message", (event) => {
 });
 
 window.addEventListener("message", event => {
-  if (event.source !== window.parent || event.origin !== "https://lichess.org" || !game) return;
+  if (event.source !== window.parent || event.origin !== "https://lichess.org") return;
   if (event.data?.type === "lfs-maia-board-ready") {
     document.documentElement.classList.add("maia-native-board");
     renderBoard();
     publishTable();
-  } else if (event.data?.type === "lfs-maia-style-update") {
+  } else if (!game) return;
+  else if (event.data?.type === "lfs-maia-style-update") {
     setMaiaStyle(event.data.style, { notify: false, persist: event.data.persist === true });
   } else if (event.data?.type === "lfs-maia-table-action") {
     const { action, index } = event.data;
@@ -359,17 +360,19 @@ function renderBoard() {
   const position = game.analysis ?? snapshot?.position ?? game.position;
   const orientation = selfPlay ? position.turn : game.playerColor;
   const lastMove = game.analysis ? null : snapshot ? snapshot.lastMove : game.lastMove;
-  const playableTurn = selfPlay ? !savingSelfPlay && !selfPlayNode().terminal : !snapshot && !game.thinking && !game.ended && position.turn === game.playerColor;
+  const playableTurn = selfPlay ? !savingSelfPlay && canRemoveSelfPlayPosition() : !snapshot && !game.thinking && !game.ended && position.turn === game.playerColor;
   const endgame = game.ended && game.view === null && !game.analysis
     ? { reason: game.endReason, winner: game.winner ?? "draw" }
     : null;
   if (document.documentElement.classList.contains("maia-native-board")) {
     const promotion = game.pendingChoice?.type === "promotion" ? game.pendingChoice : null;
     const playable = !promotion && (!!game.analysis || playableTurn);
-    const captures = { white: [], black: [] };
-    for (const role of ["pawn", "knight", "bishop", "rook", "queen"]) {
-      const difference = position.board.pieces("white", role).size() - position.board.pieces("black", role).size();
-      if (difference) captures[difference > 0 ? "white" : "black"].push(...Array(Math.abs(difference)).fill(role));
+    const captures = selfPlay ? selfPlaySnapshot().captures : { white: [], black: [] };
+    if (!selfPlay) {
+      for (const role of ["pawn", "knight", "bishop", "rook", "queen"]) {
+        const difference = position.board.pieces("white", role).size() - position.board.pieces("black", role).size();
+        if (difference) captures[difference > 0 ? "white" : "black"].push(...Array(Math.abs(difference)).fill(role));
+      }
     }
     const dests = new Map();
     for (const move of playable ? getLegalMoves(position) : []) {
@@ -612,7 +615,8 @@ async function updateSelfPlay(change) {
 }
 
 async function saveSelfPlayMove(move) {
-  if (savingSelfPlay || (move ? selfPlayNode().terminal : !canRemoveSelfPlayPosition() || game.pendingChoice)) return;
+  if (!game || savingSelfPlay || !canRemoveSelfPlayPosition()) return;
+  if (!move) clearPendingMoveChoice();
   const { nodeId } = selfPlaySnapshot();
   const { gameId, nodeId: scheduledNode } = selfPlayState.active;
   const { step } = selfPlayState;
@@ -628,7 +632,9 @@ async function saveSelfPlayMove(move) {
     if (selfPlayState.active) {
       showSelfPlayPosition(selfPlayState.active);
       if (typeof result === "string") notifyParent("sound", { san: result });
+      else if (result) ui.gameStatus.textContent += " · Stellung entfernt";
       else if (!result) ui.gameStatus.textContent += " · Spielstand aus anderem Tab übernommen";
+      publishTable();
     } else {
       game = null;
       ui.gameStatus.textContent = "Keine Stellungen mehr im Fundus.";
@@ -696,7 +702,7 @@ function initializeSelfPlay() {
   void loadSettings().then(async state => {
     selfPlayState = state;
     await updateSelfPlay(current => {
-      startSelfPlay(current, current.settings, Date.now());
+      startSelfPlay(current, current.settings, Date.now(), false, true);
       return true;
     });
     for (const [key, value] of Object.entries(selfPlayState.settings)) {
@@ -901,7 +907,7 @@ function handleBoardClick(event) {
 function handleBoardSquare(square) {
   if (!game) return;
   const position = selfPlay ? selfPlaySnapshot().position : game.position;
-  if (selfPlay ? savingSelfPlay || game.pendingChoice || selfPlayNode().terminal : game.ended || game.thinking || position.turn !== game.playerColor) return;
+  if (selfPlay ? savingSelfPlay || game.pendingChoice || !canRemoveSelfPlayPosition() : game.ended || game.thinking || position.turn !== game.playerColor) return;
   const allMoves = getLegalMoves(position);
   if (game.selectedFrom !== null) {
     const matches = allMoves.filter((move) => move.from === game.selectedFrom && moveDestination(position, move) === square);

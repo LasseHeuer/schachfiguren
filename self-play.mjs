@@ -41,7 +41,7 @@ export function loadSelfPlay(value) {
 }
 
 export function selfPlayGameCount(state) {
-  return state.games.filter(game => !game.finished && game.nodes.some(node => !node.terminal && !node.excluded)).length;
+  return state.games.filter(game => !game.finished).length;
 }
 
 function addSelfPlayGame(state) {
@@ -93,9 +93,11 @@ export function chooseSelfPlayTurn(state, now) {
   return next ? { gameId: next.gameId, nodeId: next.nodeId } : null;
 }
 
-export function startSelfPlay(state, settings, now, addGame = false) {
+export function startSelfPlay(state, settings, now, addGame = false, resume = false) {
   const nextSettings = selfPlaySettings(settings);
-  if (nextSettings.newGameEvery !== state.settings.newGameEvery) state.lastNewGameStep = state.step;
+  if (nextSettings.newGameEvery !== state.settings.newGameEvery || nextSettings.maxGames !== state.settings.maxGames) {
+    state.lastNewGameStep = state.step;
+  }
   state.settings = nextSettings;
   if (!state.games.length) {
     while (state.games.length < Math.min(state.settings.poolSize, state.settings.maxGames)) addSelfPlayGame(state);
@@ -105,14 +107,11 @@ export function startSelfPlay(state, settings, now, addGame = false) {
     state.lastNewGameStep = state.step;
     state.active = { gameId, nodeId: 0 };
   }
-  state.active ??= chooseSelfPlayTurn(state, now);
-  if (!state.active && state.settings.newGameEvery) {
-    const id = addSelfPlayGame(state);
-    if (id !== null) {
-      state.lastNewGameStep = state.step;
-      state.active = { gameId: id, nodeId: 0 };
-    }
+  if (resume && selfPlayGameCount(state) >= state.settings.maxGames && !state.games[state.active?.gameId - 1]?.turns) {
+    const started = state.games.filter(game => game.turns > 0);
+    state.active = chooseSelfPlayTurn({ ...state, games: started }, now) ?? state.active;
   }
+  state.active ??= chooseSelfPlayTurn(state, now);
   return state.active;
 }
 
@@ -121,7 +120,8 @@ export function selfPlayLine(game, nodeId) {
   const path = [];
   for (let id = nodeId; id !== 0; id = game.nodes[id].parent) path.push(id);
   const position = Chess.default();
-  const history = [{ nodeId: 0, position: position.clone(), lastMove: null }];
+  let captures = { white: [], black: [] };
+  const history = [{ nodeId: 0, position: position.clone(), lastMove: null, captures }];
   const moves = [];
   const repetition = new Map([[positionKey(position), 1]]);
   for (const id of path.reverse()) {
@@ -129,10 +129,14 @@ export function selfPlayLine(game, nodeId) {
     if (!move || !position.isLegal(move)) throw new Error("Der Self-Play-Partiebaum enthält einen ungültigen Zug.");
     moves.push({ san: makeSan(position, move) });
     const lastMove = { from: move.from, to: moveDestination(position, move) };
+    const target = position.board.get(move.to);
+    const captured = target && target.color !== position.turn ? target.role :
+      !target && move.to === position.epSquare && position.board.getRole(move.from) === "pawn" ? "pawn" : null;
+    if (captured) captures = { ...captures, [position.turn]: [...captures[position.turn], captured] };
     position.play(move);
     const key = positionKey(position);
     repetition.set(key, (repetition.get(key) ?? 0) + 1);
-    history.push({ nodeId: id, position: position.clone(), lastMove });
+    history.push({ nodeId: id, position: position.clone(), lastMove, captures });
   }
   return { history, moves, ...selfPlayOutcome(position, repetition), repetition };
 }
@@ -150,12 +154,13 @@ function selfPlayOutcome(position, repetition) {
 
 export function playSelfPlayMove(state, gameId, nodeId, uci, now) {
   if (state.active?.gameId !== gameId) throw new Error("Die aktive Self-Play-Partie hat sich geändert.");
+  const wasAtLimit = selfPlayGameCount(state) >= state.settings.maxGames;
   const game = state.games[gameId - 1];
   const node = game.nodes[nodeId];
   const line = selfPlayLine(game, nodeId);
   const position = line.history.at(-1).position;
   const parsed = parseUci(uci);
-  if (line.ended || !parsed || !position.isLegal(parsed)) throw new Error("Dieser Self-Play-Zug ist nicht möglich.");
+  if (node.excluded || line.ended || !parsed || !position.isLegal(parsed)) throw new Error("Dieser Self-Play-Zug ist nicht möglich.");
   const move = normalizeMove(position, parsed);
   const canonical = moveToUci(move);
   const san = makeSan(position, move);
@@ -187,9 +192,10 @@ export function playSelfPlayMove(state, gameId, nodeId, uci, now) {
     });
   }).length;
   const delay = newGameEvery * (openingGames >= Math.ceil(state.settings.maxGames / 3) && state.settings.maxGames >= 30 ? 2 : 1);
-  const newGameId = newGameEvery && state.step - state.lastNewGameStep >= delay ? addSelfPlayGame(state) : null;
-  if (newGameId !== null) state.lastNewGameStep = state.step;
+  const newGameId = !wasAtLimit && newGameEvery && state.step - state.lastNewGameStep >= delay ? addSelfPlayGame(state) : null;
+  if (wasAtLimit || newGameId !== null) state.lastNewGameStep = state.step;
   state.active = chooseSelfPlayTurn(state, now);
+  // With no playable game left, there is no next move to drive the refill.
   if (!state.active && newGameEvery) {
     const id = addSelfPlayGame(state);
     if (id !== null) {
@@ -210,5 +216,5 @@ export function removeSelfPlayPosition(state, gameId, nodeId, now) {
 }
 
 export function selfPlayContinuations(game, nodeId, position) {
-  return game.nodes.flatMap((node, id) => node.parent === nodeId ? [{ id, san: makeSan(position, parseUci(node.uci)) }] : []);
+  return game.nodes.flatMap((node, id) => node.parent === nodeId && !node.excluded ? [{ id, san: makeSan(position, parseUci(node.uci)) }] : []);
 }
