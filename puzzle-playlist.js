@@ -25,6 +25,11 @@
   let maiaPage;
   let maiaBoard;
   let maiaTable;
+  let maiaStyleSide;
+  let maiaStylePanel;
+  let maiaStyleInputs = new Map();
+  let maiaStyle = {};
+  let maiaStyleControls = [];
   let maiaLobby;
   let maiaMessageListenerInstalled = false;
   const maiaThemeProperties = [
@@ -575,6 +580,15 @@
   function handleMaiaMessage(event) {
     if (event.source !== maiaFrame?.contentWindow || event.origin !== extensionOrigin()) return;
     if (event.data?.type === "lfs-maia-board-state") maiaBoard?.update(event.data);
+    else if (event.data?.type === "lfs-maia-style-state") {
+      const allowedKeys = new Set(["aggression", "defense", "sacrifice", "risk", "exchanges"]);
+      maiaStyleControls = Array.isArray(event.data.controls) ? event.data.controls.filter(control => allowedKeys.has(control?.key)) : [];
+      maiaStyle = Object.fromEntries(maiaStyleControls.map(({ key }) => {
+        const value = Number(event.data.style?.[key]);
+        return [key, Number.isFinite(value) ? Math.max(0, Math.min(100, Math.round(value))) : 50];
+      }));
+      renderMaiaStylePanel();
+    }
     else if (event.data?.type === "lfs-maia-table" && maiaTable) {
       const { status, moves, resign, promotion, choices, ply, pgn, undo } = event.data;
       const button = (label, action, index) => {
@@ -688,6 +702,10 @@
       if (maiaPage !== page) return;
       const side = document.createElement("aside");
       side.className = "round__side";
+      maiaStyleSide = side;
+      maiaStylePanel = null;
+      maiaStyleInputs = new Map();
+      renderMaiaStylePanel();
       const app = document.createElement("div");
       app.className = "round__app";
       maiaTable = document.createElement("div");
@@ -714,10 +732,75 @@
     return chrome.runtime.getURL("").replace(/\/$/, "");
   }
 
+  function renderMaiaStylePanel() {
+    if (!maiaStyleSide || !maiaStyleControls.length) return;
+    if (maiaStylePanel?.isConnected) {
+      for (const [key, input] of maiaStyleInputs) {
+        input.value = String(maiaStyle[key]);
+        input.nextElementSibling.textContent = `${maiaStyle[key]}%`;
+      }
+      return;
+    }
+
+    maiaStylePanel = document.createElement("section");
+    maiaStylePanel.className = "lfs-maia-style-panel";
+    maiaStylePanel.setAttribute("aria-labelledby", "lfs-maia-style-title");
+    const heading = document.createElement("h2");
+    heading.id = "lfs-maia-style-title";
+    heading.textContent = "Maia-Spielstil";
+    const note = document.createElement("p");
+    note.textContent = "50 = Maia ohne Stilkorrektur. Änderungen gelten für den nächsten Maia-Zug.";
+    maiaStylePanel.append(heading, note);
+
+    const controls = document.createElement("div");
+    controls.className = "lfs-maia-style-controls";
+    for (const control of maiaStyleControls) {
+      const label = document.createElement("label");
+      label.className = "lfs-maia-style-control";
+      const title = document.createElement("span");
+      title.className = "lfs-maia-style-control-title";
+      title.textContent = control.label;
+      const input = document.createElement("input");
+      input.type = "range";
+      input.min = "0";
+      input.max = "100";
+      input.step = "1";
+      input.value = String(maiaStyle[control.key]);
+      input.setAttribute("aria-label", control.label);
+      const value = document.createElement("output");
+      value.textContent = `${input.value}%`;
+      input.addEventListener("input", () => {
+        maiaStyle[control.key] = Number(input.value);
+        value.textContent = `${input.value}%`;
+        publishMaiaStyle();
+      });
+      input.addEventListener("change", () => publishMaiaStyle(true));
+      const ends = document.createElement("span");
+      ends.className = "lfs-maia-style-ends";
+      const low = document.createElement("span");
+      low.textContent = control.low;
+      const high = document.createElement("span");
+      high.textContent = control.high;
+      ends.append(low, high);
+      label.append(title, input, value, ends);
+      controls.append(label);
+      maiaStyleInputs.set(control.key, input);
+    }
+    maiaStylePanel.append(controls);
+    maiaStyleSide.replaceChildren(maiaStylePanel);
+  }
+
+  function publishMaiaStyle(persist = false) {
+    maiaFrame?.contentWindow.postMessage({ type: "lfs-maia-style-update", style: maiaStyle, persist }, extensionOrigin());
+  }
+
   function restoreMaiaGamePage() {
     maiaBoard?.destroy();
     maiaBoard = null;
     maiaTable = null;
+    maiaStyleSide = null;
+    maiaStylePanel = null;
+    maiaStyleInputs = new Map();
     if (maiaPage) {
       maiaFrame.classList.remove("round__app__table");
       maiaFrame.hidden = false;

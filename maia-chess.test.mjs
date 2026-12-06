@@ -2,7 +2,44 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { castlingSide } from "chessops/chess";
 import { parseSquare } from "chessops/util";
-import { createChess960Fen, getLegalMoves, moveDestination, movePolicyIndex, parseUciMove, positionFromFen } from "./maia-chess.mjs";
+import { chooseMaiaMove, createChess960Fen, DEFAULT_MAIA_STYLE, getLegalMoves, moveDestination, movePolicyIndex, normalizeMaiaStyle, parseUciMove, positionFromFen } from "./maia-chess.mjs";
+
+test("Maia style settings are clamped and neutral settings preserve move sampling", () => {
+  assert.deepEqual(normalizeMaiaStyle({ aggression: -5, defense: 140, sacrifice: "invalid", risk: 25 }), {
+    aggression: 0, defense: 100, sacrifice: 50, risk: 25, exchanges: 50,
+  });
+
+  const position = positionFromFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+  const logits = new Float32Array(4352);
+  const random = () => 0.42;
+  assert.deepEqual(
+    chooseMaiaMove(position, logits, random, DEFAULT_MAIA_STYLE),
+    chooseMaiaMove(position, logits, random),
+  );
+});
+
+test("risk setting changes Maia move sampling temperature", () => {
+  const position = positionFromFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+  const [first, second] = getLegalMoves(position);
+  const logits = new Float32Array(4352).fill(-100);
+  logits[movePolicyIndex(position, first)] = 0;
+  logits[movePolicyIndex(position, second)] = -0.5;
+
+  const safe = chooseMaiaMove(position, logits, () => 0.6, { ...DEFAULT_MAIA_STYLE, risk: 0 });
+  const varied = chooseMaiaMove(position, logits, () => 0.6, { ...DEFAULT_MAIA_STYLE, risk: 100 });
+  assert.deepEqual(safe, first);
+  assert.deepEqual(varied, second);
+});
+
+test("exchange preference does not mistake a Chess960 castle for a capture", () => {
+  const position = positionFromFen("r3k2r/8/8/8/8/8/8/R3K2R w AHah - 0 1");
+  const logits = new Float32Array(4352);
+  const random = () => 0.42;
+  assert.deepEqual(
+    chooseMaiaMove(position, logits, random, { ...DEFAULT_MAIA_STYLE, exchanges: 100 }),
+    chooseMaiaMove(position, logits, random),
+  );
+});
 
 test("Maia move policy indices match the official board and promotion layout", () => {
   const white = positionFromFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");

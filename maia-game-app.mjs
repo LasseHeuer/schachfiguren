@@ -1,13 +1,22 @@
 import { castlingSide } from "chessops/chess";
 import { makeSan } from "chessops/san";
-import { createChess960Fen, getLegalMoves, moveDestination, moveToUci, positionFromFen, positionToFen, squareName } from "./maia-chess.mjs";
+import { createChess960Fen, DEFAULT_MAIA_STYLE, getLegalMoves, moveDestination, moveToUci, normalizeMaiaStyle, positionFromFen, positionToFen, squareName } from "./maia-chess.mjs";
 
 const STORAGE_KEY = "maiaLocalStrength";
+const STYLE_CONTROLS = [
+  { key: "aggression", label: "Aggressivität", low: "Ruhig", high: "Angriff" },
+  { key: "defense", label: "Verteidigung", low: "Locker", high: "Sicher" },
+  { key: "sacrifice", label: "Opferbereitschaft", low: "Material halten", high: "Initiative suchen" },
+  { key: "risk", label: "Risikobereitschaft", low: "Vorhersehbar", high: "Überraschend" },
+  { key: "exchanges", label: "Abtauschfreude", low: "Figuren halten", high: "Tauschen" },
+];
 const SVG_NS = "http://www.w3.org/2000/svg";
 const ratings = globalThis.LfsMaiaRating;
 const ui = {
   setup: document.querySelector("#setup-screen"),
   game: document.querySelector("#game-screen"),
+  setupStyleControls: document.querySelector("#setup-style-controls"),
+  gameStyleControls: document.querySelector("#game-style-controls"),
   ratingInput: document.querySelector("#player-rating"),
   playerRating: document.querySelector("#player-rating-value"),
   botRating: document.querySelector("#bot-rating-value"),
@@ -37,6 +46,7 @@ const ui = {
 };
 
 let strength = ratings.createState();
+let maiaStyle = normalizeMaiaStyle(DEFAULT_MAIA_STYLE);
 let pieceSettings = globalThis.LichessSettings?.defaults ?? { pieceSet: "system_eckig", complexPawn: false };
 let worker = null;
 let engineReady = false;
@@ -69,6 +79,8 @@ window.addEventListener("message", event => {
     document.documentElement.classList.add("maia-native-board");
     renderBoard();
     publishTable();
+  } else if (event.data?.type === "lfs-maia-style-update") {
+    setMaiaStyle(event.data.style, { notify: false, persist: event.data.persist === true });
   } else if (event.data?.type === "lfs-maia-table-action") {
     const { action, index } = event.data;
     if (action === "back") ui.back.click();
@@ -136,8 +148,76 @@ function setSetupDisabled(disabled) {
   ui.start.disabled = disabled;
 }
 
-function notifyParent(type) {
-  if (window.parent !== window) window.parent.postMessage({ type: `lfs-maia-${type}` }, "*");
+function initializeStyleControls() {
+  for (const container of [ui.setupStyleControls, ui.gameStyleControls]) {
+    for (const control of STYLE_CONTROLS) {
+      const label = document.createElement("label");
+      label.className = "maia-style-control";
+      const heading = document.createElement("span");
+      heading.className = "maia-style-control-heading";
+      const name = document.createElement("span");
+      name.textContent = control.label;
+      const output = document.createElement("output");
+      output.dataset.maiaStyleValue = control.key;
+      heading.append(name, output);
+
+      const input = document.createElement("input");
+      input.type = "range";
+      input.min = "0";
+      input.max = "100";
+      input.step = "1";
+      input.dataset.maiaStyle = control.key;
+      input.setAttribute("aria-label", control.label);
+      input.addEventListener("input", () => setMaiaStyle({ ...maiaStyle, [control.key]: input.value }));
+      input.addEventListener("change", persistMaiaStyle);
+
+      const range = document.createElement("span");
+      range.className = "maia-style-control-range";
+      const low = document.createElement("span");
+      low.textContent = control.low;
+      const high = document.createElement("span");
+      high.textContent = control.high;
+      range.append(low, high);
+      label.append(heading, input, range);
+      container.append(label);
+    }
+  }
+  syncStyleControls();
+}
+
+function syncStyleControls() {
+  for (const container of [ui.setupStyleControls, ui.gameStyleControls]) {
+    for (const input of container.querySelectorAll("[data-maia-style]")) {
+      input.value = String(maiaStyle[input.dataset.maiaStyle]);
+      container.querySelector(`[data-maia-style-value="${input.dataset.maiaStyle}"]`).textContent = `${input.value}%`;
+    }
+  }
+}
+
+function setMaiaStyle(value, { notify = true, persist = false } = {}) {
+  const next = normalizeMaiaStyle(value);
+  if (Object.keys(next).every((key) => next[key] === maiaStyle[key])) {
+    if (persist) persistMaiaStyle();
+    return;
+  }
+  maiaStyle = next;
+  if (game) {
+    game.style = { ...next };
+    game.styleRevision += 1;
+  }
+  syncStyleControls();
+  if (notify) notifyParent("style-state", { style: maiaStyle, controls: STYLE_CONTROLS });
+  if (persist) persistMaiaStyle();
+}
+
+function persistMaiaStyle() {
+  void chrome.storage.local.set({ maiaLocalStyle: maiaStyle }).catch(() => {
+    setEngineStatus("Dein Maia-Spielstil konnte nicht gespeichert werden.", true);
+  });
+}
+
+function notifyParent(type, payload = {}) {
+  if (window.parent !== window) window.parent.postMessage({ type: `lfs-maia-${type}`, ...payload }, "*");
 }
 
 function addSvgElement(parent, name, attributes = {}, text = "") {
@@ -196,8 +276,10 @@ async function saveStrength() {
 
 async function loadSettings() {
   const keys = Object.keys(globalThis.LichessSettings?.defaults ?? {});
-  const stored = await chrome.storage.local.get([STORAGE_KEY, ...keys]);
+  const stored = await chrome.storage.local.get([STORAGE_KEY, "maiaLocalStyle", ...keys]);
   strength = stored[STORAGE_KEY] ? ratings.normalizeState(stored[STORAGE_KEY]) : ratings.createState();
+  maiaStyle = normalizeMaiaStyle(stored.maiaLocalStyle ?? DEFAULT_MAIA_STYLE);
+  syncStyleControls();
   if (globalThis.LichessSettings) pieceSettings = globalThis.LichessSettings.normalize(stored);
   if (stored[STORAGE_KEY]) renderGraph();
   else await saveStrength();
@@ -322,6 +404,8 @@ function startGame(setup) {
     playerColor,
     playerRating: setup.playerRating,
     botRating: setup.botRating,
+    style: { ...maiaStyle },
+    styleRevision: 0,
     moves: [],
     selectedFrom: null,
     lastMove: null,
@@ -342,6 +426,7 @@ function startGame(setup) {
   updateGameLabels();
   renderMoves();
   renderBoard();
+  notifyParent("style-state", { style: maiaStyle, controls: STYLE_CONTROLS });
   notifyParent("game-started");
   if (game.position.turn !== playerColor) void makeBotMove();
 }
@@ -428,7 +513,7 @@ function initWorker() {
   });
 }
 
-function requestMaiaMove(position) {
+function requestMaiaMove(position, style) {
   const id = nextRequestId++;
   const fen = positionToFen(position);
   return new Promise((resolve, reject) => {
@@ -439,6 +524,7 @@ function requestMaiaMove(position) {
       fen,
       eloSelf: game.botRating,
       eloOppo: game.playerRating,
+      style,
     });
   });
 }
@@ -452,11 +538,16 @@ async function makeBotMove() {
   const currentGame = game;
   setThinking(true);
   try {
-    const uci = await requestMaiaMove(currentGame.position);
-    if (game !== currentGame || currentGame.ended) return;
-    const move = getLegalMoves(currentGame.position).find((candidate) => moveToUci(candidate) === uci);
-    if (!move) throw new Error(`Maia lieferte einen nicht legalen Zug (${uci}).`);
-    playMove(move);
+    while (game === currentGame && !currentGame.ended) {
+      const styleRevision = currentGame.styleRevision;
+      const uci = await requestMaiaMove(currentGame.position, currentGame.style);
+      if (game !== currentGame || currentGame.ended) return;
+      if (styleRevision !== currentGame.styleRevision) continue;
+      const move = getLegalMoves(currentGame.position).find((candidate) => moveToUci(candidate) === uci);
+      if (!move) throw new Error(`Maia lieferte einen nicht legalen Zug (${uci}).`);
+      playMove(move);
+      return;
+    }
   } catch (error) {
     if (game !== currentGame || currentGame.ended) return;
     currentGame.thinking = false;
@@ -668,4 +759,5 @@ ui.close.addEventListener("click", () => {
 });
 ui.resign.addEventListener("click", () => finishGame("loss", "Du hast aufgegeben"));
 
+initializeStyleControls();
 void loadSettings().catch((error) => setEngineStatus(error instanceof Error ? error.message : String(error), true));

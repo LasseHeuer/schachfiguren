@@ -687,6 +687,9 @@ test("Maia home button opens a local game dialog in the current Lichess tab", ()
   const colorsScriptIndex = pageSource.indexOf('<script src="colors.js">');
   const settingsScriptIndex = pageSource.indexOf('<script src="settings.js">');
   assert.ok(colorsScriptIndex >= 0 && settingsScriptIndex > colorsScriptIndex);
+  assert.match(pageSource, /id="setup-style-controls"/);
+  assert.match(pageSource, /id="game-style-controls"/);
+  assert.match(readFileSync(join(__dirname, "puzzle-playlist.js"), "utf8"), /lfs-maia-style-update/);
   assert.match(pageSource, /class="button button-metal lobby__start__button lobby__start__button--ai maia-button maia-button-primary"/);
 });
 

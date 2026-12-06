@@ -77,6 +77,15 @@
               <div id="engine-status" class="maia-engine-status" role="status" aria-live="polite">Maia wird beim Start lokal vorbereitet.</div>
                <button id="start-game" class="button button-metal lobby__start__button lobby__start__button--ai maia-button maia-button-primary" type="button">Spiel starten</button>
             </section>
+
+            <section class="maia-card maia-style-card" aria-labelledby="setup-style-title">
+              <div>
+                <p class="maia-eyebrow">Maia anpassen</p>
+                <h2 id="setup-style-title">Spielstil</h2>
+              </div>
+              <div id="setup-style-controls" class="maia-style-controls"></div>
+              <p class="maia-local-note">50 entspricht Maia ohne Stilkorrektur. Die Regler beeinflussen die Zugauswahl, garantieren aber keine Opfer oder Angriffe.</p>
+            </section>
           </div>
 
           <aside class="maia-side-note">
@@ -93,6 +102,12 @@
             <p id="game-status" role="status" aria-live="polite">Dein Zug</p>
           </div>
           <div class="maia-board-layout">
+            <aside id="game-style-panel" class="maia-style-panel" aria-labelledby="game-style-title">
+              <p class="maia-eyebrow">Maia anpassen</p>
+              <h2 id="game-style-title">Spielstil</h2>
+              <p class="maia-local-note">50 entspricht Maia ohne Stilkorrektur.</p>
+              <div id="game-style-controls" class="maia-style-controls"></div>
+            </aside>
             <div class="maia-board-column">
               <div class="maia-player-strip">
                 <span id="opponent-mark" class="maia-player-mark maia-black-mark" aria-hidden="true"></span>

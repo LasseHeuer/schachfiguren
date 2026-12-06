@@ -23,7 +23,7 @@ async function loadBundledModel() {
   await loadSession(buffer);
 }
 
-function infer(positionFen, eloSelf, eloOppo) {
+function infer(positionFen, eloSelf, eloOppo, style) {
   const position = positionFromFen(positionFen);
   const moves = getLegalMoves(position);
   if (!moves.length) throw new Error("Für diese Stellung gibt es keinen legalen Zug.");
@@ -33,7 +33,7 @@ function infer(positionFen, eloSelf, eloOppo) {
     elo_oppo: new ort.Tensor("float32", Float32Array.of(eloOppo), [1]),
   };
   return session.run(input).then((output) => {
-    const selected = chooseMaiaMove(position, output.logits_move.data);
+    const selected = chooseMaiaMove(position, output.logits_move.data, Math.random, style);
     if (!selected) throw new Error("Maia hat keinen Zug ausgewählt.");
     return moveToUci(selected);
   });
@@ -50,7 +50,7 @@ self.onmessage = async ({ data }) => {
     }
     if (data.type === "infer") {
       if (!session) throw new Error("Maia ist noch nicht geladen.");
-      const move = await infer(data.fen, data.eloSelf, data.eloOppo);
+      const move = await infer(data.fen, data.eloSelf, data.eloOppo, data.style);
       self.postMessage({ type: "move", id: data.id, move });
     }
   } catch (error) {

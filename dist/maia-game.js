@@ -1481,6 +1481,13 @@
   // maia-chess.mjs
   var PROMOTION_CHANNELS = { queen: 0, rook: 1, bishop: 2, knight: 3 };
   var PROMOTION_ROLES = Object.keys(PROMOTION_CHANNELS);
+  var DEFAULT_MAIA_STYLE = Object.freeze({ aggression: 50, defense: 50, sacrifice: 50, risk: 50, exchanges: 50 });
+  function normalizeMaiaStyle(value = {}) {
+    return Object.fromEntries(Object.keys(DEFAULT_MAIA_STYLE).map((key) => {
+      const setting = Number(value?.[key]);
+      return [key, Number.isFinite(setting) ? Math.round(Math.max(0, Math.min(100, setting))) : DEFAULT_MAIA_STYLE[key]];
+    }));
+  }
   function positionFromFen(value) {
     const parsed = parseFen(value);
     if (parsed.isErr) throw parsed.error;
@@ -1554,11 +1561,20 @@
 
   // maia-game-app.mjs
   var STORAGE_KEY = "maiaLocalStrength";
+  var STYLE_CONTROLS = [
+    { key: "aggression", label: "Aggressivit\xE4t", low: "Ruhig", high: "Angriff" },
+    { key: "defense", label: "Verteidigung", low: "Locker", high: "Sicher" },
+    { key: "sacrifice", label: "Opferbereitschaft", low: "Material halten", high: "Initiative suchen" },
+    { key: "risk", label: "Risikobereitschaft", low: "Vorhersehbar", high: "\xDCberraschend" },
+    { key: "exchanges", label: "Abtauschfreude", low: "Figuren halten", high: "Tauschen" }
+  ];
   var SVG_NS = "http://www.w3.org/2000/svg";
   var ratings = globalThis.LfsMaiaRating;
   var ui = {
     setup: document.querySelector("#setup-screen"),
     game: document.querySelector("#game-screen"),
+    setupStyleControls: document.querySelector("#setup-style-controls"),
+    gameStyleControls: document.querySelector("#game-style-controls"),
     ratingInput: document.querySelector("#player-rating"),
     playerRating: document.querySelector("#player-rating-value"),
     botRating: document.querySelector("#bot-rating-value"),
@@ -1587,6 +1603,7 @@
     resign: document.querySelector("#resign-game")
   };
   var strength = ratings.createState();
+  var maiaStyle = normalizeMaiaStyle(DEFAULT_MAIA_STYLE);
   var pieceSettings = globalThis.LichessSettings?.defaults ?? { pieceSet: "system_eckig", complexPawn: false };
   var worker = null;
   var engineReady = false;
@@ -1638,6 +1655,8 @@
       document.documentElement.classList.add("maia-native-board");
       renderBoard();
       publishTable();
+    } else if (event.data?.type === "lfs-maia-style-update") {
+      setMaiaStyle(event.data.style, { notify: false, persist: event.data.persist === true });
     } else if (event.data?.type === "lfs-maia-table-action") {
       const { action, index } = event.data;
       if (action === "back") ui.back.click();
@@ -1719,8 +1738,70 @@
     for (const control of setupControls) control.disabled = disabled;
     ui.start.disabled = disabled;
   }
-  function notifyParent(type) {
-    if (window.parent !== window) window.parent.postMessage({ type: `lfs-maia-${type}` }, "*");
+  function initializeStyleControls() {
+    for (const container of [ui.setupStyleControls, ui.gameStyleControls]) {
+      for (const control of STYLE_CONTROLS) {
+        const label = document.createElement("label");
+        label.className = "maia-style-control";
+        const heading = document.createElement("span");
+        heading.className = "maia-style-control-heading";
+        const name = document.createElement("span");
+        name.textContent = control.label;
+        const output = document.createElement("output");
+        output.dataset.maiaStyleValue = control.key;
+        heading.append(name, output);
+        const input = document.createElement("input");
+        input.type = "range";
+        input.min = "0";
+        input.max = "100";
+        input.step = "1";
+        input.dataset.maiaStyle = control.key;
+        input.setAttribute("aria-label", control.label);
+        input.addEventListener("input", () => setMaiaStyle({ ...maiaStyle, [control.key]: input.value }));
+        input.addEventListener("change", persistMaiaStyle);
+        const range = document.createElement("span");
+        range.className = "maia-style-control-range";
+        const low = document.createElement("span");
+        low.textContent = control.low;
+        const high = document.createElement("span");
+        high.textContent = control.high;
+        range.append(low, high);
+        label.append(heading, input, range);
+        container.append(label);
+      }
+    }
+    syncStyleControls();
+  }
+  function syncStyleControls() {
+    for (const container of [ui.setupStyleControls, ui.gameStyleControls]) {
+      for (const input of container.querySelectorAll("[data-maia-style]")) {
+        input.value = String(maiaStyle[input.dataset.maiaStyle]);
+        container.querySelector(`[data-maia-style-value="${input.dataset.maiaStyle}"]`).textContent = `${input.value}%`;
+      }
+    }
+  }
+  function setMaiaStyle(value, { notify = true, persist = false } = {}) {
+    const next = normalizeMaiaStyle(value);
+    if (Object.keys(next).every((key) => next[key] === maiaStyle[key])) {
+      if (persist) persistMaiaStyle();
+      return;
+    }
+    maiaStyle = next;
+    if (game) {
+      game.style = { ...next };
+      game.styleRevision += 1;
+    }
+    syncStyleControls();
+    if (notify) notifyParent("style-state", { style: maiaStyle, controls: STYLE_CONTROLS });
+    if (persist) persistMaiaStyle();
+  }
+  function persistMaiaStyle() {
+    void chrome.storage.local.set({ maiaLocalStyle: maiaStyle }).catch(() => {
+      setEngineStatus("Dein Maia-Spielstil konnte nicht gespeichert werden.", true);
+    });
+  }
+  function notifyParent(type, payload = {}) {
+    if (window.parent !== window) window.parent.postMessage({ type: `lfs-maia-${type}`, ...payload }, "*");
   }
   function addSvgElement(parent, name, attributes = {}, text = "") {
     const element = document.createElementNS(SVG_NS, name);
@@ -1773,8 +1854,10 @@
   }
   async function loadSettings() {
     const keys = Object.keys(globalThis.LichessSettings?.defaults ?? {});
-    const stored = await chrome.storage.local.get([STORAGE_KEY, ...keys]);
+    const stored = await chrome.storage.local.get([STORAGE_KEY, "maiaLocalStyle", ...keys]);
     strength = stored[STORAGE_KEY] ? ratings.normalizeState(stored[STORAGE_KEY]) : ratings.createState();
+    maiaStyle = normalizeMaiaStyle(stored.maiaLocalStyle ?? DEFAULT_MAIA_STYLE);
+    syncStyleControls();
     if (globalThis.LichessSettings) pieceSettings = globalThis.LichessSettings.normalize(stored);
     if (stored[STORAGE_KEY]) renderGraph();
     else await saveStrength();
@@ -1897,6 +1980,8 @@
       playerColor,
       playerRating: setup.playerRating,
       botRating: setup.botRating,
+      style: { ...maiaStyle },
+      styleRevision: 0,
       moves: [],
       selectedFrom: null,
       lastMove: null,
@@ -1917,6 +2002,7 @@
     updateGameLabels();
     renderMoves();
     renderBoard();
+    notifyParent("style-state", { style: maiaStyle, controls: STYLE_CONTROLS });
     notifyParent("game-started");
     if (game.position.turn !== playerColor) void makeBotMove();
   }
@@ -1998,7 +2084,7 @@
       wasmPaths: chrome.runtime.getURL("dist/")
     });
   }
-  function requestMaiaMove(position) {
+  function requestMaiaMove(position, style) {
     const id = nextRequestId++;
     const fen = positionToFen(position);
     return new Promise((resolve, reject) => {
@@ -2008,7 +2094,8 @@
         id,
         fen,
         eloSelf: game.botRating,
-        eloOppo: game.playerRating
+        eloOppo: game.playerRating,
+        style
       });
     });
   }
@@ -2021,11 +2108,16 @@
     const currentGame = game;
     setThinking(true);
     try {
-      const uci = await requestMaiaMove(currentGame.position);
-      if (game !== currentGame || currentGame.ended) return;
-      const move = getLegalMoves(currentGame.position).find((candidate) => moveToUci(candidate) === uci);
-      if (!move) throw new Error(`Maia lieferte einen nicht legalen Zug (${uci}).`);
-      playMove(move);
+      while (game === currentGame && !currentGame.ended) {
+        const styleRevision = currentGame.styleRevision;
+        const uci = await requestMaiaMove(currentGame.position, currentGame.style);
+        if (game !== currentGame || currentGame.ended) return;
+        if (styleRevision !== currentGame.styleRevision) continue;
+        const move = getLegalMoves(currentGame.position).find((candidate) => moveToUci(candidate) === uci);
+        if (!move) throw new Error(`Maia lieferte einen nicht legalen Zug (${uci}).`);
+        playMove(move);
+        return;
+      }
     } catch (error) {
       if (game !== currentGame || currentGame.ended) return;
       currentGame.thinking = false;
@@ -2231,5 +2323,6 @@ ${[...moves, score].join(" ")}`;
     else window.location.assign("https://lichess.org/");
   });
   ui.resign.addEventListener("click", () => finishGame("loss", "Du hast aufgegeben"));
+  initializeStyleControls();
   void loadSettings().catch((error) => setEngineStatus(error instanceof Error ? error.message : String(error), true));
 })();

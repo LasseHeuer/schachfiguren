@@ -3131,6 +3131,29 @@ main.lobby:has(> .lfs-maia-game-page.round) { display: contents; }
 
 .lfs-maia-game-page.round > .round__side { grid-column: 1; }
 
+.lfs-maia-style-panel {
+  display: grid;
+  align-content: start;
+  gap: 0.75rem;
+  max-height: calc(100vh - 8rem);
+  padding: 0.9rem;
+  overflow: auto;
+  border: 1px solid var(--c-border, #3b4049);
+  border-radius: 0.5rem;
+  background: var(--c-bg-box, #22252b);
+  color: var(--c-font, #f0f0eb);
+  font: 13px/1.35 var(--site-font-family, sans-serif);
+}
+
+.lfs-maia-style-panel h2 { margin: 0; font-size: 1rem; }
+.lfs-maia-style-panel p { margin: 0; color: var(--c-font-dim, #a7abb3); font-size: 0.78rem; }
+.lfs-maia-style-controls { display: grid; gap: 0.8rem; }
+.lfs-maia-style-control { display: grid; gap: 0.25rem; color: var(--c-font-dim, #a7abb3); font-size: 0.75rem; }
+.lfs-maia-style-control-title { color: var(--c-font, #f0f0eb); font-weight: 600; }
+.lfs-maia-style-control input { width: 100%; margin: 0; accent-color: var(--c-primary, #83b4ff); }
+.lfs-maia-style-control output { color: var(--c-primary, #83b4ff); font-variant-numeric: tabular-nums; }
+.lfs-maia-style-ends { display: flex; justify-content: space-between; gap: 0.35rem; font-size: 0.68rem; }
+
 .lfs-maia-game-page.round > .round__app {
   display: grid;
   grid-column: 2 / -1;
@@ -3174,13 +3197,14 @@ main.lobby:has(> .lfs-maia-game-page.round) { display: contents; }
 .lfs-maia-game-page.round rmoves { flex: 1; min-height: 0; overflow: auto; }
 
 html[data-lfs-zen-mode] .lfs-maia-game-page > .round__side { visibility: hidden; }
+html[data-lfs-zen-mode] .lfs-maia-game-page .lfs-maia-style-panel { visibility: visible; }
 
 @media (max-width: 1100px) {
   .lfs-maia-game-page.round {
     --maia-board-width: var(---col2-uniboard-width, calc(min(100% - 240px - var(--maia-gap), var(--maia-available-height)) * var(--maia-scale)));
     grid-template-columns: minmax(0, var(--maia-board-width)) minmax(240px, 1fr);
   }
-  .lfs-maia-game-page.round > .round__side { display: none; }
+  .lfs-maia-game-page.round > .round__side { display: block; grid-column: 1 / -1; grid-row: 2; }
   .lfs-maia-game-page.round > .round__app { grid-column: 1 / -1; }
 }
 
