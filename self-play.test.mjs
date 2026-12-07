@@ -66,7 +66,7 @@ test("checkmate retires a game without deleting its moves", () => {
   const game = state.games[0];
   assert.equal(game.nodes[4].terminal, true);
   assert.equal(selfPlayLine(game, 4).winner, "black");
-  assert.equal(selfPlayGameCount(state), 1);
+  assert.equal(selfPlayGameCount(state), 2);
   assert.equal(state.active.gameId, 2);
   assert.equal(selfPlayLine(game, 4).endReason, "mate");
 });
@@ -322,20 +322,22 @@ test("lowering the target preserves games and raising it adds only one per inter
   assert.equal(selfPlayGameCount(state), 4);
 });
 
-test("a game ending at the limit starts a fresh refill delay", () => {
+test("a finished game still occupies a slot for automatic and manual additions", () => {
   const state = loadSelfPlay();
   startSelfPlay(state, { poolSize: 2, maxGames: 2, newGameEvery: 2 }, 1000);
   for (const [nodeId, uci] of ["f2f3", "e7e5", "g2g4", "d8h4"].entries()) {
     state.active = { gameId: 1, nodeId };
     play(state, uci);
   }
-  assert.equal(selfPlayGameCount(state), 1);
+  assert.equal(state.games[0].finished, true);
+  assert.equal(selfPlayGameCount(state), 2);
   assert.equal(state.games.length, 2);
   play(state, "e2e4");
   assert.equal(state.games.length, 2);
   play(state, "e7e5");
   assert.equal(selfPlayGameCount(state), 2);
-  assert.equal(state.games.length, 3);
+  startSelfPlay(state, state.settings, 2000, true);
+  assert.equal(state.games.length, 2);
 });
 
 test("unplayable but unfinished games still occupy a slot at the limit", () => {

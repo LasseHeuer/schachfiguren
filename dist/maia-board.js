@@ -1954,7 +1954,7 @@ function createBoard(element, onMove) {
         turnColor: state.turn,
         check: state.check,
         lastMove: state.lastMove,
-        movable: { color: state.color, dests: new Map(state.dests) },
+        movable: { color: state.color, dests: new Map(state.dests), rookCastle: state.variant === "chess960" },
         drawable: { autoShapes: endgameShapes(state.fen, state.endgame) }
       };
       if (!state.pendingPromotion) update.fen = state.fen;

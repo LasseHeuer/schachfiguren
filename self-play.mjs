@@ -60,10 +60,10 @@ export function loadSelfPlay(value) {
 }
 
 export function selfPlayGameCount(state) {
-  return state.games.filter(game => !game.finished).length;
+  return state.games.length;
 }
 
-export function addSelfPlayTask(state, text, durationMs) {
+export function addSelfPlayTask(state, text, durationMs, showBoard = false) {
   const taskText = typeof text === "string" ? text.trim() : "";
   if (!taskText || taskText.length > 500) throw new Error("Bitte eine Aufgabe mit höchstens 500 Zeichen eingeben.");
   if (!Number.isSafeInteger(durationMs) || durationMs < 1000 || durationMs > 86_400_000) {
@@ -71,6 +71,7 @@ export function addSelfPlayTask(state, text, durationMs) {
   }
   if (!state.tasks.length) state.taskScheduleProgress = 0;
   const task = { id: state.tasks.length + 1, text: taskText, durationMs };
+  if (showBoard === true) task.showBoard = true;
   state.tasks.push(task);
   return task;
 }

@@ -34,6 +34,20 @@
   let maiaSessionTimerConfig = { enabled: false, startedAt: null, durationMs: 0 };
   let maiaSessionTimerInterval;
   let maiaTaskActive = false;
+  let maiaTaskBoard = false;
+
+  function renderMaiaTaskBoard() {
+    maiaPage?.toggleAttribute("data-lfs-maia-task-board", maiaTaskBoard);
+    const stack = maiaPage?.querySelector(".lfs-maia-board-stack");
+    if (stack) stack.hidden = maiaTaskActive && !maiaTaskBoard;
+    if (maiaTaskBoard) {
+      maiaBoard?.update({
+        fen: "8/8/8/8/8/8/8/8", orientation: "white", turn: "white",
+        check: false, lastMove: [], color: null, dests: []
+      });
+      if (maiaPromotionMenu) maiaPromotionMenu.hidden = true;
+    }
+  }
   let selfPlayZenRemove;
   let maiaStyleSide;
   let maiaStylePanel;
@@ -62,6 +76,51 @@
     return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
   }
 
+  let maiaTaskDialog;
+  let maiaBoardResize;
+
+  function openMaiaTaskDialog() {
+    if (maiaTaskDialog?.open) return;
+    const dialog = document.createElement("dialog");
+    dialog.className = "lfs-maia-task-dialog";
+    dialog.setAttribute("aria-label", "Aufgabe hinzufügen");
+    dialog.innerHTML = '<form><h2>Aufgabe hinzuf&uuml;gen</h2><label>Aufgabe<textarea name="text" rows="4" maxlength="500" required></textarea></label><label>Timer in Minuten<input name="minutes" type="number" min="1" max="1440" value="5" required></label><label class="lfs-maia-task-checkbox"><input type="checkbox" name="showBoard"> Leeres Spielfeld anzeigen</label><p role="status" hidden></p><div><button type="button" class="button button-metal">Abbrechen</button><button type="submit" class="button">Aufgabe speichern</button></div></form>';
+    const form = dialog.querySelector("form");
+    const save = form.querySelector('[type="submit"]');
+    form.querySelector('[type="button"]').onclick = () => dialog.close();
+    form.onsubmit = event => {
+      event.preventDefault();
+      save.disabled = true;
+      maiaFrame.contentWindow.postMessage({ type: "lfs-maia-save-task",
+        text: form.elements.text.value, minutes: Number(form.elements.minutes.value), showBoard: form.elements.showBoard.checked }, extensionOrigin());
+    };
+    dialog.onclose = () => {
+      dialog.remove();
+      if (maiaTaskDialog === dialog) maiaTaskDialog = null;
+    };
+    maiaTaskDialog = dialog;
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
+  function showMaiaSessionConfetti() {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const overlay = document.createElement("div");
+    overlay.className = "lfs-maia-confetti";
+    overlay.setAttribute("aria-hidden", "true");
+    const colors = ["#ffd166", "#ff6486", "#61dbc4", "#86adff", "#ca8bfa"];
+    for (let i = 0; i < 80; i += 1) {
+      const piece = document.createElement("i");
+      piece.style.left = `${Math.random() * 100}%`;
+      piece.style.backgroundColor = colors[i % colors.length];
+      piece.style.animationDelay = `${Math.random() * 0.9}s`;
+      piece.style.setProperty("--drift", `${Math.random() * 240 - 120}px`);
+      overlay.append(piece);
+    }
+    document.body.append(overlay);
+    window.setTimeout(() => overlay.remove(), 4200);
+  }
+
   function createMaiaSessionTimer() {
     const timer = document.createElement("section");
     timer.className = "lfs-maia-session-timer";
@@ -69,14 +128,22 @@
     label.textContent = "Session Timer";
     const time = document.createElement("time");
     time.setAttribute("aria-live", "off");
-    timer.append(label, time);
+    const restart = document.createElement("button");
+    restart.type = "button";
+    restart.className = "button button-metal";
+    restart.textContent = "Neue Session starten";
+    restart.hidden = true;
+    restart.onclick = () => maiaFrame?.contentWindow.postMessage({ type: "lfs-maia-restart-session" }, extensionOrigin());
+    timer.append(label, time, restart);
     return timer;
   }
 
   function updateMaiaSessionTimer() {
     const time = maiaTable?.querySelector(".lfs-maia-session-timer time");
     if (time && maiaSessionTimerConfig.enabled) {
-      time.textContent = formatSessionTime(maiaSessionTimerConfig.startedAt + maiaSessionTimerConfig.durationMs - Date.now());
+      const remaining = maiaSessionTimerConfig.startedAt + maiaSessionTimerConfig.durationMs - Date.now();
+      time.textContent = formatSessionTime(remaining);
+      time.parentElement.querySelector("button").hidden = remaining > 0;
     }
   }
 
@@ -94,7 +161,6 @@
       updateMaiaSessionTimer();
       if (!maiaSessionTimerInterval) maiaSessionTimerInterval = window.setInterval(updateMaiaSessionTimer, 1000);
     }
-    if (maiaTable) maiaTable.hidden = maiaTaskActive && !maiaSessionTimerConfig.enabled;
   }
   let zenToolbarFrame;
   let dueRefreshTimer;
@@ -595,6 +661,9 @@
     if (maiaDialog && localGameMode !== mode) closeMaiaGame();
     localGameMode = mode;
     const selfPlay = mode === "self-play";
+    if (selfPlay && maiaFrame?.dataset.maiaLoaded === "true") {
+      maiaFrame.contentWindow.postMessage({ type: "lfs-maia-restart-session" }, extensionOrigin());
+    }
     if (!maiaDialog) {
       const title = selfPlay ? "Self Play" : "Lokales Spiel gegen Maia";
       maiaDialog = document.createElement("dialog");
@@ -658,6 +727,7 @@
   function handleMaiaMessage(event) {
     if (event.source !== maiaFrame?.contentWindow || event.origin !== extensionOrigin()) return;
     if (event.data?.type === "lfs-maia-board-state") {
+      if (maiaTaskActive) return;
       const app = maiaPage?.querySelector(".round__app");
       if (app && typeof event.data.fen === "string") app.dataset.fen = event.data.fen;
       maiaBoard?.update(event.data);
@@ -667,7 +737,7 @@
     else if (event.data?.type === "lfs-maia-style-state") {
       const allowedKeys = new Set(["elo", "aggression", "defense", "sacrifice", "risk", "exchanges", "classical"]);
       const controls = Array.isArray(event.data.controls) ? event.data.controls.filter(control => allowedKeys.has(control?.key)) : [];
-      if (controls.map(control => control.key).join() !== maiaStyleControls.map(control => control.key).join()) {
+      if (JSON.stringify(controls) !== JSON.stringify(maiaStyleControls)) {
         maiaStylePanel?.remove();
         maiaStyleInputs.clear();
       }
@@ -801,6 +871,8 @@
         const remove = button("Stellung entfernen", "remove-position");
         remove.disabled = !canRemovePosition;
         const addTask = button("Aufgabe hinzufügen", "add-task");
+        addTask.onclick = openMaiaTaskDialog;
+        addTask.classList.add("lfs-self-play-add-task");
         controls.append(remove, addTask, button("Startseite", "close"));
         if (!selfPlayZenRemove) {
           selfPlayZenRemove = button("Stellung entfernen", "remove-position");
@@ -840,30 +912,33 @@
       maiaFrame.hidden = localGameMode !== "self-play";
     } else if (event.data?.type === "lfs-maia-sound") {
       window.postMessage({ channel: "lfs-maia-move-sound", san: event.data.san }, location.origin);
+    } else if (event.data?.type === "lfs-maia-task-saved") {
+      if (!maiaTaskDialog?.open) return;
+      if (!event.data.error) maiaTaskDialog.close();
+      else {
+        const status = maiaTaskDialog.querySelector('[role="status"]');
+        status.textContent = event.data.error;
+        status.hidden = false;
+        maiaTaskDialog.querySelector('[type="submit"]').disabled = false;
+      }
+    } else if (event.data?.type === "lfs-maia-session-ended") {
+      showMaiaSessionConfetti();
     } else if (event.data?.type === "lfs-maia-task-state") {
       const hidden = event.data.active === true;
       maiaTaskActive = hidden;
-      const boardStack = maiaPage?.querySelector(".lfs-maia-board-stack");
+      maiaTaskBoard = hidden && event.data.showBoard === true;
+      renderMaiaTaskBoard();
+      maiaPage?.toggleAttribute("data-lfs-maia-task", hidden);
       const side = maiaPage?.querySelector(".round__side");
-      if (boardStack) boardStack.hidden = hidden;
       if (side) side.hidden = hidden;
       if (maiaTable) {
         maiaTable.classList.toggle("lfs-maia-task-active", hidden);
-        maiaTable.hidden = hidden && !maiaSessionTimerConfig.enabled;
       }
       if (selfPlayZenRemove) selfPlayZenRemove.hidden = hidden;
     } else if (event.data?.type === "lfs-maia-session-timer") {
       setMaiaSessionTimer(event.data.sessionTimer);
       maiaTable?.classList.toggle("lfs-maia-task-active", maiaTaskActive);
-    } else if (event.data?.type === "lfs-maia-play-victory") {
-      const taskId = event.data.taskId;
-      Promise.resolve(window.site?.sound?.play?.("victory")).catch(error => {
-        console.warn("Der Win-Sound konnte nicht abgespielt werden.", error);
-      }).finally(() => {
-        maiaFrame?.contentWindow.postMessage({ type: "lfs-maia-victory-finished", taskId }, extensionOrigin());
-      });
-    }
-    else if (event.data?.type === "lfs-maia-game-started") showMaiaGamePage();
+    } else if (event.data?.type === "lfs-maia-game-started") showMaiaGamePage();
     else if (event.data?.type === "lfs-maia-setup") {
       restoreMaiaGamePage();
       maiaDialog.classList.remove("lfs-maia-game-dialog--playing");
@@ -891,6 +966,7 @@
     maiaLobby.append(maiaPage);
     // Moving a connected iframe with append() reloads its document.
     maiaPage.moveBefore(maiaFrame, null);
+    maiaPage.toggleAttribute("data-lfs-maia-task", maiaTaskActive);
     const page = maiaPage;
     const frame = maiaFrame;
     if (!page.prepend) return;
@@ -927,11 +1003,21 @@
       document.dispatchEvent(new Event("lfs-maia-round-layout"));
       page.prepend(side, app);
       app.append(boardStack, maiaTable);
+      if (localGameMode !== "self-play") {
+        maiaBoardResize = new ResizeObserver(([entry]) => {
+          if (entry.contentRect.height > 0) app.style.setProperty("--lfs-maia-table-height", `${entry.contentRect.height}px`);
+        });
+        maiaBoardResize.observe(boardStack);
+      }
+      renderMaiaTaskBoard();
+      maiaTable.classList.toggle("lfs-maia-task-active", maiaTaskActive);
+      setMaiaSessionTimer(maiaSessionTimerConfig);
       if (localGameMode !== "self-play") app.moveBefore(frame, null);
       window.scrollTo({ top: 0, behavior: "instant" });
       maiaBoard = createBoard(ground, (from, to) => {
         frame.contentWindow.postMessage({ type: "lfs-maia-board-move", from, to }, extensionOrigin());
       });
+      renderMaiaTaskBoard();
       frame.contentWindow.postMessage({ type: "lfs-maia-board-ready" }, extensionOrigin());
     }).catch(error => {
       boardElement.remove();
@@ -1042,7 +1128,7 @@
       input.type = "range";
       input.min = String(control.min ?? 0);
       input.max = String(control.max ?? 100);
-      input.step = "1";
+      input.step = String(control.step ?? 1);
       input.value = String(maiaStyle[control.key]);
       input.setAttribute("aria-label", control.label);
       const value = document.createElement("output");
@@ -1074,10 +1160,14 @@
   }
 
   function restoreMaiaGamePage() {
+    maiaTaskDialog?.close();
+    maiaBoardResize?.disconnect();
+    maiaBoardResize = null;
     clearInterval(maiaSessionTimerInterval);
     maiaSessionTimerInterval = undefined;
     maiaSessionTimerConfig = { enabled: false, startedAt: null, durationMs: 0 };
     maiaTaskActive = false;
+    maiaTaskBoard = false;
     if (maiaPage && localGameMode === "self-play" && document.documentElement.hasAttribute?.("data-lfs-zen-mode")) {
       document.dispatchEvent(new Event("lfs-self-play-zen-end"));
     }

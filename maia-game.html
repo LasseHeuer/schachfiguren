@@ -76,7 +76,7 @@
                   <input id="chess960-seed" type="number" min="0" max="959" step="1" placeholder="Zufällig">
                 </label>
               </div>
-              <p id="variant-note" class="maia-variant-note" hidden>Chess960 wird mit korrekten Sonderregeln gespielt. Die Engine wurde für Standardschach trainiert; Chess960 ist experimentell.</p>
+              <p id="variant-note" class="maia-variant-note" hidden>Ziehe zur Rochade den König auf den eigenen Turm. Die Engine wurde für Standardschach trainiert; Chess960 ist experimentell.</p>
               <p class="maia-local-note">Das ausgewählte Modell wird lokal geladen. Es werden keine Partiedaten an Lichess gesendet.</p>
               <div id="engine-status" class="maia-engine-status" role="status" aria-live="polite">Maia wird beim Start lokal vorbereitet.</div>
                <button id="start-game" class="button button-metal lobby__start__button lobby__start__button--ai maia-button maia-button-primary" type="button">Spiel starten</button>
@@ -113,21 +113,11 @@
               <label class="maia-session-duration">
                 <span>Session-Zeit</span>
                 <input name="sessionMinutes" type="range" min="5" max="60" step="1" value="30">
-                <output>30 Minuten</output>
+                <output>30 min</output>
               </label>
             </div>
             <div id="self-play-settings" class="maia-form-grid"></div>
             <p id="self-play-task-count" class="maia-muted" aria-live="polite"></p>
-            <div id="self-play-task-editor" class="maia-self-play-task-editor" hidden>
-              <label for="self-play-task-text-input">Aufgabe</label>
-              <textarea id="self-play-task-text-input" maxlength="500" rows="3" required></textarea>
-              <label for="self-play-task-minutes">Timer in Minuten</label>
-              <input id="self-play-task-minutes" type="number" min="1" max="1440" step="1" value="5" required>
-              <div class="maia-self-play-task-actions">
-                <button id="self-play-task-save" class="button button-metal maia-button" type="button">Aufgabe speichern</button>
-                <button id="self-play-task-cancel" class="button button-metal maia-button maia-button-quiet" type="button">Abbrechen</button>
-              </div>
-            </div>
             <p id="self-play-status" role="status"></p>
           </form>
         </section>
@@ -160,6 +150,7 @@
               <div class="maia-self-play-session-clock" hidden>
                 <span>Session Timer</span>
                 <time>30:00</time>
+              <button class="button button-metal maia-button maia-session-restart" type="button" hidden>Neue Session starten</button>
               </div>
               <div class="maia-move-heading">
                 <div>
@@ -181,20 +172,32 @@
               <p id="game-local-note" class="maia-local-note maia-game-local-note">Partiestellung und Züge bleiben in diesem Browserfenster.</p>
             </aside>
           </div>
-          <section id="self-play-task-card" class="maia-card maia-self-play-task-card" hidden aria-labelledby="self-play-task-heading">
-            <p class="maia-eyebrow">Aufgabe</p>
-            <h2 id="self-play-task-heading">Deine Aufgabe</h2>
+          <div class="maia-board-column maia-task-board" hidden><div class="maia-board" role="img" aria-label="Leeres Schachbrett"></div></div>
+          <section id="self-play-task-card" class="maia-card maia-self-play-task-card" hidden aria-label="Aufgabe">
             <p id="self-play-task-text"></p>
-            <p class="maia-self-play-task-timer">Nächste Partie in <time id="self-play-task-remaining">00:00:00</time></p>
-            <div class="maia-self-play-session-clock" hidden>
-              <span>Session Timer</span>
-              <time>30:00</time>
-            </div>
-            <button id="self-play-add-task-card" class="button button-metal maia-button" type="button">Aufgabe hinzufügen</button>
+            <svg class="maia-task-outline" aria-hidden="true">
+              <rect id="self-play-task-outline" pathLength="100"/>
+            </svg>
+            <time id="self-play-task-remaining" class="maia-task-time">00:00:00</time>
           </section>
         </section>
       </main>
        <footer class="maia-footer">Maia‑3‑Gewichte von CSSLab, ONNX‑Export von <a href="https://huggingface.co/bqrio/maia3-onnx" rel="noreferrer" referrerpolicy="no-referrer">Hugging Face</a>, AGPLv3. Powered by <a href="https://github.com/novachessai/novachess-engine" rel="noreferrer">Nova Chess</a>. Die lokale Partie wird nicht übertragen.</footer>
     </div>
+    <dialog id="self-play-task-editor" aria-labelledby="self-play-editor-title">
+      <form class="maia-self-play-task-editor">
+        <h2 id="self-play-editor-title">Aufgabe hinzuf&uuml;gen</h2>
+        <label for="self-play-task-text-input">Aufgabe</label>
+        <textarea id="self-play-task-text-input" maxlength="500" rows="3" required></textarea>
+        <label for="self-play-task-minutes">Timer in Minuten</label>
+        <input id="self-play-task-minutes" type="number" min="1" max="1440" step="1" value="5" required>
+        <label><input id="self-play-task-board" type="checkbox"> Leeres Spielfeld anzeigen</label>
+        <div class="maia-self-play-task-actions">
+          <button id="self-play-task-save" class="button button-metal maia-button" type="submit">Aufgabe speichern</button>
+          <button id="self-play-task-cancel" class="button button-metal maia-button maia-button-quiet" type="button">Abbrechen</button>
+        </div>
+        <p id="self-play-task-error" role="status"></p>
+      </form>
+    </dialog>
   </body>
 </html>

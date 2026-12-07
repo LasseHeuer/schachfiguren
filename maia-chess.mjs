@@ -169,6 +169,10 @@ export function moveDestination(position, move) {
   return side ? kingCastlesTo(position.turn, side) : move.to;
 }
 
+export function boardMoveDestination(position, move, variant) {
+  return variant === "chess960" ? move.to : moveDestination(position, move);
+}
+
 export function capturedPiece(position, move) {
   const target = position.board.get(move.to);
   if (target) return target;

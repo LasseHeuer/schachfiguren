@@ -126,9 +126,6 @@ button, select, input { color: inherit; }
 .maia-self-play-task-card h2,
 .maia-self-play-task-card p { margin: 0; }
 .maia-self-play-task-card #self-play-task-text { font-size: clamp(1.2rem, 3vw, 1.8rem); line-height: 1.4; white-space: pre-wrap; }
-.maia-self-play-task-timer { color: var(--muted); font-variant-numeric: tabular-nums; }
-.maia-self-play-task-timer time { color: var(--text); font-size: 1.2em; font-weight: 700; }
-:root.maia-native-board #self-play-task-card .maia-self-play-session-clock { display: none; }
 :root[data-self-play].maia-native-board #game-screen { padding: 0; }
 :root[data-self-play].maia-native-board .maia-game-topbar,
 :root[data-self-play].maia-native-board .maia-board-layout > :not(#self-play-setup) { display: none; }
@@ -230,3 +227,136 @@ button, select, input { color: inherit; }
 
 :root.light .maia-variant-note { background: color-mix(in srgb, var(--c-bad, #efb25a) 13%, var(--panel)); color: var(--text); }
 :root.light .maia-square img[data-color="white"] { filter: brightness(0) invert(1) drop-shadow(0 2px 2px #0008); }
+
+.maia-self-play-task-card {
+  justify-items: center;
+  text-align: center;
+  align-content: center;
+  min-height: min(60vh, 30rem);
+}
+
+#self-play-setup .maia-form-grid { gap: 0.55rem; margin-top: 0.65rem; }
+.maia-session-controls { gap: 0.4rem; padding: 0.55rem; }
+#self-play-settings label,
+.maia-session-duration,
+.maia-style-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 8ch;
+  align-items: center;
+  gap: 0.12rem 0.55rem;
+}
+#self-play-settings label > span,
+.maia-session-duration > span,
+.maia-style-control-heading { grid-column: 1 / -1; }
+#self-play-settings input[type="range"],
+.maia-session-duration input[type="range"] {
+  width: 100%;
+  min-width: 0;
+  min-height: 1.15rem;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+#self-play-settings output,
+.maia-session-duration output,
+.maia-style-control output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.maia-style-controls { gap: 0.55rem; }
+.maia-style-control-range { grid-column: 1; }
+
+#self-play-task-editor {
+  width: min(28rem, calc(100% - 2rem));
+  margin: auto;
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 0.65rem;
+  background: var(--panel-raised);
+  color: var(--text);
+}
+#self-play-task-editor::backdrop { background: rgb(0 0 0 / 60%); }
+#self-play-task-editor h2,
+#self-play-task-error { margin: 0; }
+#self-play-task-error:empty { display: none; }
+:root:has(#self-play-task-editor[open]) .maia-shell { visibility: hidden; }
+
+.maia-self-play-task-card {
+  position: relative;
+  justify-items: stretch;
+  padding: 1.5rem clamp(1.25rem, 5vw, 3rem);
+  text-align: left;
+}
+.maia-self-play-task-card #self-play-task-text {
+  text-align: justify;
+  text-align-last: left;
+  overflow-wrap: anywhere;
+}
+
+#self-play-settings input[type="range"] { border: 0; background: transparent; }
+:root:has(#self-play-task-editor[open]),
+:root:has(#self-play-task-editor[open]) body { background: transparent; }
+#game-screen:has(#self-play-task-card:not([hidden])) > .maia-game-topbar { display: none; }
+
+.maia-self-play-session-clock { flex-wrap: wrap; }
+.maia-session-restart { flex-basis: 100%; }
+
+:root:has(#self-play-task-card:not([hidden])) :is(.maia-header, .maia-footer) {
+  display: none;
+}
+.maia-task-time {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.maia-self-play-task-card {
+  background: var(--light-square);
+  color: var(--text);
+  color: contrast-color(var(--light-square));
+  border: 0;
+  box-shadow: none;
+}
+.maia-self-play-task-editor label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.maia-self-play-task-editor input[type="checkbox"] {
+  width: 1rem;
+  min-height: 1rem;
+  accent-color: var(--accent);
+}
+.maia-native-board .maia-task-board { display: none; }
+:root:not(.maia-native-board) #game-screen:has(.maia-task-board:not([hidden])) {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1rem;
+}
+@media (max-width: 700px) {
+  :root:not(.maia-native-board) #game-screen:has(.maia-task-board:not([hidden])) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.maia-task-outline {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.maia-task-outline rect {
+  x: 2px;
+  y: 2px;
+  width: calc(100% - 4px);
+  height: calc(100% - 4px);
+  rx: 9px;
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 3px;
+}
