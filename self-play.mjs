@@ -5,6 +5,7 @@ import { moveDestination, moveToUci, positionToFen } from "./maia-chess.mjs";
 
 export const MAX_SELF_PLAY_GAMES = 100;
 export const SELF_PLAY_SETTINGS = {
+  taskPercent: { label: "Aufgabenanteil in der Abfolge", min: 0, max: 50, step: 1, initial: 10 },
   poolSize: { label: "Partien beim ersten Start", min: 2, max: MAX_SELF_PLAY_GAMES, step: 1, initial: 10 },
   maxGames: { label: "Maximale Spiele", min: 1, max: MAX_SELF_PLAY_GAMES, step: 1, initial: 90 },
   newGameEvery: { label: "Mindestabstand für neue Partien in Zügen (0 = aus)", min: 0, max: 500, step: 1, initial: 20 },
@@ -13,35 +14,65 @@ export const SELF_PLAY_SETTINGS = {
   minuteInterval: { label: "Erster Wiederholungsabstand in Minuten", min: 1, max: 1440, step: 1, initial: 15 },
   growth: { label: "Faktor je Wiederholung", min: 1, max: 4, step: 0.1, initial: 1.7 },
   maxFactor: { label: "Höchster Faktor für den Wiederholungsabstand", min: 1, max: 100, step: 1, initial: 12 },
+  sessionMinutes: { label: "Session-Zeit", min: 5, max: 60, step: 1, initial: 30 },
 };
 
 export function selfPlaySettings(values = {}) {
-  return Object.fromEntries(Object.entries(SELF_PLAY_SETTINGS).map(([key, { min, max, step, initial }]) => {
+  const settings = Object.fromEntries(Object.entries(SELF_PLAY_SETTINGS).map(([key, { min, max, step, initial }]) => {
     const value = values?.[key];
     return [key, Number.isFinite(value) ? Math.max(min, Math.min(max, Number((Math.round(value / step) * step).toFixed(1)))) : initial];
   }));
+  settings.sessionTimer = values?.sessionTimer === true;
+  return settings;
 }
 
 export function loadSelfPlay(value) {
-  if (value === undefined) return { version: 1, settings: selfPlaySettings(), step: 0, lastNewGameStep: 0, games: [], active: null, lastResult: null };
+  if (value === undefined) return { version: 1, settings: selfPlaySettings(), step: 0, lastNewGameStep: 0, games: [], tasks: [], taskScheduleProgress: 0, nextTaskIndex: 0, sessionStartedAt: null, active: null, lastResult: null };
   const nonnegative = n => Number.isSafeInteger(n) && n >= 0;
+  const tasks = value.tasks ?? [];
+  const settings = selfPlaySettings(value.settings);
+  const validGame = value.active === null || (Array.isArray(value.games) && nonnegative(value.active?.gameId) && nonnegative(value.active?.nodeId) &&
+    value.games[value.active.gameId - 1]?.nodes[value.active.nodeId]?.terminal === false &&
+    value.games[value.active.gameId - 1].nodes[value.active.nodeId].excluded !== true);
+  const validTask = Array.isArray(tasks) && value.active?.taskId !== undefined && nonnegative(value.active.taskId) && value.active.taskId > 0 &&
+    nonnegative(value.active.startedAt) && tasks[value.active.taskId - 1]?.id === value.active.taskId &&
+    (value.active.finishing === undefined || typeof value.active.finishing === "boolean");
   if (value?.version !== 1 || !nonnegative(value.step) ||
     (value.lastNewGameStep !== undefined && (!nonnegative(value.lastNewGameStep) || value.lastNewGameStep > value.step)) || !Array.isArray(value.games) ||
+    (value.tasks !== undefined && (!Array.isArray(value.tasks) || !tasks.every((task, index) => task?.id === index + 1 &&
+      typeof task.text === "string" && task.text.trim().length > 0 && task.text.length <= 500 &&
+      Number.isSafeInteger(task.durationMs) && task.durationMs >= 1000 && task.durationMs <= 86_400_000))) ||
+    (value.taskScheduleProgress !== undefined && !nonnegative(value.taskScheduleProgress)) ||
+    (value.movesSinceTask !== undefined && !nonnegative(value.movesSinceTask)) ||
+    (value.nextTaskIndex !== undefined && !nonnegative(value.nextTaskIndex)) ||
+    (value.sessionStartedAt !== undefined && value.sessionStartedAt !== null && !nonnegative(value.sessionStartedAt)) ||
     !value.games.every((game, index) => game?.id === index + 1 && nonnegative(game.turns) &&
       Number.isSafeInteger(game.lastStep) && Array.isArray(game.nodes) && game.nodes.length &&
       game.nodes.every((node, id) => node && nonnegative(node.reviews) && Number.isSafeInteger(node.lastStep) &&
         nonnegative(node.lastAt) && typeof node.terminal === "boolean" && (id === 0 ? node.parent === null && !node.terminal : nonnegative(node.parent) && node.parent < id &&
           typeof node.uci === "string" && /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(node.uci)))) ||
-    (value.active !== null && (!nonnegative(value.active?.gameId) || !nonnegative(value.active?.nodeId) ||
-      value.games[value.active.gameId - 1]?.nodes[value.active.nodeId]?.terminal !== false ||
-      value.games[value.active.gameId - 1].nodes[value.active.nodeId].excluded === true))) {
+    (!validGame && !validTask)) {
     throw new Error("Der Self-Play-Spielstand konnte nicht gelesen werden.");
   }
-  return { ...value, lastNewGameStep: value.lastNewGameStep ?? value.step, settings: selfPlaySettings(value.settings) };
+  return { ...value, tasks, taskScheduleProgress: value.taskScheduleProgress ?? (value.movesSinceTask ?? 0) * 10,
+    nextTaskIndex: value.nextTaskIndex ?? 0, sessionStartedAt: value.sessionStartedAt ?? null,
+    lastNewGameStep: value.lastNewGameStep ?? value.step, settings };
 }
 
 export function selfPlayGameCount(state) {
   return state.games.filter(game => !game.finished).length;
+}
+
+export function addSelfPlayTask(state, text, durationMs) {
+  const taskText = typeof text === "string" ? text.trim() : "";
+  if (!taskText || taskText.length > 500) throw new Error("Bitte eine Aufgabe mit höchstens 500 Zeichen eingeben.");
+  if (!Number.isSafeInteger(durationMs) || durationMs < 1000 || durationMs > 86_400_000) {
+    throw new Error("Der Timer muss zwischen 1 Sekunde und 24 Stunden liegen.");
+  }
+  if (!state.tasks.length) state.taskScheduleProgress = 0;
+  const task = { id: state.tasks.length + 1, text: taskText, durationMs };
+  state.tasks.push(task);
+  return task;
 }
 
 function addSelfPlayGame(state) {
@@ -107,7 +138,7 @@ export function startSelfPlay(state, settings, now, addGame = false, resume = fa
     state.lastNewGameStep = state.step;
     state.active = { gameId, nodeId: 0 };
   }
-  if (resume && selfPlayGameCount(state) >= state.settings.maxGames && !state.games[state.active?.gameId - 1]?.turns) {
+  if (resume && selfPlayGameCount(state) >= state.settings.maxGames && state.active?.gameId && !state.games[state.active.gameId - 1]?.turns) {
     const started = state.games.filter(game => game.turns > 0);
     state.active = chooseSelfPlayTurn({ ...state, games: started }, now) ?? state.active;
   }
@@ -203,7 +234,23 @@ export function playSelfPlayMove(state, gameId, nodeId, uci, now) {
       state.active = { gameId: id, nodeId: 0 };
     }
   }
+  const taskPercent = state.settings.taskPercent;
+  if (state.active && state.tasks.length && taskPercent > 0) {
+    state.taskScheduleProgress += taskPercent;
+  }
+  if (state.active && state.tasks.length && taskPercent > 0 && state.taskScheduleProgress >= 100 - taskPercent) {
+    const index = state.nextTaskIndex % state.tasks.length;
+    state.active = { taskId: state.tasks[index].id, startedAt: now };
+    state.nextTaskIndex = (index + 1) % state.tasks.length;
+    state.taskScheduleProgress -= 100 - taskPercent;
+  }
   return san;
+}
+
+export function finishSelfPlayTask(state, taskId, now) {
+  if (state.active?.taskId !== taskId) return null;
+  state.active = chooseSelfPlayTurn(state, now);
+  return state.active;
 }
 
 export function removeSelfPlayPosition(state, gameId, nodeId, now) {

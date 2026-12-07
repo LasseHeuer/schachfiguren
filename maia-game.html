@@ -105,7 +105,29 @@
         <section id="self-play-setup" class="maia-card maia-game-options" hidden aria-labelledby="self-play-title">
           <h2 id="self-play-title">Self Play</h2>
           <form id="self-play-form">
+            <div id="self-play-session-controls" class="maia-session-controls">
+              <label class="maia-session-toggle">
+                <input name="sessionTimer" type="checkbox">
+                <span>Session Timer</span>
+              </label>
+              <label class="maia-session-duration">
+                <span>Session-Zeit</span>
+                <input name="sessionMinutes" type="range" min="5" max="60" step="1" value="30">
+                <output>30 Minuten</output>
+              </label>
+            </div>
             <div id="self-play-settings" class="maia-form-grid"></div>
+            <p id="self-play-task-count" class="maia-muted" aria-live="polite"></p>
+            <div id="self-play-task-editor" class="maia-self-play-task-editor" hidden>
+              <label for="self-play-task-text-input">Aufgabe</label>
+              <textarea id="self-play-task-text-input" maxlength="500" rows="3" required></textarea>
+              <label for="self-play-task-minutes">Timer in Minuten</label>
+              <input id="self-play-task-minutes" type="number" min="1" max="1440" step="1" value="5" required>
+              <div class="maia-self-play-task-actions">
+                <button id="self-play-task-save" class="button button-metal maia-button" type="button">Aufgabe speichern</button>
+                <button id="self-play-task-cancel" class="button button-metal maia-button maia-button-quiet" type="button">Abbrechen</button>
+              </div>
+            </div>
             <p id="self-play-status" role="status"></p>
           </form>
         </section>
@@ -135,6 +157,10 @@
               </div>
             </div>
             <aside class="maia-move-panel">
+              <div class="maia-self-play-session-clock" hidden>
+                <span>Session Timer</span>
+                <time>30:00</time>
+              </div>
               <div class="maia-move-heading">
                 <div>
                   <p class="maia-eyebrow">Partie</p>
@@ -147,6 +173,7 @@
                 <button id="self-play-root" class="button button-metal maia-button" type="button">Anfang</button>
                 <select id="self-play-continuations" aria-label="Gespeicherte Fortsetzungen" hidden></select>
                 <button id="self-play-remove" class="button button-metal maia-button" type="button">Stellung entfernen</button>
+                <button id="self-play-add-task" class="button button-metal maia-button" type="button">Aufgabe hinzufügen</button>
               </div>
               <div id="promotion-choices" class="maia-promotion-choices" hidden aria-label="Umwandlungsfigur wählen"></div>
               <div id="move-choices" class="maia-move-choices" hidden aria-label="Zug auswählen"></div>
@@ -154,6 +181,17 @@
               <p id="game-local-note" class="maia-local-note maia-game-local-note">Partiestellung und Züge bleiben in diesem Browserfenster.</p>
             </aside>
           </div>
+          <section id="self-play-task-card" class="maia-card maia-self-play-task-card" hidden aria-labelledby="self-play-task-heading">
+            <p class="maia-eyebrow">Aufgabe</p>
+            <h2 id="self-play-task-heading">Deine Aufgabe</h2>
+            <p id="self-play-task-text"></p>
+            <p class="maia-self-play-task-timer">Nächste Partie in <time id="self-play-task-remaining">00:00:00</time></p>
+            <div class="maia-self-play-session-clock" hidden>
+              <span>Session Timer</span>
+              <time>30:00</time>
+            </div>
+            <button id="self-play-add-task-card" class="button button-metal maia-button" type="button">Aufgabe hinzufügen</button>
+          </section>
         </section>
       </main>
        <footer class="maia-footer">Maia‑3‑Gewichte von CSSLab, ONNX‑Export von <a href="https://huggingface.co/bqrio/maia3-onnx" rel="noreferrer" referrerpolicy="no-referrer">Hugging Face</a>, AGPLv3. Powered by <a href="https://github.com/novachessai/novachess-engine" rel="noreferrer">Nova Chess</a>. Die lokale Partie wird nicht übertragen.</footer>

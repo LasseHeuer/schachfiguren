@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chooseSelfPlayTurn, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, selfPlayContinuations, selfPlayGameCount, selfPlayLine, selfPlaySettings, startSelfPlay } from "./self-play.mjs";
+import { addSelfPlayTask, chooseSelfPlayTurn, finishSelfPlayTask, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, selfPlayContinuations, selfPlayGameCount, selfPlayLine, selfPlaySettings, startSelfPlay } from "./self-play.mjs";
 
 function play(state, uci, now = 1000, nodeId = state.active.nodeId) {
   return playSelfPlayMove(state, state.active.gameId, nodeId, uci, now);
@@ -89,11 +89,23 @@ test("castling replays from storage and alternative encodings do not create dupl
 });
 
 test("settings clamp invalid values and adding a party preserves the existing trees", () => {
-  const settings = selfPlaySettings({ poolSize: -4, reviewEvery: "bad", minuteInterval: 2000, growth: 1.74 });
+  const settings = selfPlaySettings({ poolSize: -4, reviewEvery: "bad", minuteInterval: 2000, growth: 1.74, taskPercent: 80, sessionMinutes: 3, sessionTimer: true });
   assert.equal(settings.poolSize, 2);
   assert.equal(settings.reviewEvery, 3);
   assert.equal(settings.minuteInterval, 1440);
   assert.equal(settings.growth, 1.7);
+  assert.equal(settings.taskPercent, 50);
+  assert.equal(settings.sessionMinutes, 5);
+  assert.equal(settings.sessionTimer, true);
+  assert.equal(selfPlaySettings().taskPercent, 10);
+  assert.equal(selfPlaySettings().sessionMinutes, 30);
+  assert.equal(selfPlaySettings().sessionTimer, false);
+  assert.equal(selfPlaySettings({ taskPercent: -1 }).taskPercent, 0);
+  assert.equal(selfPlaySettings({ sessionMinutes: 90 }).sessionMinutes, 60);
+  const timed = loadSelfPlay();
+  timed.settings.sessionTimer = true;
+  timed.sessionStartedAt = 1234;
+  assert.equal(loadSelfPlay(JSON.parse(JSON.stringify(timed))).sessionStartedAt, 1234);
   const state = loadSelfPlay();
   startSelfPlay(state, settings, 1000);
   play(state, "e2e4");
@@ -200,6 +212,59 @@ test("caps both automatic and manual additions at 100 and permits disabling auto
   play(disabled, "e2e4");
   play(disabled, "d2d4");
   assert.equal(disabled.games.length, 2);
+});
+
+test("keeps an unrestricted task fund while showing one task after every nine games", () => {
+  const state = loadSelfPlay();
+  startSelfPlay(state, { poolSize: 20, maxGames: 20 }, 1000);
+  assert.equal(selfPlayGameCount(state), 20);
+  const tasks = Array.from({ length: 15 }, (_, index) => addSelfPlayTask(state, `Aufgabe ${index + 1}`, 60_000));
+  const [first, second] = tasks;
+  assert.equal(state.tasks.length, 15);
+
+  const rootMoves = ["e2e4", "d2d4", "c2c4", "g1f3", "b1c3", "f2f4", "b2b3", "g2g3", "e2e3"];
+  for (let index = 0; index < 9; index += 1) {
+    state.active = { gameId: 1, nodeId: 0 };
+    play(state, rootMoves[index], 10_000 + index, 0);
+  }
+  assert.deepEqual(state.active, { taskId: first.id, startedAt: 10_008 });
+  assert.deepEqual(loadSelfPlay(JSON.parse(JSON.stringify(state))).active, state.active);
+  assert.ok(finishSelfPlayTask(state, first.id, 11_000));
+
+  for (let index = 0; index < 9; index += 1) {
+    state.active = { gameId: 1, nodeId: 0 };
+    play(state, rootMoves[index], 20_000 + index, 0);
+  }
+  assert.deepEqual(state.active, { taskId: second.id, startedAt: 20_008 });
+
+  finishSelfPlayTask(state, second.id, 21_000);
+  state.settings.taskPercent = 50;
+  state.taskScheduleProgress = 0;
+  state.active = { gameId: 1, nodeId: 0 };
+  play(state, "e2e4", 30_000, 0);
+  assert.equal(state.active.taskId, tasks[2].id);
+
+  finishSelfPlayTask(state, tasks[2].id, 31_000);
+  state.settings.taskPercent = 0;
+  state.taskScheduleProgress = 0;
+  for (let index = 0; index < 9; index += 1) {
+    state.active = { gameId: 1, nodeId: 0 };
+    play(state, rootMoves[index], 40_000 + index, 0);
+    assert.equal(state.active.taskId, undefined);
+  }
+
+  state.settings.taskPercent = 15;
+  state.taskScheduleProgress = 0;
+  let shownTasks = 0;
+  for (let index = 0; index < 17; index += 1) {
+    state.active = { gameId: 1, nodeId: 0 };
+    play(state, rootMoves[index % rootMoves.length], 50_000 + index, 0);
+    if (state.active.taskId) {
+      shownTasks += 1;
+      if (index < 16) finishSelfPlayTask(state, state.active.taskId, 51_000 + index);
+    }
+  }
+  assert.equal(shownTasks, 3);
 });
 
 test("capture history belongs to the displayed line, including en passant and equal exchanges", () => {

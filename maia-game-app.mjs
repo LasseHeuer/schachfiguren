@@ -2,7 +2,7 @@ import { castlingSide } from "chessops/chess";
 import { makeSan } from "chessops/san";
 import { createChess960Fen, DEFAULT_MAIA_STYLE, estimateMaiaElo, getLegalMoves, moveDestination, moveToUci, normalizeMaiaStyle, positionFromFen, positionToFen, squareName } from "./maia-chess.mjs";
 import { endgameGlyphForColor, endgameGlyphSvg } from "./maia-endgame-glyphs.mjs";
-import { SELF_PLAY_SETTINGS, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, selfPlayContinuations, selfPlayGameCount, selfPlayLine, startSelfPlay } from "./self-play.mjs";
+import { SELF_PLAY_SETTINGS, addSelfPlayTask, finishSelfPlayTask, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, selfPlayContinuations, selfPlayGameCount, selfPlayLine, startSelfPlay } from "./self-play.mjs";
 
 const STORAGE_KEY = "maiaLocalStrength";
 const SETUP_KEY = "maiaLocalSetup";
@@ -73,6 +73,9 @@ let game = null;
 let selfPlayState;
 let savingSelfPlay = false;
 let closeAfterSelfPlaySave = false;
+let selfPlayTaskTimer;
+let selfPlaySessionTimerInterval;
+let finishingSelfPlayTask = false;
 const pendingRequests = new Map();
 const setupControls = [ui.ratingInput, ui.variant, ui.side, ui.seedInput, ui.engine];
 
@@ -110,10 +113,14 @@ window.addEventListener("message", (event) => {
 
 window.addEventListener("message", event => {
   if (event.source !== window.parent || event.origin !== "https://lichess.org") return;
-  if (event.data?.type === "lfs-maia-board-ready") {
+  if (event.data?.type === "lfs-maia-victory-finished" && selfPlay) {
+    void advanceSelfPlayTask(event.data.taskId);
+  } else if (event.data?.type === "lfs-maia-board-ready") {
     document.documentElement.classList.add("maia-native-board");
     renderBoard();
     publishTable();
+  } else if (event.data?.type === "lfs-maia-table-action" && event.data.action === "add-task" && selfPlay) {
+    openSelfPlayTaskEditor();
   } else if (!game) return;
   else if (event.data?.type === "lfs-maia-style-update") {
     setMaiaStyle(event.data.style, { notify: false, persist: event.data.persist === true });
@@ -174,7 +181,8 @@ function publishTable() {
     moves: game.moves.map(move => move.san), resign: !ui.resign.hidden, pgn: game.pgn,
     ply: game.view ?? game.moves.length, analysis: !!game.analysis, undo: !selfPlay && !game.ended && game.moves.length > 0,
     choices: choices("move"), variations: selfPlay ? currentSelfPlayContinuations() : undefined,
-    canRemovePosition: selfPlay && !savingSelfPlay && canRemoveSelfPlayPosition() }, "https://lichess.org");
+    canRemovePosition: selfPlay && !savingSelfPlay && canRemoveSelfPlayPosition(),
+    sessionTimer: selfPlay ? selfPlaySessionTimerConfig() : undefined }, "https://lichess.org");
 }
 new MutationObserver(publishTable).observe(ui.game, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden"] });
 
@@ -560,6 +568,7 @@ function currentSelfPlayContinuations() {
 }
 
 function renderSelfPlayStatus() {
+  renderSelfPlayTaskCount();
   const target = document.querySelector('#self-play-settings input[name="maxGames"]');
   target.nextElementSibling.textContent = `${selfPlayGameCount(selfPlayState)} / ${target.value}`;
   const { nodeId, position } = selfPlaySnapshot();
@@ -575,6 +584,11 @@ function renderSelfPlayStatus() {
   ui.gameStart.textContent = `Partie ${game.tree.id} · ${nodeId === 0 ? "Grundstellung" : `Halbzug ${game.view ?? game.moves.length}`}`;
 }
 
+function renderSelfPlayTaskCount() {
+  const count = document.querySelector("#self-play-task-count");
+  if (count) count.textContent = `${selfPlayState.tasks.length} Aufgaben im Fundus | Anzeigeanteil: ${selfPlayState.settings.taskPercent}%`;
+}
+
 function viewMove(index) {
   if (savingSelfPlay) return;
   game.view = index === game.moves.length ? null : index;
@@ -587,6 +601,12 @@ function viewMove(index) {
 }
 
 function showSelfPlayPosition({ gameId, nodeId }) {
+  clearInterval(selfPlayTaskTimer);
+  selfPlayTaskTimer = undefined;
+  finishingSelfPlayTask = false;
+  document.querySelector("#self-play-task-card").hidden = true;
+  document.querySelector(".maia-board-layout").hidden = false;
+  notifyParent("task-state", { active: false });
   clearPendingMoveChoice();
   const tree = selfPlayState.games[gameId - 1];
   const line = selfPlayLine(tree, nodeId);
@@ -596,6 +616,145 @@ function showSelfPlayPosition({ gameId, nodeId }) {
   renderMoves();
   renderBoard();
   publishTable();
+}
+
+function formatSelfPlayTaskTime(milliseconds) {
+  const total = Math.ceil(Math.max(0, milliseconds) / 1000);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total % 3600 / 60);
+  const seconds = total % 60;
+  return [hours, minutes, seconds].map(value => String(value).padStart(2, "0")).join(":");
+}
+
+function formatSelfPlaySessionTime(milliseconds) {
+  const total = Math.ceil(Math.max(0, milliseconds) / 1000);
+  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
+
+function selfPlaySessionTimerConfig() {
+  const enabled = selfPlayState?.settings.sessionTimer === true && Number.isSafeInteger(selfPlayState.sessionStartedAt);
+  return { enabled, startedAt: enabled ? selfPlayState.sessionStartedAt : null,
+    durationMs: enabled ? selfPlayState.settings.sessionMinutes * 60_000 : 0 };
+}
+
+function refreshSelfPlaySessionClock() {
+  if (!selfPlayState) return;
+  clearInterval(selfPlaySessionTimerInterval);
+  selfPlaySessionTimerInterval = undefined;
+  const timer = selfPlaySessionTimerConfig();
+  const clocks = document.querySelectorAll(".maia-self-play-session-clock");
+  for (const clock of clocks) clock.hidden = !timer.enabled;
+  notifyParent("session-timer", { sessionTimer: timer });
+  if (!timer.enabled) return;
+  const update = () => {
+    const remaining = timer.startedAt + timer.durationMs - Date.now();
+    for (const clock of clocks) clock.querySelector("time").textContent = formatSelfPlaySessionTime(remaining);
+  };
+  update();
+  selfPlaySessionTimerInterval = window.setInterval(update, 1000);
+}
+
+function showSelfPlayTask({ taskId, startedAt }) {
+  const task = selfPlayState.tasks[taskId - 1];
+  if (!task) return;
+  renderSelfPlayTaskCount();
+  game = null;
+  clearInterval(selfPlayTaskTimer);
+  finishingSelfPlayTask = false;
+  document.querySelector(".maia-board-layout").hidden = true;
+  document.querySelector("#self-play-task-card").hidden = false;
+  document.querySelector("#self-play-task-text").textContent = task.text;
+  ui.gameVariant.textContent = "Aufgabe";
+  ui.gameStart.textContent = `Aufgabe ${task.id}`;
+  ui.gameStatus.textContent = "Die Zeit läuft";
+  notifyParent("task-state", { active: true });
+
+  const updateTimer = () => {
+    const remaining = startedAt + task.durationMs - Date.now();
+    document.querySelector("#self-play-task-remaining").textContent = formatSelfPlayTaskTime(remaining);
+    if (remaining <= 0) void expireSelfPlayTask(taskId);
+  };
+  updateTimer();
+  selfPlayTaskTimer = window.setInterval(updateTimer, 250);
+}
+
+function showSelfPlayActive(active) {
+  if (active?.taskId) showSelfPlayTask(active);
+  else if (active) showSelfPlayPosition(active);
+}
+
+async function expireSelfPlayTask(taskId) {
+  if (finishingSelfPlayTask) return;
+  finishingSelfPlayTask = true;
+  clearInterval(selfPlayTaskTimer);
+  try {
+    const claimed = await updateSelfPlay(state => {
+      if (state.active?.taskId !== taskId) return null;
+      if (state.active.finishing) return "resume";
+      state.active.finishing = true;
+      return true;
+    });
+    if (!claimed) {
+      finishingSelfPlayTask = false;
+      return;
+    }
+    if (window.parent === window) {
+      try {
+        const sound = new Audio(chrome.runtime.getURL("sounds/win.wav"));
+        await sound.play();
+      } catch (error) {
+        console.warn("Der Win-Sound konnte nicht abgespielt werden.", error);
+      }
+      await advanceSelfPlayTask(taskId);
+    } else {
+      notifyParent("play-victory", { taskId });
+    }
+  } catch (error) {
+    finishingSelfPlayTask = false;
+    document.querySelector("#self-play-status").textContent = error.message;
+  }
+}
+
+async function advanceSelfPlayTask(taskId) {
+  if (!finishingSelfPlayTask) return;
+  try {
+    const result = await updateSelfPlay(state => finishSelfPlayTask(state, taskId, Date.now()));
+    finishingSelfPlayTask = false;
+    const active = result ?? selfPlayState.active;
+    if (active) showSelfPlayActive(active);
+    else {
+      game = null;
+      document.querySelector("#self-play-task-card").hidden = true;
+      ui.gameStatus.textContent = "Keine Stellungen mehr im Fundus.";
+      document.querySelector("#self-play-status").textContent = "Keine Stellungen mehr im Fundus.";
+      notifyParent("task-state", { active: false });
+    }
+  } catch (error) {
+    finishingSelfPlayTask = false;
+    document.querySelector("#self-play-status").textContent = error.message;
+  }
+}
+
+function openSelfPlayTaskEditor() {
+  if (selfPlayState.active?.taskId) document.querySelector(".maia-board-layout").hidden = false;
+  document.querySelector("#self-play-task-editor").hidden = false;
+  document.querySelector("#self-play-task-text-input").focus();
+}
+
+async function createSelfPlayTask() {
+  const text = document.querySelector("#self-play-task-text-input").value;
+  const minutes = Number(document.querySelector("#self-play-task-minutes").value);
+  try {
+    await updateSelfPlay(state => addSelfPlayTask(state, text, minutes * 60_000));
+    document.querySelector("#self-play-task-editor").hidden = true;
+    if (selfPlayState.active?.taskId) document.querySelector(".maia-board-layout").hidden = true;
+    document.querySelector("#self-play-task-text-input").value = "";
+    document.querySelector("#self-play-status").textContent = "Aufgabe zur Abfolge hinzugefügt.";
+    renderSelfPlayTaskCount();
+    publishTable();
+  } catch (error) {
+    document.querySelector("#self-play-status").textContent = error.message;
+  }
 }
 
 function showSelfPlayVariation(nodeId) {
@@ -630,7 +789,7 @@ async function saveSelfPlayMove(move) {
     });
     savingSelfPlay = false;
     if (selfPlayState.active) {
-      showSelfPlayPosition(selfPlayState.active);
+      showSelfPlayActive(selfPlayState.active);
       if (typeof result === "string") notifyParent("sound", { san: result });
       else if (result) ui.gameStatus.textContent += " · Stellung entfernt";
       else if (!result) ui.gameStatus.textContent += " · Spielstand aus anderem Tab übernommen";
@@ -656,6 +815,9 @@ function initializeSelfPlay() {
   const form = document.querySelector("#self-play-form");
   const controls = document.querySelector("#self-play-settings");
   const status = document.querySelector("#self-play-status");
+  const sessionTimer = form.elements.namedItem("sessionTimer");
+  const sessionMinutes = form.elements.namedItem("sessionMinutes");
+  const sessionMinutesOutput = sessionMinutes.nextElementSibling;
   document.querySelector(".maia-board-layout").prepend(setup);
   form.onsubmit = event => event.preventDefault();
   document.documentElement.dataset.selfPlay = "";
@@ -668,11 +830,32 @@ function initializeSelfPlay() {
   document.querySelector("#self-play-fallback-nav").hidden = false;
   document.querySelector("#self-play-root").onclick = () => viewMove(0);
   document.querySelector("#self-play-remove").onclick = () => void saveSelfPlayMove();
+  document.querySelector("#self-play-add-task").onclick = openSelfPlayTaskEditor;
+  document.querySelector("#self-play-add-task-card").onclick = openSelfPlayTaskEditor;
+  document.querySelector("#self-play-task-save").onclick = () => void createSelfPlayTask();
+  document.querySelector("#self-play-task-cancel").onclick = () => {
+    document.querySelector("#self-play-task-editor").hidden = true;
+    if (selfPlayState.active?.taskId) document.querySelector(".maia-board-layout").hidden = true;
+  };
   document.querySelector("#self-play-continuations").onchange = event => {
     if (event.target.value) showSelfPlayVariation(Number(event.target.value));
   };
+  sessionTimer.onchange = () => {
+    void updateSelfPlay(state => {
+      state.settings.sessionTimer = sessionTimer.checked;
+      state.sessionStartedAt = sessionTimer.checked ? Date.now() : null;
+      return true;
+    }).then(refreshSelfPlaySessionClock).catch(error => { status.textContent = error.message; });
+  };
+  sessionMinutes.oninput = () => {
+    sessionMinutesOutput.textContent = `${sessionMinutes.value} Minuten`;
+    void updateSelfPlay(state => {
+      state.settings.sessionMinutes = Number(sessionMinutes.value);
+      return true;
+    }).then(refreshSelfPlaySessionClock).catch(error => { status.textContent = error.message; });
+  };
   for (const [key, { label, min, max, step }] of Object.entries(SELF_PLAY_SETTINGS)) {
-    if (key === "poolSize") continue;
+    if (key === "poolSize" || key === "sessionMinutes") continue;
     const field = document.createElement("label");
     const title = document.createElement("span");
     title.textContent = label;
@@ -680,19 +863,22 @@ function initializeSelfPlay() {
     Object.assign(input, { name: key, type: "range", min, max, step });
     const output = document.createElement("output");
     const updateValue = () => {
-      output.textContent = key === "maxGames" ? `${selfPlayGameCount(selfPlayState)} / ${input.value}` : input.value;
+      output.textContent = key === "maxGames" ? `${selfPlayGameCount(selfPlayState)} / ${input.value}` : key === "taskPercent" ? `${input.value}%` : input.value;
     };
     input.oninput = () => {
       const value = Number(input.value);
       updateValue();
       void updateSelfPlay(state => {
+        const oldTaskPercent = state.settings.taskPercent;
         startSelfPlay(state, { ...state.settings, [key]: value }, Date.now());
+        if (key === "taskPercent" && oldTaskPercent !== value) state.taskScheduleProgress = 0;
         return true;
       }).then(() => {
-        if (!game && selfPlayState.active) {
+        if (!game && selfPlayState.active && !selfPlayState.active.taskId) {
           status.textContent = "";
-          showSelfPlayPosition(selfPlayState.active);
+          showSelfPlayActive(selfPlayState.active);
         }
+        if (key === "taskPercent") renderSelfPlayTaskCount();
         updateValue();
       }).catch(error => { status.textContent = error.message; });
     };
@@ -703,15 +889,20 @@ function initializeSelfPlay() {
     selfPlayState = state;
     await updateSelfPlay(current => {
       startSelfPlay(current, current.settings, Date.now(), false, true);
+      if (current.settings.sessionTimer && current.sessionStartedAt === null) current.sessionStartedAt = Date.now();
+      if (!current.settings.sessionTimer) current.sessionStartedAt = null;
       return true;
     });
     for (const [key, value] of Object.entries(selfPlayState.settings)) {
       const input = form.elements.namedItem(key);
       if (!input) continue;
-      input.value = value;
-      input.nextElementSibling.textContent = key === "maxGames" ? `${selfPlayGameCount(selfPlayState)} / ${value}` : value;
+      if (input.type === "checkbox") input.checked = value;
+      else input.value = value;
+      if (key === "sessionTimer") continue;
+      input.nextElementSibling.textContent = key === "maxGames" ? `${selfPlayGameCount(selfPlayState)} / ${value}` : key === "taskPercent" ? `${value}%` : key === "sessionMinutes" ? `${value} Minuten` : value;
     }
-    if (selfPlayState.active) showSelfPlayPosition(selfPlayState.active);
+    refreshSelfPlaySessionClock();
+    if (selfPlayState.active) showSelfPlayActive(selfPlayState.active);
     else status.textContent = "Keine Stellungen mehr im Fundus.";
     setup.hidden = false;
     ui.game.hidden = false;

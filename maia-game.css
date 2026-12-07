@@ -105,6 +105,30 @@ button, select, input { color: inherit; }
 #self-play-setup { width: 100%; min-width: 0; margin: 0; }
 #self-play-setup .maia-form-grid { grid-template-columns: minmax(0, 1fr); margin-top: 1rem; }
 #self-play-settings input { width: 100%; }
+#self-play-task-count { margin: 0; }
+.maia-session-controls { display: grid; gap: 0.65rem; padding: 0.75rem; border: 1px solid var(--line); border-radius: 0.45rem; background: var(--page); }
+.maia-session-toggle { display: flex; align-items: center; gap: 0.55rem; color: var(--text); font-weight: 650; }
+.maia-session-toggle input { width: 1.1rem; height: 1.1rem; accent-color: var(--accent); }
+.maia-session-duration { display: grid; gap: 0.35rem; color: var(--muted); font-size: 0.82rem; }
+.maia-session-duration input[type="range"] { min-height: 1.2rem; padding: 0; accent-color: var(--accent); }
+.maia-session-duration output { color: var(--accent); font-variant-numeric: tabular-nums; }
+.maia-self-play-session-clock { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.7rem 0.85rem; border: 1px solid var(--line); border-radius: 0.45rem; background: var(--panel-raised); }
+.maia-self-play-session-clock[hidden] { display: none; }
+.maia-self-play-session-clock time { color: var(--accent); font-size: 1.3rem; font-variant-numeric: tabular-nums; font-weight: 750; }
+.maia-self-play-task-editor { display: grid; gap: 0.55rem; }
+.maia-self-play-task-editor label { color: var(--muted); font-size: 0.82rem; }
+.maia-self-play-task-editor textarea,
+.maia-self-play-task-editor input { width: 100%; min-height: 2.65rem; padding: 0.55rem 0.65rem; border: 1px solid var(--line); border-radius: 0.4rem; background: var(--page); color: var(--text); font: inherit; }
+.maia-self-play-task-editor textarea { resize: vertical; }
+.maia-self-play-task-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+#self-play-fallback-nav { display: flex; flex-wrap: wrap; gap: 0.45rem; padding-top: 0.65rem; }
+.maia-self-play-task-card { display: grid; justify-items: start; gap: 0.8rem; width: min(100%, 760px); margin: 1rem auto; }
+.maia-self-play-task-card h2,
+.maia-self-play-task-card p { margin: 0; }
+.maia-self-play-task-card #self-play-task-text { font-size: clamp(1.2rem, 3vw, 1.8rem); line-height: 1.4; white-space: pre-wrap; }
+.maia-self-play-task-timer { color: var(--muted); font-variant-numeric: tabular-nums; }
+.maia-self-play-task-timer time { color: var(--text); font-size: 1.2em; font-weight: 700; }
+:root.maia-native-board #self-play-task-card .maia-self-play-session-clock { display: none; }
 :root[data-self-play].maia-native-board #game-screen { padding: 0; }
 :root[data-self-play].maia-native-board .maia-game-topbar,
 :root[data-self-play].maia-native-board .maia-board-layout > :not(#self-play-setup) { display: none; }
