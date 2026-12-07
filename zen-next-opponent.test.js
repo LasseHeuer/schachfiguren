@@ -12,7 +12,7 @@ function makeElement(tagName, className = "") {
     children: [],
     textContent: "",
     style: {},
-    addEventListener() {},
+    addEventListener(type, listener) { this[type] = listener; },
     getBoundingClientRect() { return { left: 680, width: 560, bottom: 868 }; },
     appendChild(child) {
       if (child.parentElement) child.remove();
@@ -28,7 +28,7 @@ function makeElement(tagName, className = "") {
   };
 }
 
-function loadModule({ resultText = null, zen = true, pluginEnabled = true, rootDisabled = false, boardPresent = true } = {}) {
+function loadModule({ resultText = null, zen = true, pluginEnabled = true, rootDisabled = false, boardPresent = true, nativeButton = null } = {}) {
   const attrs = new Set();
   if (zen) attrs.add("data-lfs-zen-mode");
   if (rootDisabled) attrs.add("data-lfs-disabled");
@@ -44,6 +44,7 @@ function loadModule({ resultText = null, zen = true, pluginEnabled = true, rootD
     },
     querySelector(selector) {
       if (selector === ".main-board") return boardMount;
+      if (selector === ".round__app .follow-up .new-opponent") return nativeButton;
       return null;
     },
     createElement: tagName => makeElement(tagName),
@@ -130,6 +131,19 @@ test("keine endlosschleife: wiederholtes sync nach spielende ändert nichts mehr
   assert.equal(countAttributeSets("data-lfs-game-over"), 1);
   assert.equal(attrs.size, 2);
   assert.equal(boardMount.children.length, 1);
+});
+
+test("lokale Botpartie öffnet die Spielerstellung ohne Schwarzblende", () => {
+  let opened = false;
+  const nativeButton = {
+    isConnected: true,
+    closest: selector => selector === "[data-lfs-local-bot]" ? {} : null,
+    click: () => { opened = true; },
+  };
+  const { attrs, boardMount } = loadModule({ nativeButton });
+  boardMount.children[0].click({ preventDefault() {} });
+  assert.equal(opened, true);
+  assert.equal(attrs.has("data-lfs-zen-round-transition"), false);
 });
 
 test("deaktivierte erweiterung und fehlendes brett erscheinen ohne button", () => {

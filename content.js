@@ -705,6 +705,7 @@
     setZenMode(true);
   });
   document.addEventListener("lfs-self-play-zen-end", () => setZenMode(false));
+  document.addEventListener("lfs-maia-setup-open", () => setZenMode(false));
 
   function handleZenShortcut(event) {
     if (!settings.enabled) return;

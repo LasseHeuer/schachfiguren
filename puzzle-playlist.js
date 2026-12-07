@@ -951,6 +951,9 @@
       maiaTable?.classList.toggle("lfs-maia-task-active", maiaTaskActive);
     } else if (event.data?.type === "lfs-maia-game-started") showMaiaGamePage();
     else if (event.data?.type === "lfs-maia-setup") {
+      if (localGameMode !== "self-play" && document.documentElement.hasAttribute("data-lfs-zen-mode")) {
+        document.dispatchEvent(new Event("lfs-maia-setup-open"));
+      }
       restoreMaiaGamePage();
       maiaDialog.classList.remove("lfs-maia-game-dialog--playing");
       if (localGameMode !== "self-play" && !maiaDialog.open) maiaDialog.showModal();

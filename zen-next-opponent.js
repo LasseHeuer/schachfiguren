@@ -64,6 +64,10 @@
         event.preventDefault();
         if (root.hasAttribute("data-lfs-zen-round-transition")) return;
         const next = nativeButton?.isConnected ? nativeButton : null;
+        if (next?.closest("[data-lfs-local-bot]")) {
+          next.click();
+          return;
+        }
         if (next) {
           const expires = String(Date.now() + 90000);
           sessionStorage.setItem(transitionKey, expires);
