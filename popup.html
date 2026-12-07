@@ -142,6 +142,8 @@
       </section>
 
       <section class="panel threat-panel" id="panel-bedrohungen" role="tabpanel" aria-labelledby="tab-bedrohungen" data-panel="bedrohungen" hidden>
+        <label class="switch-setting"><span><strong>Königbewegungsfelder</strong></span><input type="checkbox" data-setting="kingMovementFieldsEnabled" role="switch"></label>
+        <label class="range-setting" data-depends-on="kingMovementFieldsEnabled"><span>Abrundung der freien Königssegmente</span><output data-value-for="kingMovementCornerRadiusPercent"></output><input type="range" min="0" max="100" step="1" data-setting="kingMovementCornerRadiusPercent"></label>
         <label class="switch-setting threat-toggle"><span><strong>Bedrohungsfarben aktivieren</strong><small>Mischt Spielerfarbe in die bestehenden Brettfarben ein.</small></span><input type="checkbox" data-setting="threatColoringEnabled" role="switch"></label>
         <label class="select-setting" data-depends-on="threatColoringEnabled"><span>Mischmodus</span><select data-setting="threatBlendMode"><option value="oklab">Wahrnehmungsnah (Oklab)</option><option value="normal">Normal</option><option value="multiply">Multiplizieren</option><option value="screen">Negativ multiplizieren</option><option value="overlay">Overlay</option><option value="soft-light">Weiches Licht</option><option value="hard-light">Hartes Licht</option><option value="darken">Abdunkeln</option><option value="lighten">Aufhellen</option><option value="difference">Differenz</option></select></label>
         <div class="range-grid threat-range-grid" data-depends-on="threatColoringEnabled">

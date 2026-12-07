@@ -1005,7 +1005,7 @@ test("king movement fields stay at the preview source until animation completes"
   position[4][4] = "wK";
   position[3][4] = "wP";
   for (const pieceSet of ["system_rund", "system_rund_2", "system_rund_3", "system_rund_4"]) for (const blackOrientation of [false, true]) {
-    api.configure(settings.normalize({ pieceSet }));
+    api.configure(settings.normalize({ pieceSet, kingMovementCornerRadiusPercent: 0 }));
     const svg = element();
     api.fillOverlay(svg, position, king, blackOrientation);
     const path = svg.children[0].attributes;
@@ -1017,6 +1017,21 @@ test("king movement fields stay at the preview source until animation completes"
     assert.ok(Math.abs(Math.hypot(x - 0.5, y - 0.5) - 5 / 14) < 1e-12);
     assert.ok(Math.abs(radius - 5 / 14) < 1e-12);
     assert.equal(y > 0.5, blackOrientation);
+
+    api.configure(settings.normalize({ pieceSet }));
+    api.fillOverlay(svg, position, king, blackOrientation);
+    assert.equal(path["fill-rule"], "evenodd");
+    assert.equal((path.d.match(/M/g) ?? []).length, 2, "adjacent free sectors share one cutout");
+    assert.equal((path.d.match(/Q/g) ?? []).length, 3, "the cutout has three rounded corners");
+    const defaultPath = path.d;
+    api.configure(settings.normalize({ pieceSet, kingMovementCornerRadiusPercent: 100 }));
+    api.fillOverlay(svg, position, king, blackOrientation);
+    assert.notEqual(path.d, defaultPath);
+
+    api.configure(settings.normalize({ pieceSet, kingMovementCornerRadiusPercent: 0 }));
+    api.fillOverlay(svg, position, king, blackOrientation);
+    assert.equal(path["fill-rule"], "nonzero");
+    assert.equal((path.d.match(/Q/g) ?? []).length, 0);
   }
   api.configure(settings.normalize({ pieceSet: "system_eckig" }));
   const squareSvg = element();
@@ -1062,7 +1077,7 @@ test("king movement fields stay at the preview source until animation completes"
     blackOrientation: true
   }, null);
   assert.equal(previewGroup.children.length, 0, "the preview SVG is removed only when there is no king");
-  api.configure(settings.normalize({ pieceSet: "system_rund" }));
+  api.configure(settings.normalize({ pieceSet: "system_rund", kingMovementCornerRadiusPercent: 0 }));
   position[3][4] = "";
   const emptySvg = element();
   api.fillOverlay(emptySvg, position, king, false);
@@ -6332,7 +6347,7 @@ ${marker}`));
       })()`);
       assert.equal(kingView.width, size / 8);
       assert.equal(kingView.paths, 1);
-      assert.equal((kingView.d.match(/A/g) ?? []).length, 1);
+      assert.equal((kingView.d.match(/Q/g) ?? []).length, 3);
       assert.ok(kingView.mask.includes("system_rund/bk.svg"), kingView.mask);
       const screenshot = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
       const pixels = await evaluate(`new Promise(resolve => {

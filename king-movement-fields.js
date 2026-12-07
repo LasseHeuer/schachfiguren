@@ -2,6 +2,8 @@
   const boardSelector = "body[data-board] .cg-wrap cg-board, .mini-game cg-board, cg-board#lfs-pv-preview, cg-board#lfs-move-preview";
   const svgNamespace = "http://www.w3.org/2000/svg";
   const roundPieceSets = new Set(["system_rund", "system_rund_2", "system_rund_3", "system_rund_4"]);
+  const kingRingInnerRadius = 5 / 14;
+  const sectorAngle = Math.PI / 4;
   const pieceTypes = ["pawn", "knight", "bishop", "rook", "queen", "king"];
   const pieceCodes = { pawn: "P", knight: "N", bishop: "B", rook: "R", queen: "Q", king: "K" };
   const observedBoards = new Map();
@@ -223,7 +225,7 @@
     if (state === "open") return;
     if (roundPieceSets.has(settings.pieceSet)) {
       // The SVG ring's inner radius is 5/14 of the piece width.
-      const radius = 5 / 14;
+      const radius = kingRingInnerRadius;
       const angle = Math.atan2(rowOffset, colOffset);
       const start = angle - Math.PI / 8;
       const end = angle + Math.PI / 8;
@@ -240,8 +242,36 @@
     paths.push(`M${edges[x]} ${edges[y]}H${edges[x + 1]}V${edges[y + 1]}H${edges[x]}Z`);
   }
 
+  function roundedFreeSectors(blocked, rounding) {
+    if (!blocked.some(Boolean)) return [];
+    // Include the same overlap with the piece's ring as the original 0.02 stroke.
+    const radius = kingRingInnerRadius + 0.01;
+    const trim = radius * 0.2 * rounding;
+    const point = (angle, distance = radius) =>
+      `${0.5 + distance * Math.cos(angle)} ${0.5 + distance * Math.sin(angle)}`;
+    const paths = [`M${point(0)}A${radius} ${radius} 0 0 1 ${point(Math.PI)}A${radius} ${radius} 0 0 1 ${point(0)}Z`];
+    for (let index = 0; index < blocked.length; index++) {
+      if (blocked[index] || !blocked[(index + 7) % 8]) continue;
+      // Round the outline of each connected opening, including across sector 7 to 0.
+      let endIndex = index + 1;
+      while (!blocked[endIndex % 8]) endIndex++;
+      const start = (index - 0.5) * sectorAngle;
+      const end = (endIndex - 0.5) * sectorAngle;
+      const arcStart = start + trim / radius;
+      const arcEnd = end - trim / radius;
+      const largeArc = Number(arcEnd - arcStart > Math.PI);
+      paths.push(`M${point(start, trim)}L${point(start, radius - trim)}Q${point(start)} ${point(arcStart)}`
+        + `A${radius} ${radius} 0 ${largeArc} 1 ${point(arcEnd)}Q${point(end)} ${point(end, radius - trim)}`
+        + `L${point(end, trim)}Q0.5 0.5 ${point(start, trim)}Z`);
+    }
+    return paths;
+  }
+
   function fillOverlay(svg, position, king, blackOrientation) {
-    const paths = [];
+    const round = roundPieceSets.has(settings.pieceSet);
+    const rounding = round ? settings.kingMovementCornerRadiusPercent / 100 : 0;
+    const blocked = rounding ? Array(8).fill(false) : null;
+    let paths = [];
     const orientationSign = blackOrientation ? -1 : 1;
     const candidatePosition = position.map(row => [...row]);
     candidatePosition[king.row][king.col] = "";
@@ -250,10 +280,18 @@
       for (let colOffset = -1; colOffset <= 1; colOffset++) {
         if (!rowOffset && !colOffset) continue;
         const target = { row: king.row + rowOffset, col: king.col + colOffset };
-        appendCell(paths, rowOffset * orientationSign, colOffset * orientationSign,
-          getDestinationState(position, king, target, candidatePosition, attackers));
+        const row = rowOffset * orientationSign;
+        const col = colOffset * orientationSign;
+        const state = getDestinationState(position, king, target, candidatePosition, attackers);
+        if (blocked) {
+          const index = Math.round(Math.atan2(row, col) / sectorAngle);
+          blocked[(index + 8) % 8] = state !== "open";
+        } else {
+          appendCell(paths, row, col, state);
+        }
       }
     }
+    if (blocked) paths = roundedFreeSectors(blocked, rounding);
     const pathData = paths.join("");
     const color = paths.length ? (king.color === "w" ? settings.whitePieceColor : settings.blackPieceColor) : "";
     const renderKey = JSON.stringify([pathData, color, settings.pieceSet]);
@@ -265,10 +303,10 @@
         d: pathData,
         fill: color,
         stroke: color,
-        "stroke-width": "0.02",
+        "stroke-width": rounding ? "0" : "0.02",
         "stroke-linejoin": "miter",
-        "fill-rule": "nonzero",
-        "shape-rendering": roundPieceSets.has(settings.pieceSet) ? "geometricPrecision" : "crispEdges"
+        "fill-rule": rounding ? "evenodd" : "nonzero",
+        "shape-rendering": round ? "geometricPrecision" : "crispEdges"
       };
       if (!path) {
         path = createSvgElement("path");
