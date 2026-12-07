@@ -46,6 +46,7 @@
   const waitingBoards = new Set();
   let renderFrame = 0;
   let renderAllBoards = true;
+  let boardListDirty = true;
   let pieceInteractionActive = false;
   let activePieceDrag = null;
   let lastPointerPosition = null;
@@ -535,12 +536,20 @@
     }
 
     const pixels = new Uint8ClampedArray(size * size * 4);
+    const rowLength = size * 4;
+    let previousSolidRow = -1;
     for (let y = 0; y < size; y++) {
       const [fromRow, toRow, rowBlend] = axisBlends[y];
+      const rowOffset = y * rowLength;
+      if (fromRow === toRow && fromRow === previousSolidRow) {
+        pixels.copyWithin(rowOffset, rowOffset - rowLength, rowOffset);
+        continue;
+      }
+      previousSolidRow = fromRow === toRow ? fromRow : -1;
       for (let x = 0; x < size; x++) {
         const top = (fromRow * size + x) * 3;
         const bottom = (toRow * size + x) * 3;
-        const offset = (y * size + x) * 4;
+        const offset = rowOffset + x * 4;
         for (let channel = 0; channel < 3; channel++) {
           const topValue = strips[top + channel];
           pixels[offset + channel] = topValue + (strips[bottom + channel] - topValue) * rowBlend;
@@ -762,6 +771,10 @@
   }
 
   function getInteractionPreview(board, x = lastPointerPosition?.x, y = lastPointerPosition?.y) {
+    return readInteractionPreview(board, x, y, () => readBoard(board));
+  }
+
+  function readInteractionPreview(board, x, y, readPosition) {
     if (board.id === "lfs-move-preview") return globalThis.LichessMovePreview?.getDragPreviewState(board) ?? null;
     const dragPreview = getDragPreviewState(board);
     if (dragPreview) {
@@ -774,7 +787,7 @@
       hoveredMoveTargets.delete(board);
       return null;
     }
-    const parsed = readBoard(board);
+    const parsed = readPosition();
     const preview = parsed ? getSelectedMovePreview(board, parsed.position, parsed.blackOrientation, x, y) : null;
     if (preview) hoveredMoveTargets.set(board, { source: preview.source, target: preview.target });
     else {
@@ -786,26 +799,33 @@
 
   function render() {
     renderFrame = 0;
-    const boards = [...document.querySelectorAll(boardSelector)];
-    observeBoards(boards);
-    const boardsToRender = renderAllBoards ? boards : boards.filter(board => dirtyBoards.has(board));
+    if (boardListDirty || renderAllBoards) {
+      observeBoards([...document.querySelectorAll(boardSelector)]);
+      boardListDirty = false;
+    }
+    const boardsToRender = renderAllBoards ? [...observedBoards.keys()] : [...dirtyBoards];
     renderAllBoards = false;
     dirtyBoards.clear();
     for (const board of boardsToRender) {
+      if (!board.isConnected || !observedBoards.has(board)) continue;
       if (!settings?.enabled || !settings.threatColoringEnabled || !board.closest(".is2d")) {
         clearThreatBackground(board);
         continue;
       }
-      const preview = getInteractionPreview(board);
+      let parsed;
+      const readPosition = () => {
+        if (parsed === undefined) parsed = readBoard(board);
+        return parsed;
+      };
+      const preview = readInteractionPreview(board, lastPointerPosition?.x, lastPointerPosition?.y, readPosition);
       if (pieceInteractionActive) {
         if (preview) renderPosition(board, preview.position, preview.blackOrientation);
         continue;
       }
       if (waitForPieceMoves(board)) continue;
 
-      const parsed = readBoard(board);
-      if (!parsed) continue;
-      renderPosition(board, preview?.position ?? parsed.position, preview?.blackOrientation ?? parsed.blackOrientation);
+      const current = readPosition();
+      if (current) renderPosition(board, preview?.position ?? current.position, preview?.blackOrientation ?? current.blackOrientation);
     }
   }
 
@@ -827,8 +847,11 @@
     for (const mutation of mutations) {
       for (const node of [...mutation.addedNodes, ...mutation.removedNodes]) {
         if (node.nodeType !== Node.ELEMENT_NODE) continue;
-        if (node.matches(boardSelector)) addBoard(node);
-        for (const board of node.querySelectorAll(boardSelector)) addBoard(board);
+        // Removed boards may no longer match selectors that refer to their ancestors.
+        if (node.matches("cg-board") && (node.matches(boardSelector) || observedBoards.has(node))) addBoard(node);
+        for (const board of node.querySelectorAll("cg-board")) {
+          if (board.matches(boardSelector) || observedBoards.has(board)) addBoard(board);
+        }
       }
     }
     return boards;
@@ -913,6 +936,10 @@
         if (pieceInteractionActive && activePieceDrag) {
           activePieceDrag.clientX = event.clientX;
           activePieceDrag.clientY = event.clientY;
+          const target = getLogicalSquareAtPoint(activePieceDrag.board, event.clientX, event.clientY, false);
+          const previousTarget = activePieceDrag.pointerSquare;
+          if (previousTarget !== undefined && previousTarget?.row === target?.row && previousTarget?.col === target?.col) return;
+          activePieceDrag.pointerSquare = target;
           document.dispatchEvent(new CustomEvent("lfs-hover-preview-change", { detail: activePieceDrag.board }));
           return;
         }
@@ -945,15 +972,21 @@
 
     if (!documentObserver) {
       documentObserver = new MutationObserver(mutations => {
-        for (const board of getChangedBoards(mutations)) scheduleRender(board);
+        if (mutations.some(mutation => mutation.attributeName === "data-board" && mutation.target === document.body)) {
+          scheduleRender();
+          return;
+        }
+        const changedBoards = getChangedBoards(mutations);
+        if (!changedBoards.size) return;
+        boardListDirty = true;
+        for (const board of changedBoards) scheduleRender(board);
       });
-      documentObserver.observe(document, { childList: true, subtree: true });
+      documentObserver.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-board"] });
     }
     if (document.documentElement && !themeObserver) {
       themeObserver = new MutationObserver(() => scheduleRender());
       themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
     }
-    observeBoards([...document.querySelectorAll(boardSelector)]);
     scheduleRender();
   }
 

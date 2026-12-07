@@ -7,7 +7,8 @@ import { SELF_PLAY_SETTINGS, addSelfPlayTask, finishSelfPlayTask, loadSelfPlay, 
 const STORAGE_KEY = "maiaLocalStrength";
 const BOT_LEVEL_KEY = "localBotUnlockedElo";
 const INITIAL_BOT_ELO = 1000;
-const BOT_ELO_STEP = 50;
+const BOT_ELO_STEP = 10;
+const BOT_ELO_UNLOCK_INCREMENT = 50;
 const BOT_ELO_CEILINGS = { maia: 2600, nova: 2700 };
 let unlockedBotElo = { maia: INITIAL_BOT_ELO, nova: INITIAL_BOT_ELO };
 const SETUP_KEY = "maiaLocalSetup";
@@ -29,16 +30,16 @@ const NOVA_CONTROLS = [
 const isNova = () => ui.engine.value === "nova";
 const engineName = () => isNova() ? "NovaChess" : "Maia";
 const botKey = () => isNova() ? "nova" : "maia";
-function botEloLevel(value, min, max) {
+function botEloLevel(value, min, max, step = BOT_ELO_STEP) {
   const number = Number(value);
   return Number.isFinite(number)
-    ? Math.max(min, Math.min(max, Math.round(number / BOT_ELO_STEP) * BOT_ELO_STEP))
+    ? Math.max(min, Math.min(max, Math.round(number / step) * step))
     : max;
 }
 
 function readUnlockedBotElo(value) {
   return Object.fromEntries(Object.entries(BOT_ELO_CEILINGS).map(([bot, ceiling]) => [
-    bot, botEloLevel(value?.[bot] ?? INITIAL_BOT_ELO, INITIAL_BOT_ELO, ceiling)
+    bot, botEloLevel(value?.[bot] ?? INITIAL_BOT_ELO, INITIAL_BOT_ELO, ceiling, BOT_ELO_UNLOCK_INCREMENT)
   ]));
 }
 
@@ -56,17 +57,11 @@ const ui = {
   game: document.querySelector("#game-screen"),
   setupStyleControls: document.querySelector("#setup-style-controls"),
   gameStyleControls: document.querySelector("#game-style-controls"),
-  ratingInput: document.querySelector("#player-rating"),
-  playerRating: document.querySelector("#player-rating-value"),
-  botRating: document.querySelector("#bot-rating-value"),
-  ratingCount: document.querySelector("#rating-count"),
-  graph: document.querySelector("#rating-graph"),
   variant: document.querySelector("#variant"),
   engine: document.querySelector("#engine"),
   side: document.querySelector("#player-side"),
   seedWrap: document.querySelector("#chess960-seed-wrap"),
   seedInput: document.querySelector("#chess960-seed"),
-  variantNote: document.querySelector("#variant-note"),
   engineStatus: document.querySelector("#engine-status"),
   start: document.querySelector("#start-game"),
   board: document.querySelector("#chessboard"),
@@ -100,7 +95,7 @@ let selfPlayTaskTimer;
 let selfPlaySessionTimerInterval;
 let finishingSelfPlayTask = false;
 const pendingRequests = new Map();
-const setupControls = [ui.ratingInput, ui.variant, ui.side, ui.seedInput, ui.engine];
+const setupControls = [ui.variant, ui.side, ui.seedInput, ui.engine];
 
 ui.engine.addEventListener("change", () => {
   worker?.terminate();
@@ -109,11 +104,9 @@ ui.engine.addEventListener("change", () => {
   for (const request of pendingRequests.values()) request.reject(new Error("Gegner gewechselt."));
   pendingRequests.clear();
   initializeStyleControls();
-  renderGraph();
-  document.querySelector("#engine-label").textContent = engineName();
   document.querySelectorAll("[data-maia-note]").forEach(note => { note.hidden = isNova(); });
   document.querySelectorAll("[data-nova-note]").forEach(note => { note.hidden = !isNova(); });
-  setEngineStatus(`${engineName()} wird beim Start lokal vorbereitet.`);
+  setEngineStatus("");
 });
 const themeProperties = [
   "--c-bg-page", "--c-bg", "--c-bg-box", "--c-bg-high", "--c-bg-low", "--c-bg-mid", "--c-bg-opaque", "--c-bg-zebra",
@@ -294,7 +287,6 @@ function setMaiaStyle(value, { notify = true, persist = false } = {}) {
     updateGameLabels();
   }
   syncStyleControls();
-  ui.botRating.textContent = String(botElo());
   if (notify) notifyParent("style-state", { style: currentStyle(), controls: styleControls() });
   if (persist) persistMaiaStyle();
 }
@@ -309,58 +301,8 @@ function notifyParent(type, payload = {}) {
   if (window.parent !== window) window.parent.postMessage({ type: `lfs-maia-${type}`, ...payload }, "*");
 }
 
-function addSvgElement(parent, name, attributes = {}, text = "") {
-  const element = document.createElementNS(SVG_NS, name);
-  for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, String(value));
-  if (text) element.textContent = text;
-  parent.append(element);
-  return element;
-}
-
-function renderGraph() {
-  const width = 720;
-  const height = 170;
-  const margin = { top: 12, right: 18, bottom: 22, left: 42 };
-  const profile = ratings.profileForVariant(strength, ui.variant.value);
-  const history = profile.history.slice(-80);
-  const values = history.flatMap((point) => [point.playerRating, point.botRating]);
-  const low = Math.max(600, Math.floor((Math.min(...values) - 35) / 50) * 50);
-  const high = Math.min(2600, Math.ceil((Math.max(...values) + 35) / 50) * 50);
-  const range = Math.max(100, high - low);
-  const plotWidth = width - margin.left - margin.right;
-  const plotHeight = height - margin.top - margin.bottom;
-  const xAt = (index) => margin.left + (history.length === 1 ? plotWidth / 2 : (index / (history.length - 1)) * plotWidth);
-  const yAt = (rating) => margin.top + ((high - rating) / range) * plotHeight;
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-  svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", `Spielstärke-Verlauf über ${profile.games} beendete Partien`);
-
-  for (let step = 0; step <= 2; step += 1) {
-    const rating = low + (range * step) / 2;
-    const y = yAt(rating);
-    addSvgElement(svg, "line", { x1: margin.left, x2: width - margin.right, y1: y, y2: y, class: "maia-graph-grid" });
-    addSvgElement(svg, "text", { x: margin.left - 7, y: y + 3, "text-anchor": "end", class: "maia-graph-axis" }, String(Math.round(rating)));
-  }
-  addSvgElement(svg, "text", { x: margin.left, y: height - 3, class: "maia-graph-axis" }, `${history[0]?.game ?? 0} Partien`);
-  addSvgElement(svg, "text", { x: width - margin.right, y: height - 3, "text-anchor": "end", class: "maia-graph-axis" }, `${history.at(-1)?.game ?? 0} Partien`);
-
-  for (const [key, className] of [["playerRating", "maia-graph-player"], ["botRating", "maia-graph-bot"]]) {
-    const points = history.map((point, index) => `${xAt(index)},${yAt(point[key])}`).join(" ");
-    addSvgElement(svg, "polyline", { points, class: className });
-    addSvgElement(svg, "circle", { cx: xAt(history.length - 1), cy: yAt(profile[key]), r: 4, fill: key === "playerRating" ? "#81b4ff" : "#f2ae57" });
-  }
-  ui.graph.replaceChildren(svg);
-  ui.playerRating.textContent = String(profile.playerRating);
-  ui.botRating.textContent = String(botElo());
-  ui.ratingInput.value = String(profile.playerRating);
-  const variantName = ui.variant.value === "chess960" ? "Chess960" : "Schach";
-  ui.ratingCount.textContent = profile.games ? `${variantName} · ${profile.games} beendete Partien` : `${variantName} · Noch keine beendeten Partien`;
-}
-
-async function saveStrength() {
-  await chrome.storage.local.set({ [STORAGE_KEY]: strength });
-  renderGraph();
+function saveStrength() {
+  return chrome.storage.local.set({ [STORAGE_KEY]: strength });
 }
 
 async function loadSettings() {
@@ -382,8 +324,7 @@ async function loadSettings() {
   }
   ui.engine.dispatchEvent(new Event("change"));
   syncStyleControls();
-  if (stored[STORAGE_KEY]) renderGraph();
-  else await saveStrength();
+  if (!stored[STORAGE_KEY]) await saveStrength();
 }
 
 function setThinking(isThinking) {
@@ -1270,7 +1211,7 @@ async function unlockBotLevel(finishedGame) {
       const stored = await chrome.storage.local.get(BOT_LEVEL_KEY);
       const levels = readUnlockedBotElo(stored[BOT_LEVEL_KEY]);
       if (lowestBotElo === levels[engine] && levels[engine] < BOT_ELO_CEILINGS[engine]) {
-        levels[engine] += BOT_ELO_STEP;
+        levels[engine] += BOT_ELO_UNLOCK_INCREMENT;
         await chrome.storage.local.set({ [BOT_LEVEL_KEY]: levels });
       }
       return levels;
@@ -1314,17 +1255,6 @@ function finishGame(result, message, reason) {
 
 async function onStart() {
   try {
-    const variant = ui.variant.value;
-    const profile = ratings.profileForVariant(strength, variant);
-    const requestedRating = Number(ui.ratingInput.value);
-    if (!Number.isInteger(requestedRating) || requestedRating < 600 || requestedRating > 2600) {
-      setEngineStatus("Deine Schätzung muss eine ganze Zahl zwischen 600 und 2600 sein.", true);
-      return;
-    }
-    if (requestedRating !== profile.playerRating) {
-      strength = ratings.setPlayerRating(strength, requestedRating, variant);
-      await saveStrength();
-    }
     const setup = prepareGame();
     setSetupDisabled(true);
     await chrome.storage.local.set({ [SETUP_KEY]: {
@@ -1342,25 +1272,7 @@ async function onStart() {
 }
 
 ui.variant.addEventListener("change", () => {
-  const chess960 = ui.variant.value === "chess960";
-  ui.seedWrap.hidden = !chess960;
-  ui.variantNote.hidden = !chess960;
-  renderGraph();
-});
-ui.ratingInput.addEventListener("change", async () => {
-  const variant = ui.variant.value;
-  const profile = ratings.profileForVariant(strength, variant);
-  const requested = Number(ui.ratingInput.value);
-  if (!Number.isInteger(requested) || requested < 600 || requested > 2600) {
-    ui.ratingInput.value = String(profile.playerRating);
-    setEngineStatus("Deine Schätzung muss eine ganze Zahl zwischen 600 und 2600 sein.", true);
-    return;
-  }
-  if (requested !== profile.playerRating) {
-    strength = ratings.setPlayerRating(strength, requested, variant);
-    await saveStrength();
-    setEngineStatus("Deine lokale Ausgangsschätzung wurde gespeichert.");
-  }
+  ui.seedWrap.hidden = ui.variant.value !== "chess960";
 });
 ui.start.addEventListener("click", () => void onStart());
 ui.board.addEventListener("click", handleBoardClick);
@@ -1375,8 +1287,8 @@ ui.back.addEventListener("click", () => {
   document.documentElement.classList.remove("maia-native-board");
   ui.start.disabled = false;
   setSetupDisabled(false);
+  setEngineStatus("");
   ui.gameStatus.textContent = "Du bist am Zug";
-  if (!selfPlay) renderGraph();
   notifyParent("setup");
 });
 ui.close.addEventListener("click", () => {

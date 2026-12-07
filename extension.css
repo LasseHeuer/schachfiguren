@@ -3071,8 +3071,8 @@ html[data-lfs-disabled] .round__side[data-lfs-normal-fit] {
 }
 
 dialog.lfs-maia-game-dialog {
-  width: min(1000px, calc(100vw - 24px));
-  height: min(820px, calc(100dvh - 24px));
+  width: min(36rem, calc(100vw - 24px));
+  height: min(33rem, calc(100dvh - 24px));
   max-width: none;
   max-height: none;
   margin: auto;
@@ -3253,13 +3253,67 @@ main.lobby:has(> .lfs-maia-game-page.round) { display: contents; }
 }
 
 .lfs-maia-game-page.round .round__app__table > .rcontrols {
-  flex: 0 1 auto;
-  min-height: min-content;
+  position: static;
+  flex: none;
+}
+
+.lfs-maia-game-page.round .round__app__table :is(maxn, .ricons, .act-confirm) {
+  display: flex;
+  align-items: stretch;
+  gap: 0.25rem;
+}
+
+.lfs-maia-game-page.round .round__app__table :is(maxn, .ricons) {
+  width: 100%;
+  padding: 0.25rem;
+}
+
+.lfs-maia-game-page.round .round__app__table :is(maxn, .ricons, .act-confirm) > :is(.fbt, .noop, .act-confirm) {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.lfs-maia-game-page.round .round__app__table .ricons > .act-confirm { flex-grow: 2; }
+
+.lfs-maia-game-page.round .round__app__table :is(maxn, .ricons, .act-confirm, .col1-moves) > .fbt {
+  display: grid;
+  place-items: center;
+  min-height: 2.75rem;
+  padding: 0.25rem;
+  border-radius: 0.25rem;
+  background: var(--c-bg-zebra, #302e2c);
+  color: var(--c-font, #bababa);
+  font-size: 1.15rem;
+}
+
+.lfs-maia-game-page.round .round__app__table .fbt:disabled { opacity: 0.5; }
+.lfs-maia-game-page.round .round__app__table .fbt[hidden] { display: none; }
+.lfs-maia-game-page.round .round__app__table .fbt:not(:disabled):hover {
+  background: var(--c-primary, #3692e7);
+  color: #fff;
+}
+.lfs-maia-game-page.round .round__app__table .resign:not(:disabled):hover { background: var(--c-bad, #c33); }
+
+.lfs-maia-game-page.round .round__app__table .follow-up {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0 0.5rem 0.5rem;
+}
+.lfs-maia-game-page.round .round__app__table .follow-up > .fbt { min-height: 2.75rem; }
+
+@media (max-width: 700px) {
+  .lfs-maia-game-page.round .round__app__table .col1-moves {
+    display: flex;
+    align-items: start;
+    gap: 0.25rem;
+  }
+  .lfs-maia-game-page.round .round__app__table .col1-moves > .fbt { min-width: 2.75rem; }
+  .lfs-maia-game-page.round .round__app__table .col1-moves > dv2x { flex: 1 1 0; min-width: 0; }
 }
 
 @media (min-width: 701px) {
   .lfs-maia-game-page.round r7lv .col1-moves { display: contents; }
-  .lfs-maia-game-page.round r7lv .col1-moves > .fbt { display: none; }
+  .lfs-maia-game-page.round .round__app__table r7lv .col1-moves > .fbt { display: none; }
 
   .lfs-maia-game-page.round r7lv dv2x {
     display: grid !important;
@@ -3362,7 +3416,6 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode] body > .lfs-self-play-zen-remov
 }
 
 @media (max-width: 700px) {
-  dialog.lfs-maia-game-dialog,
   dialog.lfs-maia-game-dialog--playing {
     width: 100vw;
     height: 100dvh;
@@ -3484,10 +3537,6 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode] :is(.lfs-maia-task-dialog, .lfs
   position: static;
   min-height: 0;
   overflow: auto;
-}
-.lfs-maia-game-page[data-lfs-local-bot] .round__app__table > .rcontrols {
-  position: static;
-  flex: none;
 }
 @media (max-width: 700px) {
   .lfs-maia-game-page[data-lfs-local-bot] .round__app__table:not(iframe) { height: 24rem; }

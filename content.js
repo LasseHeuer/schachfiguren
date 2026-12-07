@@ -1767,12 +1767,20 @@
     }
 
     syncPvLineSliders();
-    const boards = [...document.querySelectorAll(".round__app .main-board cg-board, .analyse__board cg-board, .bot-game__board cg-board, .puzzle__board cg-board, .study__board cg-board")];
-    const board = boards.find(candidate => candidate !== pvPreview && candidate.getBoundingClientRect().width > 0 && candidate.getBoundingClientRect().height > 0);
     const row = pvPreviewSlider?._lfsPvRow;
     const move = row?.querySelectorAll(":scope > .pv-san")[Number(pvPreviewSlider.value)];
-    if (!board || !pvPreviewSlider?.isConnected || !row?.isConnected || !move?.dataset.board
+    if (!pvPreviewSlider?.isConnected || !row?.isConnected || !move?.dataset.board
       || row.closest(".pv_box")?.dataset.fen !== pvPreviewFen) {
+      clearPvPreview();
+      return;
+    }
+    const boards = [...document.querySelectorAll(".round__app .main-board cg-board, .analyse__board cg-board, .bot-game__board cg-board, .puzzle__board cg-board, .study__board cg-board")];
+    const board = boards.find(candidate => {
+      if (candidate === pvPreview) return false;
+      const { width, height } = candidate.getBoundingClientRect();
+      return width > 0 && height > 0;
+    });
+    if (!board) {
       clearPvPreview();
       return;
     }
@@ -2445,6 +2453,9 @@
       if ((changedNodes.length && changedNodes.every(isTransientOverlayNode)) || isInsideTransientOverlay(target)) return false;
       // Piece/preview updates inside the fixed-size board do not change its layout.
       if (target?.closest("cg-board")) return false;
+      // The board resize observer handles size changes caused by engine output.
+      if (zenResizeObserver && target?.closest(".pv_box")
+        && !changedNodes.some(node => containsMatchingElement(node, boardMountSelector))) return false;
       const isBoardLayout = Boolean(target?.closest(".puzzle, .analyse, .round__app, .bot-game, .study__main, main"))
         || changedNodes.some(node => containsMatchingElement(node, boardMountSelector));
       return isBoardLayout && (!zenMode || !isZenClockMutation(record) && !isZenMaterialMutation(record) && !isZenOverlayMutation(record));

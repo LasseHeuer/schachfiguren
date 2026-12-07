@@ -16,90 +16,41 @@
       <header class="maia-header">
         <div>
           <p class="maia-eyebrow">Lichess Figurensets</p>
-          <h1 id="local-game-title">Lokal gegen Maia</h1>
+          <h1 id="local-game-title">Spiel erstellen</h1>
         </div>
         <button id="close-maia-game" class="button button-empty maia-back-link" type="button">Zurück zu Lichess</button>
       </header>
 
       <main>
-        <section id="setup-screen" class="maia-setup">
-          <div class="maia-setup-main">
-            <section class="maia-card maia-strength-card" aria-labelledby="strength-title">
-              <div class="maia-section-heading">
-                <div>
-                  <p class="maia-eyebrow">Dein Verlauf</p>
-                  <h2 id="strength-title">Spielstärke</h2>
-                </div>
-                <label class="maia-rating-input">
-                  <span>Deine Schätzung</span>
-                  <span class="maia-rating-control"><input id="player-rating" type="number" min="600" max="2600" step="1" inputmode="numeric"><span>Elo</span></span>
-                </label>
-              </div>
-              <div class="maia-rating-summary">
-                <p><span class="maia-legend-dot maia-player-dot"></span>Du <strong id="player-rating-value">1500</strong></p>
-                 <p><span class="maia-legend-dot maia-bot-dot"></span><span id="engine-label">Maia</span> <strong id="bot-rating-value">1420</strong></p>
-              </div>
-               <div id="rating-graph" class="maia-graph" role="img" aria-label="Verlauf deiner und der gegnerischen Spielstärke"></div>
-              <p id="rating-count" class="maia-muted">Noch keine beendeten Partien</p>
-            </section>
-
-            <section class="maia-card maia-game-options" aria-labelledby="options-title">
-              <div class="maia-section-heading">
-                <div>
-                  <p class="maia-eyebrow">Neue Partie</p>
-                  <h2 id="options-title">Spiel erstellen</h2>
-                </div>
-                <span class="maia-local-tag">Nur lokal</span>
-              </div>
-              <div class="maia-form-grid">
-                <label>
-                  <span>Gegner</span>
-                  <select id="engine"><option value="maia">Maia</option><option value="nova">NovaChess</option></select>
-                </label>
-                <label>
-                  <span>Schachmodus</span>
-                  <select id="variant">
-                    <option value="standard">Schach</option>
-                    <option value="chess960">Chess960</option>
-                  </select>
-                </label>
-                <label>
-                  <span>Du spielst</span>
-                  <select id="player-side">
-                    <option value="white">Weiß</option>
-                    <option value="black">Schwarz</option>
-                    <option value="random">Zufällige Farbe</option>
-                  </select>
-                </label>
-                <label id="chess960-seed-wrap" class="maia-seed-field" hidden>
-                  <span>Chess960-Startnummer (0–959, leer = zufällig)</span>
-                  <input id="chess960-seed" type="number" min="0" max="959" step="1" placeholder="Zufällig">
-                </label>
-              </div>
-              <p id="variant-note" class="maia-variant-note" hidden>Ziehe zur Rochade den König auf den eigenen Turm. Die Engine wurde für Standardschach trainiert; Chess960 ist experimentell.</p>
-              <p class="maia-local-note">Das ausgewählte Modell wird lokal geladen. Es werden keine Partiedaten an Lichess gesendet.</p>
-              <div id="engine-status" class="maia-engine-status" role="status" aria-live="polite">Maia wird beim Start lokal vorbereitet.</div>
-               <button id="start-game" class="button button-metal lobby__start__button lobby__start__button--ai maia-button maia-button-primary" type="button">Spiel starten</button>
-            </section>
-
-            <section class="maia-card maia-style-card" aria-labelledby="setup-style-title">
-              <div>
-                <p class="maia-eyebrow">Gegner anpassen</p>
-                <h2 id="setup-style-title">Spielstil</h2>
-              </div>
-              <div id="setup-style-controls" class="maia-style-controls"></div>
-              <p class="maia-local-note" data-maia-note>50 entspricht Maia ohne Stilkorrektur. Die Regler beeinflussen die Zugauswahl, garantieren aber keine Opfer oder Angriffe.</p>
-              <p class="maia-local-note" data-nova-note hidden>50 entspricht Novas neutralem Spielstil. Die Ziel-Elo ist keine kalibrierte Wertungszahl.</p>
-            </section>
+        <section id="setup-screen" class="maia-setup" aria-labelledby="local-game-title">
+          <div class="maia-form-grid">
+            <label>
+              <span>Gegner</span>
+              <select id="engine"><option value="maia">Maia</option><option value="nova">NovaChess</option></select>
+            </label>
+            <label>
+              <span>Variante</span>
+              <select id="variant">
+                <option value="standard">Schach</option>
+                <option value="chess960">Chess960</option>
+              </select>
+            </label>
+            <label>
+              <span>Spielfarbe</span>
+              <select id="player-side">
+                <option value="white">Weiß</option>
+                <option value="black">Schwarz</option>
+                <option value="random">Zufällig</option>
+              </select>
+            </label>
+            <label id="chess960-seed-wrap" class="maia-seed-field" hidden>
+              <span>Startnummer (0–959)</span>
+              <input id="chess960-seed" type="number" min="0" max="959" step="1" placeholder="Zufällig">
+            </label>
           </div>
-
-          <aside class="maia-side-note">
-            <h2>Stufenlose Anpassung</h2>
-            <p data-maia-note>Du stellst Maias Ziel-Elo selbst ein. Die angezeigte Maia-Elo ist eine unkalibrierte Näherung: Abweichungen vom neutralen Spielstil senken den Schätzwert. Der Verlauf zeigt die Schätzung bei Partieende.</p>
-            <p data-nova-note hidden>Du stellst Novas Ziel-Elo, Eröffnungsstil und Aggressivität selbst ein.</p>
-            <p>Schach und Chess960 haben getrennte Werte, damit die experimentelle 960-Anpassung den Schach-Verlauf nicht verfälscht.</p>
-            <p>Die Werte sind eine lokale Trainingsschätzung, keine offizielle Wertungszahl.</p>
-          </aside>
+          <div id="setup-style-controls" class="maia-style-controls" role="group" aria-label="Spielstil des Gegners"></div>
+          <div id="engine-status" class="maia-engine-status" role="status" aria-live="polite"></div>
+          <button id="start-game" class="button button-metal lobby__start__button lobby__start__button--ai maia-button maia-button-primary" type="button">Spiel starten</button>
         </section>
 
         <section id="self-play-setup" class="maia-card maia-game-options" hidden aria-labelledby="self-play-title">
@@ -182,7 +133,7 @@
           </section>
         </section>
       </main>
-       <footer class="maia-footer">Maia‑3‑Gewichte von CSSLab, ONNX‑Export von <a href="https://huggingface.co/bqrio/maia3-onnx" rel="noreferrer" referrerpolicy="no-referrer">Hugging Face</a>, AGPLv3. Powered by <a href="https://github.com/novachessai/novachess-engine" rel="noreferrer">Nova Chess</a>. Die lokale Partie wird nicht übertragen.</footer>
+       <footer class="maia-footer">Maia‑3 · CSSLab · <a href="https://huggingface.co/bqrio/maia3-onnx" rel="noreferrer" referrerpolicy="no-referrer">ONNX (AGPLv3)</a> · <a href="https://github.com/novachessai/novachess-engine" rel="noreferrer">Nova Chess</a></footer>
     </div>
     <dialog id="self-play-task-editor" aria-labelledby="self-play-editor-title">
       <form class="maia-self-play-task-editor">

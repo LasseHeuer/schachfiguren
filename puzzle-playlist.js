@@ -665,7 +665,7 @@
       maiaFrame.contentWindow.postMessage({ type: "lfs-maia-restart-session" }, extensionOrigin());
     }
     if (!maiaDialog) {
-      const title = selfPlay ? "Self Play" : "Lokales Spiel gegen Maia";
+      const title = selfPlay ? "Self Play" : "Spiel erstellen";
       maiaDialog = document.createElement("dialog");
       maiaDialog.className = "game-setup-dialog lfs-maia-game-dialog";
       maiaDialog.setAttribute("aria-label", title);
@@ -756,7 +756,7 @@
       const button = (label, action, index) => {
         const element = document.createElement("button");
         element.type = "button";
-        element.className = "button button-metal";
+        element.className = "fbt";
         element.textContent = label;
         element.onclick = () => maiaFrame.contentWindow.postMessage({ type: "lfs-maia-table-action", action, index }, extensionOrigin());
         return element;
@@ -816,7 +816,11 @@
       const controls = document.createElement("div");
       controls.className = "follow-up";
       const selfPlay = localGameMode === "self-play";
-      if (!selfPlay) controls.append(button("Spiel-Erstellung", "back"));
+      if (!selfPlay && !resign) {
+        const setup = button("Spiel-Erstellung", "back");
+        setup.classList.add("new-opponent");
+        controls.append(setup);
+      }
       if (typeof pgn === "string") {
         const analyse = button("Auf Lichess analysieren", "");
         analyse.onclick = async () => {
@@ -831,12 +835,18 @@
         };
         controls.append(analyse);
       }
-      if (undo) controls.append(button("Rücknahme", "undo"));
       const actions = document.createElement("div");
       actions.className = "rcontrols";
       if (resign) {
         const icons = document.createElement("div");
         icons.className = "ricons";
+        const takeback = iconButton("Rücknahme", "\ue047", "undo");
+        takeback.classList.add("takeback-yes");
+        takeback.disabled = !undo;
+        const draw = iconButton("Remis anbieten", "\ue076", "");
+        draw.classList.add("draw-yes");
+        draw.disabled = true;
+        icons.append(takeback, draw);
         const resignButton = button("", "resign");
         resignButton.className = "fbt resign";
         resignButton.title = "Aufgeben";
@@ -860,12 +870,13 @@
           };
           confirmation.append(confirm, cancel);
           icons.classList.add("confirm");
-          icons.append(confirmation);
+          icons.insertBefore(confirmation, resignButton);
           confirm.focus();
         };
         icons.append(resignButton);
+        if (!selfPlay) icons.append(iconButton("Spiel-Erstellung", "\ue04c", "back"));
         actions.append(icons);
-      }
+      } else if (undo) controls.append(button("Rücknahme", "undo"));
       choices.forEach((label, index) => controls.append(button(label, "move", index)));
       if (selfPlay) {
         const remove = button("Stellung entfernen", "remove-position");
@@ -901,7 +912,7 @@
       compact.append(previous, list, next);
       replay.append(navigation, compact);
       list.append(result);
-      actions.append(controls);
+      if (controls.children.length) actions.append(controls);
       const sessionClock = maiaSessionTimerConfig.enabled ? createMaiaSessionTimer() : null;
       maiaTable.replaceChildren(...(sessionClock ? [sessionClock, replay, actions] : [replay, actions]));
       updateMaiaSessionTimer();

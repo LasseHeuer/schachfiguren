@@ -217,12 +217,28 @@
     }
   }
 
-  document.addEventListener("pointermove", updatePointerPosition, true);
-  document.addEventListener("lfs-move-preview-pointermove", updatePointerPosition);
+  let pointerUpdateFrame = 0;
+  let pendingPointerEvent;
+  function schedulePointerUpdate(event) {
+    pendingPointerEvent = event;
+    if (pointerUpdateFrame) return;
+    pointerUpdateFrame = requestAnimationFrame(() => {
+      pointerUpdateFrame = 0;
+      const latestEvent = pendingPointerEvent;
+      pendingPointerEvent = null;
+      updatePointerPosition(latestEvent);
+    });
+  }
+
+  document.addEventListener("pointermove", schedulePointerUpdate, true);
+  document.addEventListener("lfs-move-preview-pointermove", schedulePointerUpdate);
   document.addEventListener("pointerover", event => {
-    if (event.target?.closest?.(boardSelector) !== pointerOverBoard) updatePointerPosition(event);
+    if (event.target?.closest?.(boardSelector) !== pointerOverBoard) schedulePointerUpdate(event);
   }, true);
   function clearPointerPosition() {
+    if (pointerUpdateFrame) cancelAnimationFrame(pointerUpdateFrame);
+    pointerUpdateFrame = 0;
+    pendingPointerEvent = null;
     if (scrollPointerFrame) {
       cancelAnimationFrame(scrollPointerFrame);
       scrollPointerFrame = 0;
