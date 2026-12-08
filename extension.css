@@ -1,3 +1,9 @@
+/* Keep the board coordinates hidden before and after the game ends. */
+html:not(:has(.lfs-maia-game-page)) :is(.round, .round__app, .main-board)
+  :is(coords, coord) {
+  display: none !important;
+}
+
 html {
   --lfs-mix-percent: 0%;
   --lfs-hover-desaturation: 0%;

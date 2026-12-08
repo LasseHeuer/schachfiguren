@@ -57,6 +57,7 @@ async function applyLiveRoundStyle(sender) {
   const template = await fetch(chrome.runtime.getURL("live-round.css.template")).then(response => response.text());
   const css = template.replace(/\{\{(\w+)\}\}/g, (_, key) => {
     if (key === "fieldShape") return liveRoundFieldStyle(settings);
+    if (key === "lastMoveBackground") return settings.markLastMove ? "var(--last-move-color)" : "none";
     if (/^[wb][kqrbnp]$/.test(key)) return `url("${chrome.runtime.getURL(getPieceAsset(settings, key[0], key[1]))}")`;
     return typeof settings[key] === "boolean" ? Number(settings[key]) : settings[key];
   });

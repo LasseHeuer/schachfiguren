@@ -20,7 +20,6 @@ html {
   --move-dot-size: {{moveDotSize}}%;
   --square-move-dot-size: calc(var(--move-dot-size) * 1.4142);
   --square-move-dots: {{squareMoveDots}};
-  --mark-last-move: {{markLastMove}};
   --white-piece-color: {{whitePieceColor}};
   --black-piece-color: {{blackPieceColor}};
   background-color: var(--c-bg-page) !important;
@@ -249,14 +248,10 @@ html:not(.light) body[data-board] .is2d .cg-wrap cg-board::before {
   --board-dark: {{boardDarkDark}};
 }
 
-body[data-board] .is2d .cg-wrap cg-board square.last-move {
-  background: none !important;
-}
-
-@container style(--mark-last-move: 1) {
-  body[data-board] .is2d .cg-wrap cg-board square.last-move {
-    background: var(--last-move-color) !important;
-  }
+body[data-board] .round__app .is2d .cg-wrap cg-board > square.last-move,
+body[data-board] .is2d .round__app .cg-wrap cg-board > square.last-move,
+body[data-board] .round__app .cg-wrap.is2d cg-board > square.last-move {
+  background: {{lastMoveBackground}} !important;
 }
 
 body[data-board] .is2d .cg-wrap cg-board square.selected {
