@@ -97,7 +97,27 @@ async function playSound(url, volume) {
   return chrome.runtime.sendMessage({ type: "lfs-offscreen-play", url, volume });
 }
 
+chrome.tabs.onRemoved.addListener(tabId => {
+  void chrome.storage.session.remove(`botAnalysis:${tabId}`);
+});
+
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (["lfs-bot-analysis-save", "lfs-bot-analysis-load"].includes(message?.type)) {
+    if (!_sender.tab || _sender.frameId !== 0 || _sender.origin !== "https://lichess.org") return;
+    const key = `botAnalysis:${_sender.tab.id}`;
+    const session = message.session;
+    const id = crypto.randomUUID();
+    const operation = message.type === "lfs-bot-analysis-save"
+      ? typeof session?.pgn === "string" && session.pgn.length <= 250000 &&
+        ["white", "black"].includes(session.color)
+        ? chrome.storage.session.set({
+            [key]: { pgn: session.pgn, color: session.color, endReason: session.endReason, names: session.names, id },
+          }).then(() => ({ id }))
+        : Promise.resolve(null)
+      : chrome.storage.session.get(key).then(data => data[key]?.id === message.id ? data[key] : null);
+    void operation.then(sendResponse, () => sendResponse(null));
+    return true;
+  }
   if (message?.type === "lfs-live-round-style") {
     if (!_sender.tab || !_sender.documentId || _sender.frameId !== 0 ||
       !/^https:\/\/lichess\.org\//.test(_sender.url ?? "")) return;

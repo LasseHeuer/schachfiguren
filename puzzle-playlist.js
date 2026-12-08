@@ -705,6 +705,9 @@
     if (selfPlay) gameUrl.searchParams.set("mode", mode);
     else if (mode) gameUrl.searchParams.set("engine", mode);
     if (variant) gameUrl.searchParams.set("variant", variant);
+    const userTag = document.querySelector("#user_tag");
+    const account = userTag?.getAttribute("href")?.match(/^\/@\/([^/?#]+)/)?.[1] ?? userTag?.textContent.trim();
+    if (!selfPlay && account) gameUrl.searchParams.set("player", account);
     if (maiaDialog && maiaFrame.src !== gameUrl.href) closeMaiaGame();
     localGameMode = mode;
     if (selfPlay && maiaFrame?.dataset.maiaLoaded === "true") {
@@ -863,21 +866,28 @@
       controls.className = "follow-up";
       const selfPlay = localGameMode === "self-play";
       if (!selfPlay && !resign) {
-        const setup = button("Spiel-Erstellung", "back");
+        const setup = button("Neues Spiel", "back");
         setup.classList.add("new-opponent");
         controls.append(setup);
       }
-      if (typeof pgn === "string") {
-        const analyse = button("Auf Lichess analysieren", "");
+      if (!selfPlay && typeof pgn === "string") {
+        const analyse = button("Analyse", "");
+        analyse.classList.add("lfs-bot-postgame-analysis");
+        controls.classList.add("lfs-bot-postgame-actions");
         analyse.onclick = async () => {
-          if (!window.confirm("Der Lichess-Import ist öffentlich. PGN kopieren und das Importformular öffnen? Dort kannst du die Computeranalyse anfordern.")) return;
+          analyse.disabled = true;
           try {
-            await navigator.clipboard.writeText(pgn);
+            const session = await chrome.runtime.sendMessage({
+              type: "lfs-bot-analysis-save", session: {
+                pgn, color: event.data.color, endReason: event.data.endReason, names: event.data.names,
+              },
+            });
+            if (!session?.id) throw new Error("Missing session");
+            window.location.assign(`/analysis?lfs-bot-analysis=${session.id}`);
           } catch {
-            info.textContent = "Das PGN konnte nicht in die Zwischenablage kopiert werden.";
-            return;
+            info.textContent = "Die lokale Analyse konnte nicht geöffnet werden.";
+            analyse.disabled = false;
           }
-          window.location.assign("https://lichess.org/paste");
         };
         controls.append(analyse);
       }

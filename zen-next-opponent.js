@@ -17,6 +17,9 @@
   let observer;
   let button;
   let nativeButton;
+  let botActions;
+  let botAnalysis;
+  let nativeAnalysis;
 
   function isActive() {
     return Boolean(settings?.enabled
@@ -47,11 +50,13 @@
     if (!isActive()) {
       root.removeAttribute("data-lfs-game-over");
       button?.remove?.();
+      botActions?.remove();
       return;
     }
     if (!gameOver()) {
       root.removeAttribute("data-lfs-game-over");
       button?.remove?.();
+      botActions?.remove();
       return;
     }
     const mount = findBoardMount();
@@ -85,12 +90,33 @@
         }, 220);
       });
     }
-    if (button.parentElement !== document.body) document.body.appendChild(button);
+    const localBot = Boolean(nativeButton?.closest("[data-lfs-local-bot]"));
+    nativeAnalysis = localBot ? nativeButton.parentElement.querySelector(".lfs-bot-postgame-analysis") : null;
+    const title = localBot ? "Neues Spiel" : BUTTON_TEXT;
+    if (button.textContent !== title) button.textContent = title;
+    let actions = button;
+    if (nativeAnalysis) {
+      if (!botActions) {
+        botActions = document.createElement("div");
+        botActions.className = "lfs-zen-bot-actions";
+        botAnalysis = document.createElement("button");
+        botAnalysis.type = "button";
+        botAnalysis.className = "button lfs-zen-next-opponent";
+        botAnalysis.textContent = "Analyse";
+        botAnalysis.addEventListener("click", () => nativeAnalysis?.click());
+        botActions.append(botAnalysis);
+      }
+      if (button.parentElement !== botActions) botActions.insertBefore(button, botAnalysis);
+      actions = botActions;
+    } else {
+      botActions?.remove();
+    }
+    if (actions.parentElement !== document.body) document.body.appendChild(actions);
     const rect = mount.getBoundingClientRect();
     const left = `${rect.left + rect.width / 2}px`;
     const top = `${rect.bottom + 8}px`;
-    if (button.style.left !== left) button.style.left = left;
-    if (button.style.top !== top) button.style.top = top;
+    if (actions.style.left !== left) actions.style.left = left;
+    if (actions.style.top !== top) actions.style.top = top;
     if (!root.hasAttribute("data-lfs-game-over")) root.setAttribute("data-lfs-game-over", "");
   }
 

@@ -900,7 +900,7 @@
     ...(opts === null || opts === void 0 ? void 0 : opts.epd) ? [] : [Math.max(0, Math.min(setup.halfmoves, 9999)), Math.max(1, Math.min(setup.fullmoves, 9999))]
   ].join(" ");
 
-  // lc0-game.mjs
+  // lc0-game-models.mjs
   var LC0_MODELS = {
     "11258-96x8-se": "Pr\xE4zise Taktik, solides Positionsspiel \xB7 ca. 2150\u20132250 Elo",
     "evilgyal-6": "Chaotisch, gambitfreudig \xB7 ca. 1700\u20131800 Elo",
@@ -910,6 +910,8 @@
     t42850: "Strategisch, tiefes Positionsspiel \xB7 ca. 2525\u20132581 STS",
     "t71-frc": "Fischer Random \xB7 ca. 2500 Elo"
   };
+
+  // lc0-game.mjs
   var ODDS_ROLES = { queen: ["Dame", 1], rook: ["Turm", 2], knight: ["Springer", 2], bishop: ["L\xE4ufer", 2], pawn: ["Bauer", 8] };
   function applyFigureOdds(fen, color, odds) {
     const setup = parseFen(fen).unwrap();
@@ -2233,6 +2235,9 @@
       resign: !ui.resign.hidden,
       pgn: game.pgn,
       ply: game.view ?? game.moves.length,
+      color: game.playerColor,
+      endReason: game.endReason,
+      names: game.names,
       analysis: !!game.analysis,
       undo: !selfPlay && !game.ended && game.moves.length > 0,
       choices: choices("move"),
@@ -2384,7 +2389,7 @@
     const position = game.analysis ?? snapshot?.position ?? game.position;
     const orientation = selfPlay ? position.turn : game.playerColor;
     const lastMove = game.analysis ? null : snapshot ? snapshot.lastMove : game.lastMove;
-    const playableTurn = selfPlay ? !savingSelfPlay && canRemoveSelfPlayPosition() : !snapshot && !game.thinking && !game.ended && position.turn === game.playerColor;
+    const playableTurn = selfPlay ? !savingSelfPlay && canRemoveSelfPlayPosition() : canPlayBotPosition(position);
     const endgame = game.ended && game.view === null && !game.analysis ? { reason: game.endReason, winner: game.winner ?? "draw" } : null;
     if (document.documentElement.classList.contains("maia-native-board")) {
       const promotion = game.pendingChoice?.type === "promotion" ? game.pendingChoice : null;
@@ -2429,7 +2434,7 @@
       ui.playerMark.className = `maia-player-mark maia-${orientation}-mark`;
       ui.opponentMark.className = `maia-player-mark maia-${top}-mark`;
     }
-    const legal = (selfPlay ? playableTurn : !game.thinking && !game.ended && position.turn === game.playerColor) && game.selectedFrom !== null ? getLegalMoves(position).filter((move) => move.from === game.selectedFrom) : [];
+    const legal = playableTurn && game.selectedFrom !== null ? getLegalMoves(position).filter((move) => move.from === game.selectedFrom) : [];
     const legalTargets = new Set(legal.map((move) => boardMoveDestination(position, move, game.variant)));
     const checkedKing = position.isCheck() ? position.board.kingOf(position.turn) : void 0;
     const fragment = document.createDocumentFragment();
@@ -3137,7 +3142,8 @@
       publishTable();
       return;
     }
-    showMoveChoices(moves, (move) => castlingSide(game.position, move) ? `Rochade ${makeSan(game.position, move)}` : `Normaler Zug ${makeSan(game.position, move)}`);
+    const position = game.history[game.view]?.position ?? game.analysis ?? game.position;
+    showMoveChoices(moves, (move) => castlingSide(position, move) ? `Rochade ${makeSan(position, move)}` : `Normaler Zug ${makeSan(position, move)}`);
   }
   function choosePendingMove(type, index) {
     const pending = game?.pendingChoice;
@@ -3145,6 +3151,7 @@
     const move = pending.moves[index];
     if (!move) return;
     clearPendingMoveChoice();
+    if (!selfPlay && !game.analysis) resumeBotGame();
     playMove(move, !!game.analysis);
   }
   function clearPendingMoveChoice() {
@@ -3156,16 +3163,54 @@
     const squareControl = event.target.closest("[data-square]");
     if (squareControl) handleBoardSquare(Number(squareControl.dataset.square));
   }
+  function canPlayBotPosition(position) {
+    if (position.turn !== game.playerColor) return false;
+    if (game.view !== null || game.ended) return !position.outcome();
+    return !game.thinking;
+  }
+  function resumeBotGame() {
+    if (game.view === null && !game.ended) return;
+    const ply = game.view ?? game.moves.length;
+    const history = game.history.slice(0, ply + 1);
+    const snapshot = history.at(-1);
+    const repetition = /* @__PURE__ */ new Map();
+    for (const { position } of history) {
+      const key = positionKey2(position);
+      repetition.set(key, (repetition.get(key) ?? 0) + 1);
+    }
+    game = {
+      ...game,
+      history,
+      moves: game.moves.slice(0, ply),
+      position: snapshot.position.clone(),
+      repetition,
+      lastMove: snapshot.lastMove,
+      view: null,
+      thinking: false,
+      ended: false,
+      ratingEligible: !game.ended && game.ratingEligible !== false,
+      pgn: void 0,
+      names: void 0,
+      endReason: void 0,
+      winner: void 0,
+      result: void 0
+    };
+    ui.resign.hidden = false;
+    updateGameLabels();
+  }
   function handleBoardSquare(square) {
     if (!game) return;
-    const position = selfPlay ? selfPlaySnapshot().position : game.position;
-    if (selfPlay ? savingSelfPlay || game.pendingChoice || !canRemoveSelfPlayPosition() : game.ended || game.thinking || position.turn !== game.playerColor) return;
+    const position = selfPlay ? selfPlaySnapshot().position : game.history[game.view]?.position ?? game.position;
+    if (selfPlay ? savingSelfPlay || game.pendingChoice || !canRemoveSelfPlayPosition() : game.pendingChoice || !canPlayBotPosition(position)) return;
     const allMoves = getLegalMoves(position);
     if (game.selectedFrom !== null) {
       const matches = allMoves.filter((move) => move.from === game.selectedFrom && boardMoveDestination(position, move, game.variant) === square);
       if (matches.length === 1) {
         if (matches[0].promotion) requestMoveChoice(matches);
-        else playMove(matches[0]);
+        else {
+          if (!selfPlay) resumeBotGame();
+          playMove(matches[0]);
+        }
         return;
       }
       if (matches.length > 1) {
@@ -3193,7 +3238,8 @@
       renderBoard();
       return;
     }
-    if (!game || game.ended) return;
+    if (!game) return;
+    if (game.ended) return;
     const currentGame = game;
     const position = currentGame.position;
     const san = makeSan(position, move);
@@ -3256,13 +3302,19 @@
     game.ended = true;
     game.result = result;
     notifyResultSound(result);
-    if (!isLc0() && result === "win" && game.lowestBotElo === unlockedBotElo[botProfileKey(game.engine, game.variant)]) void unlockBotLevel(game);
+    if (!isLc0() && game.ratingEligible !== false && result === "win" && game.lowestBotElo === unlockedBotElo[botProfileKey(game.engine, game.variant)]) void unlockBotLevel(game);
     game.endReason = reason;
     game.winner = result === "draw" ? null : result === "win" ? game.playerColor : game.playerColor === "white" ? "black" : "white";
     const score = result === "draw" ? "1/2-1/2" : result === "win" === (game.playerColor === "white") ? "1-0" : "0-1";
+    const player = new URLSearchParams(location.search).get("player") || "Spieler";
+    game.names = {
+      white: game.playerColor === "white" ? player : engineName(),
+      black: game.playerColor === "black" ? player : engineName()
+    };
+    const escapeTag = (name) => name.replace(/[\\"]/g, "\\$&");
     const tags = [
-      `[White "${game.playerColor === "white" ? "Spieler" : engineName()}"]`,
-      `[Black "${game.playerColor === "black" ? "Spieler" : engineName()}"]`,
+      `[White "${escapeTag(game.names.white)}"]`,
+      `[Black "${escapeTag(game.names.black)}"]`,
       `[Result "${score}"]`
     ];
     if (game.variant === "chess960") tags.push('[Variant "Chess960"]');
@@ -3272,7 +3324,7 @@
 
 ${[...moves, score].join(" ")}`;
     game.thinking = false;
-    if (!isLc0()) strength = ratings.recordResult(strength, result, game.variant, game.botRating);
+    if (!isLc0() && game.ratingEligible !== false) strength = ratings.recordResult(strength, result, game.variant, game.botRating);
     const profile = ratings.profileForVariant(strength, game.variant);
     game.playerRating = profile.playerRating;
     void saveStrength();

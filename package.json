@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "prebuild": "esbuild maia-board.mjs --bundle --format=esm --target=chrome120 --outfile=dist/maia-board.js",
-    "build": "esbuild maia-game-app.mjs --bundle --format=iife --target=chrome120 --outfile=dist/maia-game.js && esbuild maia-engine-worker.mjs --bundle --format=iife --target=chrome120 --outfile=dist/maia-engine-worker.js && node -e \"const fs = require('node:fs'); for (const file of ['ort-wasm-simd-threaded.jsep.mjs', 'ort-wasm-simd-threaded.jsep.wasm']) fs.copyFileSync('node_modules/onnxruntime-web/dist/' + file, 'dist/' + file)\"",
+    "build": "esbuild bot-analysis-main.mjs --bundle --format=iife --target=chrome120 --outfile=dist/bot-analysis-main.js && esbuild maia-game-app.mjs --bundle --format=iife --target=chrome120 --outfile=dist/maia-game.js && esbuild maia-engine-worker.mjs --bundle --format=iife --target=chrome120 --outfile=dist/maia-engine-worker.js && node -e \"const fs = require('node:fs'); for (const file of ['ort-wasm-simd-threaded.jsep.mjs', 'ort-wasm-simd-threaded.jsep.wasm']) fs.copyFileSync('node_modules/onnxruntime-web/dist/' + file, 'dist/' + file)\"",
     "test": "node --test"
   },
   "dependencies": {
