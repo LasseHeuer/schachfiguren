@@ -1431,13 +1431,18 @@ html:not([data-lfs-disabled]) #lfs-pv-preview {
   visibility: visible !important;
 }
 
-html:not([data-lfs-disabled]) #lfs-move-preview {
+html:not([data-lfs-disabled]) :is(#lfs-move-preview, #lfs-move-preview-drag, #lfs-move-preview-mix) {
   position: absolute !important;
-  inset: 0 !important;
+  inset: var(--lfs-preview-top, 0%) auto auto var(--lfs-preview-left, 0%) !important;
+  width: var(--lfs-preview-width, 100%) !important;
+  height: var(--lfs-preview-height, 100%) !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
+}
+
+html:not([data-lfs-disabled]) #lfs-move-preview {
   /* Keep the later-created position preview below the independent drag layer. */
   z-index: 2147483646 !important;
-  width: 100% !important;
-  height: 100% !important;
   overflow: hidden !important;
   pointer-events: none !important;
   visibility: visible !important;
@@ -1488,21 +1493,13 @@ html:not([data-lfs-disabled]) #lfs-move-preview[data-lfs-move-preview-dragging] 
 }
 
 html:not([data-lfs-disabled]) #lfs-move-preview-drag {
-  position: absolute !important;
-  inset: 0 !important;
   z-index: 2147483647 !important;
-  width: 100% !important;
-  height: 100% !important;
   overflow: visible !important;
   pointer-events: none !important;
 }
 
 html:not([data-lfs-disabled]) #lfs-move-preview-mix {
-  position: absolute !important;
-  inset: 0 !important;
   z-index: 2147483647 !important;
-  width: 100% !important;
-  height: 100% !important;
   pointer-events: none !important;
   clip-path: var(--lfs-board-outer-clip, none) !important;
 }

@@ -206,6 +206,37 @@ test("right-click move preview stays visual and restores the live board", {
     }
     assert.equal(await evaluate("Boolean(window.LichessMovePreview)"), true);
 
+    await t.test("Alt and right-click previews match an inset board without shifting it", async () => {
+      await evaluate("board.style.cssText = 'inset: 12px auto auto 24px; width: 448px; height: 448px'");
+      await settle();
+      const bounds = selector => evaluate(
+        "(() => { const { x, y, width, height } = document.querySelector(" +
+        JSON.stringify(selector) + ").getBoundingClientRect(); return { x, y, width, height }; })()"
+      );
+      const original = await bounds("cg-board");
+      try {
+        for (const [button, buttons, modifiers] of [["right", 2, 0], ["left", 1, 1]]) {
+          const x = original.x + original.width * 4.5 / 8;
+          const fromY = original.y + original.height * 6.5 / 8;
+          const toY = original.y + original.height * 4.5 / 8;
+          await mouse("mousePressed", x, fromY, button, buttons, modifiers);
+          await mouse("mouseMoved", x, toY, button, buttons, modifiers);
+          await settle();
+          for (const selector of ["cg-board", "#lfs-move-preview", "#lfs-move-preview-drag", "#lfs-move-preview-mix"]) {
+            assert.deepEqual(await bounds(selector), original, selector);
+          }
+          await mouse("mouseReleased", x, toY, button, 0, modifiers);
+          await settle();
+          assert.deepEqual(await bounds("#lfs-move-preview"), original);
+          await evaluate("LichessMovePreview.restore()");
+          assert.deepEqual(await bounds("cg-board"), original);
+        }
+      } finally {
+        await evaluate("LichessMovePreview.restore(); board.removeAttribute('style')");
+        await settle();
+      }
+    });
+
     await t.test("Chromium paints drags above board overlays, including clipped edges and Zen", async t => {
       await send("Emulation.setDeviceMetricsOverride", { width: 640, height: 640, deviceScaleFactor: 1, mobile: false });
       await evaluate(`(() => {

@@ -966,7 +966,8 @@
       list.scrollLeft = active ? active.offsetLeft - list.offsetLeft - list.clientWidth / 2 : 0;
       maiaFrame.hidden = localGameMode !== "self-play";
     } else if (event.data?.type === "lfs-maia-sound") {
-      window.postMessage({ channel: "lfs-maia-move-sound", san: event.data.san }, location.origin);
+      const { san, name } = event.data;
+      window.postMessage({ channel: "lfs-maia-sound", san, name }, location.origin);
     } else if (event.data?.type === "lfs-maia-task-saved") {
       if (!maiaTaskDialog?.open) return;
       if (!event.data.error) maiaTaskDialog.close();

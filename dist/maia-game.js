@@ -2184,6 +2184,10 @@
   function notifyParent(type, payload = {}) {
     if (window.parent !== window) window.parent.postMessage({ type: `lfs-maia-${type}`, ...payload }, "*");
   }
+  function notifyResultSound(result) {
+    const name = result === "win" ? "victory" : result === "loss" ? "defeat" : "draw";
+    notifyParent("sound", { name });
+  }
   function saveStrength() {
     return chrome.storage.local.set({ [STORAGE_KEY]: strength });
   }
@@ -2496,6 +2500,14 @@
       if (!response?.ok) console.warn("Timer-Ton konnte nicht abgespielt werden.");
     }).catch(console.warn);
   }
+  function completeSelfPlaySessionTimer(deadline) {
+    const key = String(deadline);
+    if (sessionStorage.getItem("selfPlayTimerSound") === key) return false;
+    sessionStorage.setItem("selfPlayTimerSound", key);
+    playSelfPlayTimerSound();
+    notifyParent("session-ended");
+    return true;
+  }
   function refreshSelfPlaySessionClock() {
     if (!selfPlayState) return;
     clearInterval(selfPlaySessionTimerInterval);
@@ -2506,16 +2518,12 @@
     notifyParent("session-timer", { sessionTimer: timer });
     if (!timer.enabled) return;
     const update = () => {
-      const remaining = timer.startedAt + timer.durationMs - Date.now();
+      const deadline = timer.startedAt + timer.durationMs;
+      const remaining = deadline - Date.now();
       if (remaining <= 0) {
         clearInterval(selfPlaySessionTimerInterval);
         selfPlaySessionTimerInterval = void 0;
-        const deadline = String(timer.startedAt + timer.durationMs);
-        if (sessionStorage.getItem("selfPlayTimerSound") !== deadline) {
-          sessionStorage.setItem("selfPlayTimerSound", deadline);
-          playSelfPlayTimerSound();
-          notifyParent("session-ended");
-        }
+        if (!selfPlayState.active?.taskId) completeSelfPlaySessionTimer(deadline);
       }
       for (const clock of clocks) {
         clock.querySelector("time").textContent = formatSelfPlaySessionTime(remaining);
@@ -2585,7 +2593,10 @@
         finishingSelfPlayTask = false;
         return;
       }
-      if (claimed === true) playSelfPlayTimerSound();
+      const timer = selfPlaySessionTimerConfig();
+      const deadline = timer.startedAt + timer.durationMs;
+      const sessionCompleted = timer.enabled && deadline <= Date.now() && completeSelfPlaySessionTimer(deadline);
+      if (claimed === true && !sessionCompleted) playSelfPlayTimerSound();
       await advanceSelfPlayTask(taskId);
     } catch (error) {
       finishingSelfPlayTask = false;
@@ -2682,10 +2693,15 @@
         return move ? playSelfPlayMove(state, gameId, nodeId, moveToUci(move), Date.now()) : removeSelfPlayPosition(state, gameId, nodeId, Date.now());
       });
       savingSelfPlay = false;
+      const playedMove = typeof result === "string";
+      if (playedMove) {
+        notifyParent("sound", { san: result });
+        const outcome = selfPlayState.lastResult;
+        if (outcome) notifyResultSound(outcome.winner ? "win" : "draw");
+      }
       if (selfPlayState.active) {
         showSelfPlayActive(selfPlayState.active);
-        if (typeof result === "string") notifyParent("sound", { san: result });
-        else if (result) ui.gameStatus.textContent += " \xB7 Stellung entfernt";
+        if (!playedMove && result) ui.gameStatus.textContent += " \xB7 Stellung entfernt";
         else if (!result) ui.gameStatus.textContent += " \xB7 Spielstand aus anderem Tab \xFCbernommen";
         publishTable();
       } else {
@@ -3028,7 +3044,7 @@
     const from = move.from;
     const to = moveDestination(position, move);
     currentGame.position.play(move);
-    window.parent.postMessage({ type: "lfs-maia-sound", san }, "https://lichess.org");
+    notifyParent("sound", { san });
     currentGame.moves.push({ san });
     currentGame.lastMove = { from, to };
     currentGame.history.push({ position: position.clone(), lastMove: currentGame.lastMove });
@@ -3083,6 +3099,7 @@
     if (!game || game.ended) return;
     game.ended = true;
     game.result = result;
+    notifyResultSound(result);
     if (result === "win" && game.lowestBotElo === unlockedBotElo[botProfileKey(game.engine, game.variant)]) void unlockBotLevel(game);
     game.endReason = reason;
     game.winner = result === "draw" ? null : result === "win" ? game.playerColor : game.playerColor === "white" ? "black" : "white";

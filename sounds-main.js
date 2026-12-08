@@ -5,6 +5,8 @@
   let soundSettings = {};
   let customFiles = {};
   let playbackId = 0;
+  let soundSettingsReady = false;
+  const localGameSounds = [];
 
   const pageTransitionSounds = ["genericNotify"];
   let pluginEnabled = true;
@@ -119,6 +121,15 @@
     }
   }
 
+  function flushLocalGameSounds(sound) {
+    if (!soundSettingsReady || !sound?.play || !sound?.move) return;
+    for (const { san, name } of localGameSounds.splice(0)) {
+      if (!pluginEnabled || document.documentElement?.hasAttribute("data-lfs-disabled")) continue;
+      const playback = name ? sound.play(name) : sound.move({ san });
+      Promise.resolve(playback).catch(error => console.warn("Lokaler Spielsound konnte nicht abgespielt werden", error));
+    }
+  }
+
   function installSoundHook(sound) {
     if (!sound || patchedSounds.has(sound) || typeof sound.play !== "function") return;
     patchedSounds.add(sound);
@@ -189,6 +200,7 @@
       };
     }
     preloadPageTransitionSounds(sound);
+    flushLocalGameSounds(sound);
   }
 
   function observeSite(site) {
@@ -232,9 +244,14 @@
       pluginEnabled = event.data.enabled !== false;
       soundSettings = event.data.settings && typeof event.data.settings === "object" ? event.data.settings : {};
       customFiles = { ...customFiles, ...(event.data.files && typeof event.data.files === "object" ? event.data.files : {}) };
+      soundSettingsReady = true;
       if (window.site?.sound) preloadPageTransitionSounds(window.site.sound);
-    } else if (event.data?.channel === "lfs-maia-move-sound" && typeof event.data.san === "string" && document.querySelector(".lfs-maia-game-page.round")) {
-      window.site?.sound?.move?.({ san: event.data.san });
+      flushLocalGameSounds(window.site?.sound);
+    } else if (event.data?.channel === "lfs-maia-sound") {
+      const { san, name } = event.data;
+      if (typeof san === "string") localGameSounds.push({ san });
+      else if (["victory", "defeat", "draw"].includes(name)) localGameSounds.push({ name });
+      flushLocalGameSounds(window.site?.sound);
     } else if (event.data?.channel === "lfs-sound-preview" && typeof event.data.name === "string") {
       const sound = window.site?.sound;
       if (!sound?.play) return;

@@ -13,6 +13,7 @@
   let mutationObserver = null;
   let orientationObserver = null;
   let documentObserver = null;
+  let resizeObserver = null;
   let pageDataText = null;
   let pageDataFens = [];
   let pageVariantKey = "standard";
@@ -20,6 +21,28 @@
 
   function getWrapper(board) {
     return board?.closest(".cg-wrap") ?? null;
+  }
+
+  function alignPreviewLayer(board, layer, boardRect = board.getBoundingClientRect()) {
+    const parent = layer.offsetParent;
+    if (!parent?.offsetWidth || !parent.offsetHeight || !parent.clientWidth || !parent.clientHeight) return;
+    const rect = parent.getBoundingClientRect();
+    const scaleX = rect.width / parent.offsetWidth;
+    const scaleY = rect.height / parent.offsetHeight;
+    if (!scaleX || !scaleY) return;
+    const left = ((boardRect.left - rect.left) / scaleX - parent.clientLeft) / parent.clientWidth;
+    const top = ((boardRect.top - rect.top) / scaleY - parent.clientTop) / parent.clientHeight;
+    layer.style.setProperty("--lfs-preview-left", (left * 100) + "%");
+    layer.style.setProperty("--lfs-preview-top", (top * 100) + "%");
+    layer.style.setProperty("--lfs-preview-width", (boardRect.width / (scaleX * parent.clientWidth) * 100) + "%");
+    layer.style.setProperty("--lfs-preview-height", (boardRect.height / (scaleY * parent.clientHeight) * 100) + "%");
+  }
+
+  function alignSessionLayers(session) {
+    const rect = session.board.getBoundingClientRect();
+    for (const layer of [session.overlay, session.mixOverlay, pending?.layer, pendingPromotion?.layer]) {
+      if (layer) alignPreviewLayer(session.board, layer, rect);
+    }
   }
 
   function getSquareAtPoint(board, x, y, rect = board.getBoundingClientRect()) {
@@ -324,7 +347,7 @@
     }
     const piece = document.createElement("piece");
     piece.className = `${pieceCode[0] === "w" ? "white" : "black"} ${typeNames[pieceCode[1]]} lfs-move-preview-drag-piece`;
-    const sourceBoard = active?.board === drag.board ? active.overlay : drag.board;
+    const sourceBoard = active?.board === drag.board ? active.overlay ?? drag.board : drag.board;
     const boardRect = sourceBoard?.getBoundingClientRect() ?? drag.board.getBoundingClientRect();
     drag.sourceElement = [...(sourceBoard?.querySelectorAll(":scope > piece") ?? [])]
       .find(element => {
@@ -349,6 +372,7 @@
     svg.append(path);
     layer.append(svg, piece);
     drag.board.closest(".cg-wrap").append(layer);
+    alignPreviewLayer(drag.board, layer);
     drag.layer = layer;
     drag.piece = piece;
     drag.path = path;
@@ -452,7 +476,7 @@
       button.append(piece);
       panel.append(button);
     }
-    drag.board.closest(".cg-wrap").append(panel);
+    drag.layer.append(panel);
     drag.promotionPanel = panel;
     panel.style.left = `${screen.col * 12.5}%`;
     panel.style.top = direction < 0 ? "50%" : "0%";
@@ -647,6 +671,7 @@
     overlay.dataset.position = baseKey;
     session.board.dataset.lfsMovePreviewActive = "";
     ensurePreviewMix(session);
+    alignSessionLayers(session);
     document.dispatchEvent(new CustomEvent("lfs-hover-preview-change", { detail: overlay }));
   }
 
@@ -665,6 +690,8 @@
     mutationObserver?.disconnect();
     orientationObserver?.disconnect();
     documentObserver?.disconnect();
+    resizeObserver?.disconnect();
+    resizeObserver = null;
     mutationObserver = null;
     orientationObserver = null;
     documentObserver = null;
@@ -746,6 +773,9 @@
       if (active === session) render(session);
     });
     orientationObserver.observe(wrapper, { attributes: true, attributeFilter: ["class"] });
+    resizeObserver = new ResizeObserver(() => alignSessionLayers(session));
+    resizeObserver.observe(session.board);
+    resizeObserver.observe(wrapper);
     documentObserver = new MutationObserver(records => {
       if (active !== session) return;
       const touchesBoard = records.some(record => session.board.contains(record.target)
@@ -1010,6 +1040,10 @@
       cancelPromotion();
     }
   }, true);
+
+  document.addEventListener("lfs-board-layout", () => {
+    if (active) alignSessionLayers(active);
+  });
 
   document.addEventListener("contextmenu", event => {
     if (!isPreviewEnabled() || !getBoardFromEvent(event)) return;
