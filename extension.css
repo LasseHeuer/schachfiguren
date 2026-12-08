@@ -1,6 +1,5 @@
-/* Keep the board coordinates hidden before and after the game ends. */
-html:not(:has(.lfs-maia-game-page)) :is(.round, .round__app, .main-board)
-  :is(coords, coord) {
+/* Hide Lichess board coordinates on every page, including dynamically mounted boards. */
+html :is(coords, coord):not(.lfs-maia-game-page *) {
   display: none !important;
 }
 

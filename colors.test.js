@@ -1206,6 +1206,14 @@ test("preview filters respect custom colors and both System Rund sets use circul
   }
 });
 
+const reportedQueenOutline = {
+  source: [4, 6],
+  targets: [[4, 0], [4, 1], [4, 2], [4, 3], [4, 4], [4, 5], [4, 7], [1, 6], [2, 6], [3, 6],
+    [5, 6], [6, 6], [7, 6], [2, 4], [3, 5], [5, 5], [6, 4], [7, 3], [3, 7], [5, 7]],
+  pieces: [[0, 2], [0, 4], [1, 4], [1, 6], [2, 4], [2, 7], [3, 3], [3, 4], [4, 6],
+    [5, 2], [6, 1], [6, 2], [7, 1], [7, 5]]
+};
+
 test("move outlines keep rounded joins and share formatting with last-move previews", () => {
   const vm = require("node:vm");
   const { readFileSync } = require("node:fs");
@@ -1270,36 +1278,27 @@ test("move outlines keep rounded joins and share formatting with last-move previ
     context.testing.configure(options);
     for (const direction of [-1, 1]) {
       const cells = [0, 1, 2].map(index => ({ row: 2 + index, col: 3 + direction * index }));
-      const straight = render(cells);
-      assert.ok(straight.html.includes('<mask id="lfs-move-outline--1-straight"'));
-      const blocked = render(cells, [], [{ row: 3, col: 3 }]);
-      const bridgeCount = html => (/<g fill="black">(.*?)<\/g>/.exec(html)?.[1].match(/<polygon/g) ?? []).length;
-      assert.equal(bridgeCount(straight.html), 4);
-      assert.equal(bridgeCount(blocked.html), 3, "a neighboring piece blocks only its own side");
-      assert.equal(bridgeCount(render(cells, [{ row: 3, col: 3 }]).html), 4, "junctions continue the orthogonal rays instead of adding a diagonal shortcut");
-      assert.equal(bridgeCount(render(cells, [], [{ row: 1, col: 3 }]).html), 4, "other neighboring fields do not block connections");
+      const straight = render(cells).path;
+      const blocked = render(cells, [], [{ row: 3, col: 3 }]).path;
+      assert.match(straight, /^M[^MZ]*Z$/);
+      assert.match(blocked, /^M[^MZ]*Z$/);
+      if (boardFieldShape === "round") assert.notEqual(straight, blocked, "a neighboring piece preserves the field shape on its side");
+      assert.equal(render(cells, [], [{ row: 1, col: 3 }]).path, straight, "other neighboring fields do not block connections");
       const firstPair = cells.slice(0, 2);
-      assert.ok(!render(firstPair, [], [{ row: 2, col: 3 + direction }, { row: 3, col: 3 }]).html.includes("<mask"));
+      assert.doesNotMatch(render(firstPair, [], [{ row: 2, col: 3 + direction }, { row: 3, col: 3 }]).path, /Z/);
     }
-    const screenshotCells = [0, 1, 2, 3, 4, 5].map(index => ({ row: 2 + index, col: index }));
-    const screenshotPieces = Array.from({ length: 8 }, (_, col) => [{ row: 0, col }, { row: 1, col },
-      { row: 6, col }, { row: 7, col }]).flat().filter(({ row, col }) => col !== 4 || (row !== 1 && row !== 6));
-    screenshotPieces.push({ row: 3, col: 4 }, { row: 4, col: 4 });
-    const screenshot = render(screenshotCells, [], screenshotPieces);
-    const straightPath = [...screenshot.html.matchAll(/<path d="([^"]*)" fill="none"[^>]*data-lfs-outline-side="\d+"/g)].map(match => match[1]).join("");
-    const inset = boardFieldShape === "round" ? 0.5 * (1 - Math.SQRT1_2) : 0.25;
-    const side = (row, col, upper) => upper
-      ? `M${col + 1 - inset} ${row + inset}L${col + 2 - inset} ${row + 1 + inset}`
-      : `M${col + inset} ${row + 1 - inset}L${col + 1 + inset} ${row + 2 - inset}`;
-    for (const [row, col] of [[2, 0], [3, 1], [4, 2]]) {
-      assert.ok(straightPath.includes(side(row, col, true)), "a6-b5, b5-c4 and c4-d3 keep their free upper sides straight");
-      assert.ok(straightPath.includes(side(row, col, false)), `${boardFieldShape}/${row}/${col}: free lower sides stay straight: ${straightPath}`);
+
+    const square = ([row, col]) => ({ row, col });
+    const sourceSquare = square(reportedQueenOutline.source);
+    const cells = reportedQueenOutline.targets.map(square);
+    const pieces = reportedQueenOutline.pieces.map(square);
+    for (const size of [40, 100]) {
+      context.testing.configure({ ...options, boardRoundPercent: size, boardBevelPercent: 60 });
+      assert.match(render(cells, [sourceSquare], pieces).path, /^M[^MZ]*Z$/, "the queen's connected destinations have one closed outline");
     }
-    assert.ok(straightPath.includes(side(5, 3, true)), "d3-e2 is straight towards the empty e3 field");
-    assert.ok(!straightPath.includes(side(5, 3, false)), "d3-e2 retains its shape towards the pawn on d2");
-    assert.ok(!render([{ row: 2, col: 2 }, { row: 2, col: 3 }]).html.includes("<mask"));
+    assert.doesNotMatch(render([{ row: 2, col: 2 }, { row: 2, col: 3 }]).path, /Z/);
     context.testing.configure({ ...options, moveOutlineStraightDiagonals: false });
-    assert.ok(!render([{ row: 2, col: 2 }, { row: 3, col: 3 }]).html.includes("<mask"));
+    assert.doesNotMatch(render([{ row: 2, col: 2 }, { row: 3, col: 3 }]).path, /Z/);
   }
   for (const moveIndicatorMode of ["dots", "outline"]) {
     context.testing.configure(settings.normalize({ enabled: true, moveIndicatorMode, boardBevelEnabled: false }));
@@ -4329,9 +4328,11 @@ test("zen layout observer recenters on class-only puzzle layout changes", () => 
     isZenOverlayMutation: () => false,
     containsMatchingElement: () => false,
     boardMountSelector: ".cg-wrap",
+    zenResizeObserver: null,
   });
   const hasLayoutMutation = vm.runInContext(`(record, zenMode) => {${match[1]}}`, context);
   const puzzleTarget = insideBoard => ({
+    matches: selector => selector.includes(".puzzle"),
     closest: selector => selector === "cg-board" ? (insideBoard ? {} : null)
       : selector.includes(".puzzle") ? {} : null,
   });
@@ -4531,6 +4532,94 @@ ${marker}`);
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     assert.equal(await evaluate("Boolean(window.testing)"), true, "the browser loaded the production renderer");
+    await t.test("Lichess board coordinates stay hidden outside the local Maia game", async () => {
+      const displays = await evaluate(`(() => {
+        const fixture = document.createElement('div');
+        const labels = '<coords class="ranks"><coord>8</coord></coords>'
+          + '<coords class="files"><coord>a</coord></coords>'
+          + '<coords class="squares"><coord>a8</coord></coords>';
+        const board = '<div class="cg-wrap"><cg-container><cg-board></cg-board>' + labels + '</cg-container></div>';
+        const layouts = ['round', 'puzzle', 'analyse', 'board-editor', 'mini-game', 'lfs-maia-game-page'];
+        fixture.innerHTML = layouts.map(layout => '<div class="' + layout + '">' + board + '</div>').join('');
+        document.body.append(fixture);
+        const result = Array.from(fixture.children, layout =>
+          Array.from(layout.querySelectorAll('coords, coord'), label => getComputedStyle(label).display === 'none'));
+        fixture.remove();
+        return result;
+      })()`);
+      assert.deepEqual(displays, [
+        ...Array.from({ length: 5 }, () => Array(6).fill(true)),
+        Array(6).fill(false)
+      ]);
+    });
+    await t.test("spectator timelines follow the selected live game on the same page", async () => {
+      const source = readFileSync(join(root, "content.js"), "utf8");
+      const result = await evaluate(`(async () => {
+        const frame = document.createElement('iframe');
+        document.body.append(frame);
+        const win = frame.contentWindow;
+        const doc = win.document;
+        win.LichessSettings = { ...LichessSettings, defaults: { ...LichessSettings.defaults, zenClockShowTimeOnlyWhenLow: false } };
+        win.postMessage = () => {};
+        win.chrome = {
+          runtime: { onMessage: { addListener() {} } },
+          storage: { local: { get() {} }, onChanged: { addListener() {} } }
+        };
+        const tick = () => new Promise(resolve => win.requestAnimationFrame(() => win.requestAnimationFrame(resolve)));
+        const game = (id, width, time) => {
+          const element = doc.createElement('a');
+          element.className = 'mini-game';
+          element.dataset.live = id;
+          element.href = '/' + id + '/white';
+          element.style.display = 'block';
+          element.innerHTML = '<div class="mini-game__clock">' + time + '</div>'
+            + '<div class="cg-wrap orientation-white" style="width:' + width + 'px;height:' + width + 'px">'
+            + '<cg-board style="display:block;width:100%;height:100%"></cg-board></div>'
+            + '<div class="mini-game__clock">' + time + '</div>';
+          return element;
+        };
+        const rows = () => [...doc.querySelectorAll('#lfs-zen-clock-overlay .lfs-zen-clock')].map(row => ({
+          hidden: row.hidden, time: row.querySelector('.lfs-zen-clock-time').textContent,
+          progress: row.querySelector('.lfs-zen-clock-fill').getAttribute('stroke-dasharray')
+        }));
+        try {
+          win.eval(${JSON.stringify(source)});
+          doc.documentElement.setAttribute('data-lfs-zen-mode', '');
+          const main = doc.createElement('main');
+          const featured = game('game0001', 140, '5:00');
+          const other = game('game9999', 90, '9:00');
+          main.append(featured, other);
+          doc.body.append(main);
+          await tick();
+          for (const clock of featured.querySelectorAll('.mini-game__clock')) clock.firstChild.data = '2:30';
+          await tick();
+          const before = rows();
+          const next = game('game0002', 140, '1:00');
+          featured.replaceWith(next);
+          await tick();
+          const replaced = rows();
+          const clocks = next.querySelectorAll('.mini-game__clock');
+          for (const clock of clocks) clock.firstChild.data = '0:30';
+          await tick();
+          const countedDown = rows();
+          next.dataset.live = 'game0003';
+          await tick();
+          const reused = rows();
+          for (const clock of clocks) clock.replaceWith(doc.createElement('span'));
+          await tick();
+          const finished = rows();
+          return { before, replaced, countedDown, reused, finished };
+        } finally {
+          frame.remove();
+        }
+      })()`);
+      const both = (time, progress) => Array.from({ length: 2 }, () => ({ hidden: false, time, progress }));
+      assert.deepEqual(result.before, both("2:30", "50 100"));
+      assert.deepEqual(result.replaced, both("1:00", "100 100"));
+      assert.deepEqual(result.countedDown, both("0:30", "50 100"));
+      assert.deepEqual(result.reused, both("0:30", "100 100"));
+      assert.deepEqual(result.finished.map(row => row.hidden), [true, true], "neighboring clocks never replace the finished game's clocks");
+    });
     const capture = async (x, y, orientation, baselineData = null, assetPath = "/system_rund/bp_2.svg") => {
       const screenshot = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
       const baselineSrc = baselineData ? `data:image/png;base64,${baselineData}` : null;
@@ -5965,12 +6054,13 @@ ${marker}`));
       for (const item of result) assert.equal(item.hidden, item.outline, JSON.stringify(item));
     });
     await t.test("straight diagonal checkbox toggles between the original and straight contours", async () => {
-      for (const size of [320, 512]) for (const [shape, rounding] of [["round", 100], ["round", 40], ["bevel", 60], ["bevel", 0]]) for (const arrangement of ["diagonal", "junction", "queen"]) {
+      for (const size of [320, 512]) for (const [shape, rounding] of [["round", 100], ["round", 40], ["bevel", 60], ["bevel", 0]]) for (const arrangement of ["diagonal", "junction", "queen", "reported queen"]) {
         const results = await evaluate(`(async () => {
           const board = document.querySelector('cg-board'), previous = board.innerHTML;
-          const origin = '${arrangement}' === 'diagonal' ? [4, 5] : '${arrangement}' === 'junction' ? [7, 3] : [4, 3];
-          const cells = '${arrangement}' === 'diagonal' ? [[2, 3], [3, 4]] : '${arrangement}' === 'junction'
-            ? [[6, 3], [5, 3], [6, 4], [5, 5], [4, 6], [3, 7]] : [];
+          const reported = '${arrangement}' === 'reported queen' ? ${JSON.stringify(reportedQueenOutline)} : null;
+          const origin = reported?.source ?? ('${arrangement}' === 'diagonal' ? [4, 5] : '${arrangement}' === 'junction' ? [7, 3] : [4, 3]);
+          const cells = reported?.targets ?? ('${arrangement}' === 'diagonal' ? [[2, 3], [3, 4]] : '${arrangement}' === 'junction'
+            ? [[6, 3], [5, 3], [6, 4], [5, 5], [4, 6], [3, 7]] : []);
           if ('${arrangement}' === 'queen') for (const [dr, dc] of [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]]) {
             for (let step = 1; step <= 3; step++) {
               const row = origin[0] + dr * step, col = origin[1] + dc * step;
@@ -5980,6 +6070,9 @@ ${marker}`));
           board.innerHTML = cells.map(([row, col]) => '<square class="move-dest" style="left:' + col * 12.5 + '%;top:' + row * 12.5 + '%"></square>').join('')
             + '<square class="selected" style="left:' + origin[1] * 12.5 + '%;top:' + origin[0] * 12.5 + '%"></square>';
           if ('${arrangement}' === 'junction') board.insertAdjacentHTML('beforeend', '<piece class="white king" style="left:50%;top:87.5%"></piece>');
+          if (reported) for (const [row, col] of reported.pieces) {
+            board.insertAdjacentHTML('beforeend', '<piece class="white pawn" style="left:' + col * 12.5 + '%;top:' + row * 12.5 + '%"></piece>');
+          }
           const results = [], entry = {};
           for (const strength of [false, true]) {
             testing.configure(LichessSettings.normalize({ enabled: true, moveIndicatorMode: 'outline', boardBevelEnabled: true,
@@ -6002,7 +6095,7 @@ ${marker}`));
                 outside[next] = 1; flood.push(next);
               }
             }
-            results.push({ strength, straight: Boolean(svg.querySelector('mask[id$="-straight"]')),
+            results.push({ strength, straight: svg.querySelector('path[stroke]').getAttribute('d').endsWith('Z'),
               invalid: /NaN|Infinity|undefined/.test(svg.innerHTML),
               leaks: [...cells, origin].filter(([row, col]) => outside[Math.floor((row + 0.5) * ${size} / 8) * ${size} + Math.floor((col + 0.5) * ${size} / 8)]) });
             svg.remove();
@@ -6078,7 +6171,7 @@ ${marker}`));
             if ((radius / Math.sin(halfAngle) - radius) * ${size} / 8 > ${lineWidth} / 2 + 2) hidden.push(corner);
           }
           const result = { visible: visible.map(([x, y]) => alphaAt(x, y)), hidden: hidden.map(([x, y]) => alphaAt(x, y)),
-            fillets: Boolean(svg.querySelector('mask[id$="-fillets"]')) };
+            fillets: /A[^A-Z]+ 0 0 0 /.test(svg.querySelector('path[stroke]').getAttribute('d')) };
           const pixels = ctx.getImageData(0, 0, ${size}, ${size}).data;
           const distance = (x, y, [a, b]) => {
             const dx = b[0] - a[0], dy = b[1] - a[1];

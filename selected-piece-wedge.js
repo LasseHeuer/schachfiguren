@@ -3898,6 +3898,201 @@
     }));
   }
 
+  function getMoveOutlineUnion(basePath, bridges, radius) {
+    const epsilon = 1e-8;
+    const subtract = (a, b) => [a[0] - b[0], a[1] - b[1]];
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
+    const cross = (a, b) => a[0] * b[1] - a[1] * b[0];
+    const offset = (point, direction, distance) => point.map((value, axis) => value + direction[axis] * distance);
+    const key = point => point.map(value => Math.round(value * 1e7)).join(",");
+    const edges = [];
+    let start;
+    // The base consists of directed lines and clockwise quarter-circle arcs.
+    for (const [, command, parameters] of basePath.matchAll(/([MHLVA])([^MHLVA]+)/g)) {
+      const values = parameters.trim().split(/\s+/).map(Number);
+      const end = command === "H" ? [values[0], start[1]] : command === "V" ? [start[0], values[0]] : values.slice(-2);
+      if (command !== "M") {
+        const edge = { start, end, cuts: [0, 1] };
+        if (command === "A") {
+          const [dx, dy] = subtract(end, start);
+          edge.center = [start[0] + (dx - dy) / 2, start[1] + (dy + dx) / 2];
+          edge.radius = values[0];
+          edge.angle = Math.atan2(start[1] - edge.center[1], start[0] - edge.center[0]);
+        }
+        edges.push(edge);
+      }
+      start = end;
+    }
+    const baseEdges = edges.slice();
+    const bridgeEdges = bridges.map(polygon => polygon.flatMap((start, index) => {
+      const end = polygon[(index + 1) % polygon.length];
+      return key(start) === key(end) ? [] : [{ start, end, cuts: [0, 1], straight: index === 0 }];
+    }));
+    const at = (edge, t) => {
+      if (t <= 0) return edge.start;
+      if (t >= 1) return edge.end;
+      if (!edge.center) return offset(edge.start, subtract(edge.end, edge.start), t);
+      const angle = edge.angle + t * Math.PI / 2;
+      return offset(edge.center, [Math.cos(angle), Math.sin(angle)], edge.radius);
+    };
+    const addIntersection = (a, t, b, u) => {
+      if (t < -epsilon || t > 1 + epsilon || u < -epsilon || u > 1 + epsilon) return;
+      a.cuts.push(Math.max(0, Math.min(1, t)));
+      b.cuts.push(Math.max(0, Math.min(1, u)));
+    };
+    const intersect = (line, edge) => {
+      const direction = subtract(line.end, line.start);
+      const lengthSquared = dot(direction, direction);
+      if (edge.center) {
+        const delta = subtract(line.start, edge.center);
+        const middle = -dot(delta, direction) / lengthSquared;
+        const closest = offset(delta, direction, middle);
+        const difference = edge.radius ** 2 - dot(closest, closest);
+        const tolerance = edge.radius ** 2 * 1e-12;
+        if (difference < -tolerance) return;
+        const distance = difference <= tolerance ? 0 : Math.sqrt(difference / lengthSquared);
+        for (const t of [middle - distance, middle + distance]) {
+          const [x, y] = offset(delta, direction, t);
+          let angle = Math.atan2(y, x) - edge.angle;
+          if (angle < -epsilon) angle += 2 * Math.PI;
+          addIntersection(line, t, edge, angle / (Math.PI / 2));
+        }
+        return;
+      }
+      const other = subtract(edge.end, edge.start);
+      const difference = subtract(edge.start, line.start);
+      const determinant = cross(direction, other);
+      if (Math.abs(determinant) > epsilon) {
+        addIntersection(line, cross(difference, other) / determinant, edge, cross(difference, direction) / determinant);
+      } else if (Math.abs(cross(difference, direction)) < epsilon) {
+        const project = (point, start, direction) => dot(subtract(point, start), direction) / dot(direction, direction);
+        addIntersection(line, project(edge.start, line.start, direction), edge, 0);
+        addIntersection(line, project(edge.end, line.start, direction), edge, 1);
+        addIntersection(line, 0, edge, project(line.start, edge.start, other));
+        addIntersection(line, 1, edge, project(line.end, edge.start, other));
+      }
+    };
+    for (const group of bridgeEdges) {
+      for (const line of group) edges.forEach(edge => intersect(line, edge));
+      edges.push(...group);
+    }
+    const contains = ([x, y], boundary) => {
+      let inside = false;
+      for (const edge of boundary) {
+        const { start, end, center, radius } = edge;
+        if ((start[1] > y) === (end[1] > y)) continue;
+        const crossing = center
+          ? center[0] + Math.sign(start[0] + end[0] - 2 * center[0]) * Math.sqrt(Math.max(0, radius ** 2 - (y - center[1]) ** 2))
+          : start[0] + (end[0] - start[0]) * (y - start[1]) / (end[1] - start[1]);
+        if (crossing > x) inside = !inside;
+      }
+      return inside;
+    };
+    const inside = point => contains(point, baseEdges) || bridgeEdges.some(boundary => contains(point, boundary));
+    const outgoing = new Map();
+    const fragments = new Map();
+    // Keep only centerlines with filled space on one side and empty space on the other.
+    for (const edge of edges) {
+      const { cuts, center, radius } = edge;
+      cuts.sort((a, b) => a - b);
+      let from = 0;
+      for (const to of cuts) {
+        if (to - from <= epsilon) continue;
+        const a = at(edge, from), b = at(edge, to), middle = at(edge, (from + to) / 2);
+        from = to;
+        if (key(a) === key(b)) continue;
+        const [dx, dy] = subtract(b, a);
+        const normal = center ? subtract(middle, center) : [dy, -dx];
+        const probe = Math.min(1e-6, Math.hypot(...subtract(b, a)) / 20) / Math.hypot(...normal);
+        const outsideAlongNormal = !inside(offset(middle, normal, probe));
+        const outsideOpposite = !inside(offset(middle, normal, -probe));
+        if (outsideAlongNormal === outsideOpposite) continue;
+        const start = outsideAlongNormal ? a : b, end = outsideAlongNormal ? b : a;
+        const sweep = Number(outsideAlongNormal);
+        const id = `${key(start)};${key(end)};${center ? key(middle) : ""}`;
+        if (fragments.has(id)) {
+          if (edge.straight) Object.assign(fragments.get(id), { straightStart: true, straightEnd: true });
+          continue;
+        }
+        const fragment = { start, end, center, radius, sweep, straightStart: edge.straight, straightEnd: edge.straight };
+        fragments.set(id, fragment);
+        const startKey = key(start);
+        if (!outgoing.has(startKey)) outgoing.set(startKey, []);
+        outgoing.get(startKey).push(fragment);
+      }
+    }
+    const tangent = (edge, point) => {
+      if (!edge.center) return subtract(edge.end, edge.start);
+      const [x, y] = subtract(point, edge.center);
+      return edge.sweep ? [-y, x] : [y, -x];
+    };
+    const used = new Set();
+    const paths = [];
+    for (const first of fragments.values()) {
+      if (used.has(first)) continue;
+      const loop = [];
+      let current = first;
+      while (current && !used.has(current)) {
+        used.add(current);
+        loop.push(current);
+        if (key(current.end) === key(first.start)) break;
+        const incoming = tangent(current, current.end);
+        const turn = next => {
+          const direction = tangent(next, next.start);
+          return Math.atan2(cross(incoming, direction), dot(incoming, direction));
+        };
+        current = outgoing.get(key(current.end))?.filter(next => !used.has(next)).sort((a, b) => turn(b) - turn(a))[0];
+      }
+      if (key(loop.at(-1).end) !== key(first.start)) return null;
+      const isContinuation = (a, b) => {
+        if (a.center || b.center) return false;
+        const u = subtract(a.end, a.start), v = subtract(b.end, b.start);
+        return Math.abs(cross(u, v)) < epsilon && dot(u, v) > 0;
+      };
+      const merged = [];
+      for (const edge of loop) {
+        const previous = merged.at(-1);
+        if (previous && isContinuation(previous, edge)) {
+          previous.end = edge.end;
+          previous.straightEnd = edge.straightEnd;
+        } else merged.push({ ...edge });
+      }
+      if (merged.length > 1 && isContinuation(merged.at(-1), merged[0])) {
+        const last = merged.pop();
+        merged[0].start = last.start;
+        merged[0].straightStart = last.straightStart;
+      }
+      const corners = merged.map((edge, index) => {
+        const next = merged[(index + 1) % merged.length];
+        if (!edge.straightEnd || !next.straightStart) return null;
+        const u = subtract(edge.start, edge.end), v = subtract(next.end, next.start);
+        if (cross(u, v) <= epsilon) return null;
+        const before = Math.hypot(...u), after = Math.hypot(...v);
+        const cosine = Math.max(-1, Math.min(1, dot(u, v) / (before * after)));
+        const halfAngleTangent = Math.tan(Math.acos(cosine) / 2);
+        return { u, v, before, after, halfAngleTangent, trim: Math.min(radius / halfAngleTangent, before * 0.95, after * 0.95) };
+      });
+      const joins = corners.map((corner, index) => {
+        if (!corner) return null;
+        const previous = corners[(index + corners.length - 1) % corners.length], next = corners[(index + 1) % corners.length];
+        const trim = Math.min(corner.trim, corner.before * (previous ? 0.5 : 1), corner.after * (next ? 0.5 : 1));
+        const point = merged[index].end;
+        return {
+          start: offset(point, corner.u, trim / corner.before),
+          end: offset(point, corner.v, trim / corner.after),
+          radius: trim * corner.halfAngleTangent
+        };
+      });
+      const arc = (radius, sweep, end) => `A${radius} ${radius} 0 0 ${sweep} ${end.join(" ")}`;
+      paths.push(`M${(joins.at(-1)?.end ?? merged[0].start).join(" ")}` + merged.map((edge, index) => {
+        const join = joins[index];
+        if (join) return `L${join.start.join(" ")}` + arc(join.radius, 0, join.end);
+        return edge.center ? arc(edge.radius, edge.sweep, edge.end) : `L${edge.end.join(" ")}`;
+      }).join("") + "Z");
+    }
+    return paths.join("");
+  }
+
   function drawMoveOutline(board, svg, cells, selectedColor, idSuffix, sourceSquare = null) {
     if (!cells.length) {
       svg?.remove();
@@ -3965,18 +4160,19 @@
       for (let x = 0; x <= 8; x++) {
         for (let y = 0; y <= 8; y++) {
           if (!isGapFilled(x, y)) continue;
-          const shapeIndex = shapes.length;
           shapes.push(`<path d="M${x} ${y - round}A${round} ${round} 0 0 1 ${x + round} ${y}A${round} ${round} 0 0 1 ${x} ${y + round}A${round} ${round} 0 0 1 ${x - round} ${y}A${round} ${round} 0 0 1 ${x} ${y - round}Z"/>`);
           const corners = [
-            { row: y, col: x, path: `M${x} ${y + round}A${round} ${round} 0 0 1 ${x + round} ${y}` },
-            { row: y - 1, col: x, path: `M${x + round} ${y}A${round} ${round} 0 0 1 ${x} ${y - round}` },
-            { row: y, col: x - 1, path: `M${x - round} ${y}A${round} ${round} 0 0 1 ${x} ${y + round}` },
-            { row: y - 1, col: x - 1, path: `M${x} ${y - round}A${round} ${round} 0 0 1 ${x - round} ${y}` }
+            { row: y, col: x, segment: [x, y + round, x + round, y] },
+            { row: y - 1, col: x, segment: [x + round, y, x, y - round] },
+            { row: y, col: x - 1, segment: [x - round, y, x, y + round] },
+            { row: y - 1, col: x - 1, segment: [x, y - round, x - round, y] }
           ];
-          for (const { row, col, path } of corners) {
+          for (const { row, col, segment } of corners) {
             if (!has(row, col)) {
+              const [x1, y1, x2, y2] = segment;
+              const path = `M${x1} ${y1}A${round} ${round} 0 0 1 ${x2} ${y2}`;
               roundPaths.push(path);
-              gapOutlines.push({ key: `${x},${y}`, shapeIndex, path });
+              gapOutlines.push({ x, y, segment, path });
             }
           }
         }
@@ -3988,7 +4184,6 @@
     for (let x = 0; bevel && x <= 8; x++) {
       for (let y = 0; y <= 8; y++) {
         const filled = isGapFilled(x, y);
-        const shapeIndex = shapes.length;
         if (filled) {
           shapes.push([[x, y - bevel], [x + bevel, y], [x, y + bevel], [x - bevel, y]]);
         }
@@ -4001,14 +4196,13 @@
         for (const { row, col, segment } of chamfers) {
           if (has(row, col) !== filled) {
             segments.push(segment);
-            if (filled) gapOutlines.push({ key: `${x},${y}`, shapeIndex, segment });
+            if (filled) gapOutlines.push({ x, y, segment });
           }
         }
       }
     }
 
     const bridges = [];
-    const straightSegments = [];
     if (settings.moveOutlineStraightDiagonals) {
       const origin = idSuffix === "move"
         ? sourceSquare ?? [...board.querySelectorAll(":scope > square.selected")].map(square => getScreenSquare(square, board)).find(Boolean)
@@ -4017,10 +4211,7 @@
         .map(piece => getScreenSquare(piece, board)).filter(Boolean).map(({ row, col }) => `${row},${col}`));
       const addStraightSide = (start, end, source, target) => {
         const bridge = [start, end, [target.col + 0.5, target.row + 0.5], [source.col + 0.5, source.row + 0.5]];
-        bridges.push(`<polygon points="${bridge.map(point => point.join(",")).join(" ")}"/>`);
-        straightSegments.push({
-          start, end, bridge
-        });
+        bridges.push(bridge);
       };
       const inset = round ? round * (1 - Math.SQRT1_2) : bevel / 2;
       for (const { row, col } of cells) {
@@ -4062,17 +4253,30 @@
       ? (selectedColor === "w" ? settings.whitePieceColor : settings.blackPieceColor)
       : settings.moveOutlineColor;
     const id = `lfs-${idSuffix}-outline-${observedBoards.get(board)?.outlineId ?? -1}`;
-    const obsoleteCorners = gapOutlines.filter(({ key }) => replacedCorners.has(key));
-    const obsoletePaths = new Set(obsoleteCorners.map(({ path }) => path));
-    const obsoleteSegments = new Set(obsoleteCorners.map(({ segment }) => segment));
-    const obsoleteShapes = new Set(obsoleteCorners.map(({ shapeIndex }) => shapeIndex));
-    const d = roundPaths.filter(path => !obsoletePaths.has(path)).join("")
-      + segments.filter(segment => !obsoleteSegments.has(segment))
-        .filter(([x1, y1, x2, y2]) => x1 !== x2 || y1 !== y2)
-        .map(([x1, y1, x2, y2]) => `M${x1} ${y1}L${x2} ${y2}`).join("");
-    const basePolygons = shapes.map((shape, index) => obsoleteShapes.has(index) ? "" : Array.isArray(shape)
+    const linePath = ([x1, y1, x2, y2]) => x1 !== x2 || y1 !== y2 ? `M${x1} ${y1}L${x2} ${y2}` : "";
+    const basePath = roundPaths.join("") + segments.map(linePath).join("");
+    const replacedPaths = new Map();
+    for (const { x, y, path, segment } of gapOutlines) {
+      if (!replacedCorners.has(`${x},${y}`)) continue;
+      const [x1, y1, x2, y2] = segment;
+      // Replace the gap filler with the original field corners before adding the straight bridges.
+      const corners = [[x1, y1], [2 * x - x2, 2 * y - y2], [2 * x - x1, 2 * y - y1], [x2, y2]];
+      const replacement = corners.slice(1).map(([endX, endY], index) => {
+        const [startX, startY] = corners[index];
+        return round ? `M${startX} ${startY}A${round} ${round} 0 0 1 ${endX} ${endY}`
+          : linePath([startX, startY, endX, endY]);
+      }).join("");
+      replacedPaths.set(path ?? segment, replacement);
+    }
+    // The bridge polygons extend the field outline. Stroke their union so overlapping parts cannot erase a join.
+    const joinedPath = bridges.length ? getMoveOutlineUnion(
+      roundPaths.map(path => replacedPaths.get(path) ?? path).join("")
+        + segments.map(segment => replacedPaths.get(segment) ?? linePath(segment)).join(""),
+      bridges, round || diagonalRound
+    ) ?? getMoveOutlineUnion(basePath, [], 0) : null;
+    const glowShape = joinedPath ? `<path d="${joinedPath}"/>` : shapes.map(shape => Array.isArray(shape)
       ? `<polygon points="${shape.map(point => point.join(",")).join(" ")}"/>`
-      : shape);
+      : shape).join("");
     const lastMove = idSuffix.startsWith("last-move");
     const showGlow = !lastMove && settings.moveGlowOpacity > 0;
     const lineWidth = lastMove ? 8 * settings.lastMoveLineWidthPercent / 100 : settings.moveOutlineWidthPx;
@@ -4084,139 +4288,15 @@
       svg.setAttribute("viewBox", "0 0 8 8");
       svg.setAttribute("aria-hidden", "true");
     }
-    const mask = bridges.length ? ` mask="url(#${id}-straight)"` : "";
-    const maskFrame = '<rect x="-1" y="-1" width="10" height="10" fill="white"/>';
-    let outline = `<path d="${d}" ${line}${mask}/>`;
-    const fillets = [];
-    const cross = (a, b) => a[0] * b[1] - a[1] * b[0];
-    const subtract = (a, b) => [a[0] - b[0], a[1] - b[1]];
-    const insideBridge = (point, polygon) => {
-      const sides = polygon.map((a, index) => cross(subtract(polygon[(index + 1) % polygon.length], a), subtract(point, a)))
-        .filter((_, index) => Math.hypot(...subtract(polygon[(index + 1) % polygon.length], polygon[index])) > 1e-8);
-      return sides.every(value => value > 1e-8) || sides.every(value => value < -1e-8);
-    };
-    const insideCells = ([x, y]) => cells.some(({ row, col }) => {
-      if (x <= col + 1e-8 || x >= col + 1 - 1e-8 || y <= row + 1e-8 || y >= row + 1 - 1e-8) return false;
-      if (!round) return !bevel || [[col, row], [col + 1, row], [col + 1, row + 1], [col, row + 1]]
-        .every(([cx, cy]) => Math.abs(x - cx) + Math.abs(y - cy) > bevel + 1e-8);
-      const top = !has(row - 1, col), right = !has(row, col + 1);
-      const bottom = !has(row + 1, col), left = !has(row, col - 1);
-      for (const [cx, cy, rounded] of [[col, row, top && left], [col + 1, row, top && right],
-        [col + 1, row + 1, bottom && right], [col, row + 1, bottom && left]]) {
-        if (!rounded && !isGapFilled(cx, cy)) continue;
-        const dx = Math.abs(x - cx), dy = Math.abs(y - cy);
-        if (dx < round && dy < round && Math.hypot(round - dx, round - dy) >= round - 1e-8) return false;
-      }
-      return true;
-    });
-    const inside = point => insideCells(point) || straightSegments.some(({ bridge }) => insideBridge(point, bridge));
-    const junctionRadius = round || diagonalRound;
-    if (straightSegments.length) {
-      // Round exposed concave intersections, using collinear neighbors to fit the tangents.
-      const extent = (point, direction) => {
-        const intervals = straightSegments.filter(({ start, end }) =>
-          Math.abs(cross(subtract(start, point), direction)) < 1e-7 && Math.abs(cross(subtract(end, point), direction)) < 1e-7)
-          .map(({ start, end }) => [start, end].map(p => (p[0] - point[0]) * direction[0] + (p[1] - point[1]) * direction[1]).sort((a, b) => a - b))
-          .sort((a, b) => a[0] - b[0]);
-        let length = 0;
-        for (const [from, to] of intervals) if (from <= length + 1e-7 && to > length) length = to;
-        return length;
-      };
-      const visited = new Set();
-      for (let i = 0; i < straightSegments.length; i++) for (let j = i + 1; j < straightSegments.length; j++) {
-        const a = straightSegments[i], b = straightSegments[j];
-        const da = subtract(a.end, a.start), db = subtract(b.end, b.start), determinant = cross(da, db);
-        if (Math.abs(determinant) < 1e-8) continue;
-        const delta = subtract(b.start, a.start);
-        const t = cross(delta, db) / determinant, s = cross(delta, da) / determinant;
-        if (t < -1e-7 || t > 1 + 1e-7 || s < -1e-7 || s > 1 + 1e-7) continue;
-        const point = [a.start[0] + t * da[0], a.start[1] + t * da[1]];
-        const key = point.map(value => value.toFixed(7)).join(",");
-        if (visited.has(key)) continue;
-        const directions = [da, db].map(vector => {
-          const length = Math.hypot(...vector);
-          const unit = vector.map(value => value / length);
-          return [unit, unit.map(value => -value)].find(direction => extent(point, direction) > 1e-6
-            && !inside(point.map((value, axis) => value + direction[axis] * 1e-5)));
-        });
-        if (directions.some(direction => !direction)) continue;
-        const [u, v] = directions;
-        const cosine = Math.max(-1, Math.min(1, u[0] * v[0] + u[1] * v[1]));
-        const halfAngle = Math.acos(cosine) / 2;
-        if (halfAngle < 1e-5 || halfAngle >= Math.PI / 2 - 1e-5) continue;
-        const bisector = [u[0] + v[0], u[1] + v[1]], length = Math.hypot(...bisector);
-        if (inside(point.map((value, axis) => value + bisector[axis] / length * 1e-5))) continue;
-        const trim = Math.min(junctionRadius / Math.tan(halfAngle), extent(point, u) * 0.95, extent(point, v) * 0.95);
-        const radius = trim * Math.tan(halfAngle);
-        const start = point.map((value, axis) => value + u[axis] * trim);
-        const end = point.map((value, axis) => value + v[axis] * trim);
-        const sweep = cross(u, v) > 0 ? 0 : 1;
-        const arc = `M${start.join(" ")}A${radius} ${radius} 0 0 ${sweep} ${end.join(" ")}`;
-        const patch = `M${start.join(" ")}L${point.join(" ")}L${end.join(" ")}A${radius} ${radius} 0 0 ${1 - sweep} ${start.join(" ")}Z`;
-        fillets.push({ start, end, point, arc, patch, legs: `M${start.join(" ")}L${point.join(" ")}L${end.join(" ")}` });
-        visited.add(key);
-      }
-    }
-    const filletShapes = fillets.map(({ patch }) => `<path d="${patch}"/>`).join("");
-    if (fillets.length) outline = `<g mask="url(#${id}-fillets)">${outline}</g>`
-      + fillets.map(({ arc }) => `<path d="${arc}" ${line}/>`).join("");
-    // Clip centerlines, not their strokes, so tangent joins retain the complete line width.
-    outline += straightSegments.map(({ start, end }, index) => {
-      const direction = subtract(end, start), squaredLength = direction[0] ** 2 + direction[1] ** 2;
-      const cuts = [0, 1];
-      const project = point => ((point[0] - start[0]) * direction[0] + (point[1] - start[1]) * direction[1]) / squaredLength;
-      const intersect = (a, b) => {
-        const edge = subtract(b, a), determinant = cross(direction, edge);
-        if (Math.abs(determinant) < 1e-8) return;
-        const delta = subtract(a, start), t = cross(delta, edge) / determinant, s = cross(delta, direction) / determinant;
-        if (s >= -1e-8 && s <= 1 + 1e-8) cuts.push(t);
-      };
-      cells.forEach(({ row, col }, cellIndex) => {
-        const polygon = round ? [[col, row], [col + 1, row], [col + 1, row + 1], [col, row + 1]] : shapes[cellIndex];
-        polygon.forEach((point, i) => intersect(point, polygon[(i + 1) % polygon.length]));
-        if (!round) return;
-        for (const center of [[col + round, row + round], [col + 1 - round, row + round],
-          [col + 1 - round, row + 1 - round], [col + round, row + 1 - round]]) {
-          const delta = subtract(start, center), b = 2 * (delta[0] * direction[0] + delta[1] * direction[1]);
-          const c = delta[0] ** 2 + delta[1] ** 2 - round ** 2, discriminant = b * b - 4 * squaredLength * c;
-          if (discriminant >= 0) cuts.push((-b - Math.sqrt(discriminant)) / (2 * squaredLength), (-b + Math.sqrt(discriminant)) / (2 * squaredLength));
-        }
-      });
-      straightSegments.forEach(({ bridge }, otherIndex) => {
-        if (index !== otherIndex) bridge.forEach((point, i) => intersect(point, bridge[(i + 1) % bridge.length]));
-      });
-      const legs = fillets.flatMap(fillet => [[fillet.start, fillet.point], [fillet.point, fillet.end]])
-        .filter(([a, b]) => Math.abs(cross(subtract(a, start), direction)) < 1e-7
-          && Math.abs(cross(subtract(b, start), direction)) < 1e-7)
-        .map(([a, b]) => [project(a), project(b)].sort((a, b) => a - b));
-      legs.forEach(interval => cuts.push(...interval));
-      const sorted = cuts.filter(t => t >= 0 && t <= 1).map(t => t < 1e-8 ? 0 : t > 1 - 1e-8 ? 1 : t).sort((a, b) => a - b)
-        .filter((t, i, values) => !i || t - values[i - 1] > 1e-8);
-      const at = t => t === 0 ? start : t === 1 ? end : start.map((value, axis) => value + t * direction[axis]);
-      const normal = [-direction[1], direction[0]].map(value => value / Math.sqrt(squaredLength) * 1e-6);
-      const visible = [];
-      for (let i = 1; i < sorted.length; i++) {
-        const from = sorted[i - 1], to = sorted[i], t = (from + to) / 2, point = at(t);
-        if (insideCells(point) || straightSegments.some(({ bridge }, otherIndex) => index !== otherIndex && insideBridge(point, bridge))
-          || (inside(point.map((value, axis) => value + normal[axis])) && inside(point.map((value, axis) => value - normal[axis])))
-          || legs.some(([a, b]) => t > a - 1e-8 && t < b + 1e-8)) continue;
-        if (visible.length && Math.abs(visible[visible.length - 1][1] - from) < 1e-8) visible[visible.length - 1][1] = to;
-        else visible.push([from, to]);
-      }
-      const path = visible.map(([a, b]) => `M${at(a).join(" ")}L${at(b).join(" ")}`).join("");
-      return path ? `<path d="${path}" ${line} data-lfs-outline-side="${index}"/>` : "";
-    }).join("");
+    const outline = `<path d="${joinedPath || basePath}" ${line}/>`;
     const glowDefinitions = showGlow
-      ? `<clipPath id="${id}">${basePolygons.join("")}${bridges.join("")}${filletShapes}</clipPath>`
+      ? `<clipPath id="${id}">${glowShape}</clipPath>`
         + `<filter id="${id}-glow" filterUnits="userSpaceOnUse" x="-1" y="-1" width="10" height="10"><feGaussianBlur stdDeviation="${Math.max(settings.moveGlowRadiusPercent / 100, 0.001)}"/></filter>`
       : "";
     const glow = showGlow
       ? `<g clip-path="url(#${id})" opacity="${settings.moveGlowOpacity / 100}"><g filter="url(#${id}-glow)">${outline}</g></g>`
       : "";
-    svg.innerHTML = `<defs>${glowDefinitions}`
-      + (bridges.length ? `<mask id="${id}-straight" maskUnits="userSpaceOnUse" x="-1" y="-1" width="10" height="10">${maskFrame}<g fill="black">${bridges.join("")}</g></mask>` : "")
-      + (fillets.length ? `<mask id="${id}-fillets" maskUnits="userSpaceOnUse" x="-1" y="-1" width="10" height="10">${maskFrame}<g fill="black">${filletShapes}</g><g fill="none" stroke="black" stroke-width="${lineWidth * 2 + (lastMove ? 0.032 : 2)}" stroke-linecap="butt">${fillets.map(({ legs }) => `<path d="${legs}"${vectorEffect}/>`).join("")}</g></mask>` : "")
-      + "</defs>"
+    svg.innerHTML = `<defs>${glowDefinitions}</defs>`
       + (lastMove ? `<g opacity="${settings.lastMoveLineOpacityPercent / 100}">${outline}</g>` : glow + outline);
     if (lastMove) svg.classList?.add("lfs-last-move-outline");
     return svg;

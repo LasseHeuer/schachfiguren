@@ -229,6 +229,7 @@
   let zenPuzzleOutline;
   let zenPuzzleOutlinePath;
   let zenClockSources = { top: null, bottom: null };
+  let zenClockGame;
   let analysisClocks = null;
   const zenClockMaxTimes = new Map();
   const zenClockProgress = new Map();
@@ -616,16 +617,11 @@
       zenBoard.style.getPropertyValue("--lfs-zen-offset-x"),
       zenBoard.style.getPropertyValue("--lfs-zen-offset-y")
     ] : null;
-    // Lichess is an SPA: the content script (and its Maps) survive navigation
-    // to the next game. Clock maxima/progress and the zen offset belong to
-    // one game only; keeping them lets timeline length and board centering
-    // drift from game to game.
+    // The zen offset belongs to the current page; replacing its board can retain it.
     const currentPath = globalThis.location?.pathname ?? "";
     const newGamePage = zenBoard && currentPath !== lastLayoutPath;
     if (currentPath !== lastLayoutPath) lastLayoutPath = currentPath;
     if (newGamePage) {
-      zenClockMaxTimes.clear();
-      zenClockProgress.clear();
       globalThis.sessionStorage?.removeItem(zenOffsetStorageKey);
       clearZenOffset(zenBoard);
     }
@@ -1013,7 +1009,7 @@
   const clockFaceCache = new WeakMap();
   function getClockFace(clock) {
     const cached = clockFaceCache.get(clock);
-    if (cached?.isConnected) return cached;
+    if (cached && clock.contains(cached)) return cached;
     const face = clock.matches(".clock") ? clock : clock.querySelector(".clock") ?? clock;
     clockFaceCache.set(clock, face);
     return face;
@@ -1187,7 +1183,8 @@
       const rect = element.getBoundingClientRect();
       return rect.width > 0 && rect.height > 0;
     };
-    let clocks = [...root.querySelectorAll(".rclock")].filter(visible);
+    const clockSelector = root.matches(".mini-game") ? ".mini-game__clock" : ".rclock";
+    let clocks = [...root.querySelectorAll(clockSelector)].filter(visible);
     if (!clocks.length) clocks = [...root.querySelectorAll(".clock")].filter(visible);
     return clocks;
   }
@@ -1320,12 +1317,25 @@
   }
 
   function syncZenClockOverlayForBoard() {
-    const board = zenBoard?.querySelector("cg-board");
+    const board = zenBoard?.isConnected ? zenBoard.querySelector("cg-board") : null;
     const boardRect = board?.getBoundingClientRect();
-    const root = zenBoard?.closest(".round__app, .analyse__board, .analyse, .bot-game, .puzzle, .study__main, .study, main")
+    const miniGame = board?.closest(".mini-game");
+    if (board) {
+      // Featured games and live previews can change games on the same URL.
+      const gameId = miniGame?.getAttribute("data-live")
+        || miniGame?.pathname?.match(/^\/(?:game\/)?([a-z0-9]{8})(?:\/|$)/i)?.[1]
+        || (miniGame && miniGame === zenClockGame?.miniGame ? zenClockGame.gameId : null);
+      const gameKey = gameId || miniGame || globalThis.location?.pathname;
+      if (gameKey !== zenClockGame?.key) {
+        zenClockMaxTimes.clear();
+        zenClockProgress.clear();
+      }
+      zenClockGame = { key: gameKey, miniGame, gameId };
+    }
+    const root = miniGame ?? zenBoard?.closest(".round__app, .analyse__board, .analyse, .bot-game, .puzzle, .study__main, .study, main")
       ?? zenBoard?.parentElement;
     const isAnalysis = Boolean(zenBoard?.closest(".analyse"));
-    return syncZenClockOverlay(isAnalysis ? [] : root ? visibleClocks(root) : [], boardRect, isAnalysis ? analysisClocks : null);
+    return syncZenClockOverlay(board && root && !isAnalysis ? visibleClocks(root) : [], boardRect, isAnalysis ? analysisClocks : null);
   }
 
   function scheduleZenClockUpdate() {
@@ -2424,7 +2434,13 @@
 
   new MutationObserver(records => {
     const targetElement = record => record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement;
-    const isZenClockMutation = record => Boolean(targetElement(record)?.closest(".rclock, .clock"));
+    const isZenClockMutation = record => {
+      const target = targetElement(record);
+      if (record.attributeName === "data-live" || record.attributeName === "href") {
+        return Boolean(target?.matches(".mini-game") && (target === zenClockGame?.miniGame || target.contains(zenBoard)));
+      }
+      return Boolean(target?.closest(".rclock, .clock, .mini-game__clock"));
+    };
     const isZenMaterialMutation = record => Boolean(targetElement(record)?.closest(".material"));
     const isZenOverlayMutation = record => {
       const target = targetElement(record);
@@ -2447,7 +2463,7 @@
       const classMutation = record.type === "attributes" && record.attributeName === "class";
       const target = targetElement(record);
       if ((record.type === "childList" || classMutation) && target?.closest("[data-lfs-normal-moves]")) return false;
-      const layoutClassTarget = target?.matches(".puzzle, .analyse, .round__app, .round__app__table, .round__side, .bot-game, .study__main, main, .puzzle__board, .analyse__board, .bot-game__board, .study__board, .main-board, .cg-wrap")
+      const layoutClassTarget = target?.matches(".puzzle, .analyse, .round__app, .round__app__table, .round__side, .bot-game, .study__main, .mini-game, main, .puzzle__board, .analyse__board, .bot-game__board, .study__board, .main-board, .cg-wrap")
         || target?.parentElement?.matches(".round__app");
       if (!changedNodes.length && (!classMutation || !layoutClassTarget)) return false;
       if ((changedNodes.length && changedNodes.every(isTransientOverlayNode)) || isInsideTransientOverlay(target)) return false;
@@ -2456,7 +2472,7 @@
       // The board resize observer handles size changes caused by engine output.
       if (zenResizeObserver && target?.closest(".pv_box")
         && !changedNodes.some(node => containsMatchingElement(node, boardMountSelector))) return false;
-      const isBoardLayout = Boolean(target?.closest(".puzzle, .analyse, .round__app, .bot-game, .study__main, main"))
+      const isBoardLayout = Boolean(target?.closest(".puzzle, .analyse, .round__app, .bot-game, .study__main, .mini-game, main"))
         || changedNodes.some(node => containsMatchingElement(node, boardMountSelector));
       return isBoardLayout && (!zenMode || !isZenClockMutation(record) && !isZenMaterialMutation(record) && !isZenOverlayMutation(record));
     });
@@ -2490,6 +2506,6 @@
         }
       }
     }
-  }).observe(document, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class"] });
+  }).observe(document, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "data-live", "href"] });
 })();
 });
