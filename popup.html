@@ -118,6 +118,8 @@
         </div>
         <div class="switch-list">
           <label class="switch-setting"><span>Letzten Zug markieren</span><input type="checkbox" data-setting="markLastMove" role="switch"></label>
+          <label class="range-setting"><span>Letzter Zug – Linienstärke</span><output data-value-for="lastMoveLineWidthPercent"></output><input type="range" min="0.05" max="2" step="0.05" data-setting="lastMoveLineWidthPercent"></label>
+          <label class="range-setting"><span>Letzter Zug – Deckkraft</span><output data-value-for="lastMoveLineOpacityPercent"></output><input type="range" min="0" max="100" step="1" data-setting="lastMoveLineOpacityPercent"></label>
           <label class="switch-setting" data-depends-on="moveIndicatorMode=dots"><span>Quadratische Dots</span><input type="checkbox" data-setting="squareMoveDots" role="switch"></label>
           <label class="switch-setting" data-depends-on="moveIndicatorMode=dots"><span>Bewegungsdots in Spielerfarbe</span><input type="checkbox" data-setting="moveDotsPlayerColor" role="switch"></label>
         </div>

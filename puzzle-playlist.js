@@ -855,7 +855,6 @@
         flag.dataset.icon = "\ue040";
         resignButton.append(flag);
         resignButton.onclick = () => {
-          resignButton.hidden = true;
           const confirmation = document.createElement("div");
           confirmation.className = "act-confirm";
           const confirm = iconButton("Aufgeben bestätigen", "\ue040", "resign");
@@ -864,13 +863,12 @@
           cancel.classList.add("no");
           cancel.onclick = () => {
             icons.classList.remove("confirm");
-            confirmation.remove();
-            resignButton.hidden = false;
+            confirmation.replaceWith(resignButton);
             resignButton.focus();
           };
           confirmation.append(confirm, cancel);
           icons.classList.add("confirm");
-          icons.insertBefore(confirmation, resignButton);
+          resignButton.replaceWith(confirmation);
           confirm.focus();
         };
         icons.append(resignButton);

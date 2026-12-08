@@ -34,6 +34,12 @@
       "js": ["colors.js", "graph.js", "move-animation-main.js", "sounds-main.js", "move-preview-main.js", "blunder-training-main.js", "auto-thank-message-main.js"],
       "run_at": "document_start",
       "world": "MAIN"
+    },
+    {
+      "matches": ["https://lichess.org/games*"],
+      "js": ["current-games-main.js"],
+      "run_at": "document_idle",
+      "world": "MAIN"
     }
   ],
   "web_accessible_resources": [

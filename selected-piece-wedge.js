@@ -22,6 +22,7 @@
   const moveDestinationPreviewCache = new WeakMap();
   const positionAnalysisCache = new Map();
   const maxPositionAnalysisCacheSize = 128;
+  const maxAnimatedHatchBoards = 4;
   let settings = null;
   let pinnedPieceOutlineFilters = null;
   let pointerOverBoard = null;
@@ -29,6 +30,9 @@
   let documentObserver = null;
   let hatchAnimationFrame = 0;
   let hatchAnimationLastFrameTime = null;
+  let hatchPreviousFrameTime = null;
+  let hatchSlowFrames = 0;
+  let hatchRetryTimer = 0;
   let hatchScrollLastTime = null;
   let hatchScrollDistance = 0;
   let hatchVisibilityObserver = null;
@@ -38,13 +42,15 @@
   let defenseHighlightMaskId = 0;
   let pinnedPiecePreviewFilterId = 0;
   let settingsRevision = 0;
+  let outlineBoardId = 0;
 
 
   function scheduleRender(board) {
     const entry = observedBoards.get(board);
-    if (!entry || entry.frame) return;
+    if (!entry || entry.frame || (entry.isMiniGame && !entry.isVisible)) return;
     entry.frame = requestAnimationFrame(() => {
       entry.frame = 0;
+      if (entry.isMiniGame && !entry.isVisible) return;
       renderBoard(board, entry);
     });
   }
@@ -55,7 +61,6 @@
       hatchScrollDistance += Math.max(0, timestamp - hatchScrollLastTime) * settings.threatCenterHatchSpeed / 1000;
     }
     hatchScrollLastTime = timestamp;
-    return hatchScrollDistance;
   }
 
   function hatchPatternTransform(angle, spacing, distance = hatchScrollDistance) {
@@ -72,6 +77,7 @@
         const isVisible = observation.isIntersecting && observation.intersectionRatio > 0;
         if (entry && entry.isVisible !== isVisible) {
           entry.isVisible = isVisible;
+          if (isVisible && entry.isMiniGame) scheduleRender(observation.target);
           visibilityChanged = true;
         }
       }
@@ -83,6 +89,17 @@
   function animateHatchPatterns(timestamp) {
     hatchAnimationFrame = 0;
     if (document.hidden) return;
+    hatchSlowFrames = hatchPreviousFrameTime !== null && timestamp - hatchPreviousFrameTime > 50
+      ? hatchSlowFrames + 1 : 0;
+    hatchPreviousFrameTime = timestamp;
+    if (hatchSlowFrames >= 3) {
+      hatchScrollLastTime = null;
+      hatchRetryTimer = setTimeout(() => {
+        hatchRetryTimer = 0;
+        syncHatchAnimation();
+      }, 2000);
+      return;
+    }
     if (hatchAnimationLastFrameTime !== null && timestamp - hatchAnimationLastFrameTime < 1000 / 30) {
       hatchAnimationFrame = requestAnimationFrame(animateHatchPatterns);
       return;
@@ -104,18 +121,22 @@
   }
 
   function syncHatchAnimation() {
-    const hasPatterns = [...observedBoards.values()].some(entry => entry.isVisible && entry.hatchPatterns.length);
-    if (settings?.threatCenterHatchSpeed > 0 && hasPatterns) {
-      if (!hatchAnimationFrame) {
+    const visibleBoards = [...observedBoards.values()].filter(entry => entry.isVisible);
+    const canAnimate = !document.hidden && visibleBoards.length <= maxAnimatedHatchBoards
+      && visibleBoards.some(entry => entry.hatchPatterns.length);
+    if (settings?.threatCenterHatchSpeed > 0 && canAnimate) {
+      if (!hatchAnimationFrame && !hatchRetryTimer) {
         hatchScrollLastTime = null;
         hatchAnimationLastFrameTime = null;
+        hatchPreviousFrameTime = null;
+        hatchSlowFrames = 0;
         advanceHatchScroll();
         hatchAnimationFrame = requestAnimationFrame(animateHatchPatterns);
       }
     } else if (hatchAnimationFrame) {
       cancelAnimationFrame(hatchAnimationFrame);
       hatchAnimationFrame = 0;
-      advanceHatchScroll();
+      hatchScrollLastTime = null;
     }
   }
 
@@ -126,6 +147,7 @@
       cancelAnimationFrame(hatchAnimationFrame);
       hatchAnimationFrame = 0;
       hatchAnimationLastFrameTime = null;
+      hatchScrollLastTime = null;
     }
   });
   document.addEventListener("lfs-pv-animation-position", event => {
@@ -3881,11 +3903,16 @@
       return null;
     }
 
-    const set = new Set(cells.map(({ row, col }) => `${row},${col}`));
-    const has = (row, col) => set.has(`${row},${col}`);
+    const uniqueCells = new Map(cells.map(cell => [`${cell.row},${cell.col}`, cell]));
+    cells = [...uniqueCells.values()];
+    const has = (row, col) => uniqueCells.has(`${row},${col}`);
     const pointCount = (x, y) => [has(y - 1, x - 1), has(y - 1, x), has(y, x - 1), has(y, x)].filter(Boolean).length;
-    const round = settings.boardBevelEnabled && settings.boardFieldShape === "round" ? settings.boardRoundPercent / 200 : 0;
     const bevel = settings.boardBevelEnabled && settings.boardFieldShape === "bevel" ? settings.boardBevelPercent / 200 : 0;
+    const diagonalRound = 0.12;
+    const hasDiagonal = settings.moveOutlineStraightDiagonals
+      && cells.some(({ row, col }) => has(row + 1, col + 1) || has(row + 1, col - 1));
+    const fieldRound = settings.boardBevelEnabled && settings.boardFieldShape === "round" ? settings.boardRoundPercent / 200 : 0;
+    const round = fieldRound || (hasDiagonal && !bevel ? diagonalRound : 0);
     const isGapFilled = (x, y) => {
       const count = pointCount(x, y);
       return count >= 3 || (count === 2 && ((has(y - 1, x - 1) && has(y, x)) || (has(y - 1, x) && has(y, x - 1))));
@@ -3916,13 +3943,13 @@
         const bottomLeft = bl ? `A${bl} ${bl} 0 0 1 ${x0} ${y1 - bl}` : `L${x0} ${y1}`;
         const topLeft = tl ? `A${tl} ${tl} 0 0 1 ${x0 + tl} ${y0}` : `L${x0} ${y0}`;
         shapes.push(`<path d="M${x0 + tl} ${y0}H${x1 - tr}${topRight}V${y1 - br}${bottomRight}H${x0 + bl}${bottomLeft}V${y0 + tl}${topLeft}Z"/>`);
-        if (top) roundPaths.push(`M${x0 + tl} ${y0}H${x1 - tr}`);
+        if (top && tl + tr < 1) roundPaths.push(`M${x0 + tl} ${y0}H${x1 - tr}`);
         if (tr && !isGapFilled(x1, y0)) roundPaths.push(`M${x1 - tr} ${y0}${topRight}`);
-        if (right) roundPaths.push(`M${x1} ${y0 + tr}V${y1 - br}`);
+        if (right && tr + br < 1) roundPaths.push(`M${x1} ${y0 + tr}V${y1 - br}`);
         if (br && !isGapFilled(x1, y1)) roundPaths.push(`M${x1} ${y1 - br}${bottomRight}`);
-        if (bottom) roundPaths.push(`M${x1 - br} ${y1}H${x0 + bl}`);
+        if (bottom && br + bl < 1) roundPaths.push(`M${x1 - br} ${y1}H${x0 + bl}`);
         if (bl && !isGapFilled(x0, y1)) roundPaths.push(`M${x0 + bl} ${y1}${bottomLeft}`);
-        if (left) roundPaths.push(`M${x0} ${y1 - bl}V${y0 + tl}`);
+        if (left && bl + tl < 1) roundPaths.push(`M${x0} ${y1 - bl}V${y0 + tl}`);
         if (tl && !isGapFilled(x0, y0)) roundPaths.push(`M${x0} ${y0 + tl}${topLeft}`);
         continue;
       }
@@ -4033,19 +4060,23 @@
     const color = selectedColor
       ? (selectedColor === "w" ? settings.whitePieceColor : settings.blackPieceColor)
       : settings.moveOutlineColor;
-    const id = `lfs-${idSuffix}-outline-${[...observedBoards.keys()].indexOf(board)}`;
+    const id = `lfs-${idSuffix}-outline-${observedBoards.get(board)?.outlineId ?? -1}`;
     const obsoleteCorners = gapOutlines.filter(({ key }) => replacedCorners.has(key));
     const obsoletePaths = new Set(obsoleteCorners.map(({ path }) => path));
     const obsoleteSegments = new Set(obsoleteCorners.map(({ segment }) => segment));
     const obsoleteShapes = new Set(obsoleteCorners.map(({ shapeIndex }) => shapeIndex));
     const d = roundPaths.filter(path => !obsoletePaths.has(path)).join("")
-      + segments.filter(segment => !obsoleteSegments.has(segment)).map(([x1, y1, x2, y2]) => `M${x1} ${y1}L${x2} ${y2}`).join("");
+      + segments.filter(segment => !obsoleteSegments.has(segment))
+        .filter(([x1, y1, x2, y2]) => x1 !== x2 || y1 !== y2)
+        .map(([x1, y1, x2, y2]) => `M${x1} ${y1}L${x2} ${y2}`).join("");
     const basePolygons = shapes.map((shape, index) => obsoleteShapes.has(index) ? "" : Array.isArray(shape)
       ? `<polygon points="${shape.map(point => point.join(",")).join(" ")}"/>`
       : shape);
-    const clipPolygons = basePolygons.join("") + bridges.join("");
-    const blur = Math.max(settings.moveGlowRadiusPercent / 100, 0.001);
-    const line = `fill="none" stroke="${color}" stroke-width="${settings.moveOutlineWidthPx}" stroke-linecap="round" vector-effect="non-scaling-stroke"`;
+    const lastMove = idSuffix.startsWith("last-move");
+    const showGlow = !lastMove && settings.moveGlowOpacity > 0;
+    const lineWidth = lastMove ? 8 * settings.lastMoveLineWidthPercent / 100 : settings.moveOutlineWidthPx;
+    const vectorEffect = lastMove ? "" : ' vector-effect="non-scaling-stroke"';
+    const line = `fill="none" stroke="${color}" stroke-width="${lineWidth}" stroke-linecap="round" stroke-linejoin="round"${vectorEffect}`;
 
     if (!svg) {
       svg = document.createElementNS(svgNamespace, "svg");
@@ -4078,7 +4109,8 @@
       return true;
     });
     const inside = point => insideCells(point) || straightSegments.some(({ bridge }) => insideBridge(point, bridge));
-    if (round && straightSegments.length) {
+    const junctionRadius = round || diagonalRound;
+    if (straightSegments.length) {
       // Round exposed concave intersections, using collinear neighbors to fit the tangents.
       const extent = (point, direction) => {
         const intervals = straightSegments.filter(({ start, end }) =>
@@ -4113,7 +4145,7 @@
         if (halfAngle < 1e-5 || halfAngle >= Math.PI / 2 - 1e-5) continue;
         const bisector = [u[0] + v[0], u[1] + v[1]], length = Math.hypot(...bisector);
         if (inside(point.map((value, axis) => value + bisector[axis] / length * 1e-5))) continue;
-        const trim = Math.min(round / Math.tan(halfAngle), extent(point, u) * 0.95, extent(point, v) * 0.95);
+        const trim = Math.min(junctionRadius / Math.tan(halfAngle), extent(point, u) * 0.95, extent(point, v) * 0.95);
         const radius = trim * Math.tan(halfAngle);
         const start = point.map((value, axis) => value + u[axis] * trim);
         const end = point.map((value, axis) => value + v[axis] * trim);
@@ -4173,13 +4205,19 @@
       const path = visible.map(([a, b]) => `M${at(a).join(" ")}L${at(b).join(" ")}`).join("");
       return path ? `<path d="${path}" ${line} data-lfs-outline-side="${index}"/>` : "";
     }).join("");
-    svg.innerHTML = `<defs><clipPath id="${id}">${clipPolygons}${filletShapes}</clipPath>`
+    const glowDefinitions = showGlow
+      ? `<clipPath id="${id}">${basePolygons.join("")}${bridges.join("")}${filletShapes}</clipPath>`
+        + `<filter id="${id}-glow" filterUnits="userSpaceOnUse" x="-1" y="-1" width="10" height="10"><feGaussianBlur stdDeviation="${Math.max(settings.moveGlowRadiusPercent / 100, 0.001)}"/></filter>`
+      : "";
+    const glow = showGlow
+      ? `<g clip-path="url(#${id})" opacity="${settings.moveGlowOpacity / 100}"><g filter="url(#${id}-glow)">${outline}</g></g>`
+      : "";
+    svg.innerHTML = `<defs>${glowDefinitions}`
       + (bridges.length ? `<mask id="${id}-straight" maskUnits="userSpaceOnUse" x="-1" y="-1" width="10" height="10">${maskFrame}<g fill="black">${bridges.join("")}</g></mask>` : "")
-      + (fillets.length ? `<mask id="${id}-fillets" maskUnits="userSpaceOnUse" x="-1" y="-1" width="10" height="10">${maskFrame}<g fill="black">${filletShapes}</g><g fill="none" stroke="black" stroke-width="${settings.moveOutlineWidthPx * 2 + 2}" stroke-linecap="butt">${fillets.map(({ legs }) => `<path d="${legs}" vector-effect="non-scaling-stroke"/>`).join("")}</g></mask>` : "")
-      + `<filter id="${id}-glow" filterUnits="userSpaceOnUse" x="-1" y="-1" width="10" height="10"><feGaussianBlur stdDeviation="${blur}"/></filter></defs>`
-      + `<g clip-path="url(#${id})" opacity="${settings.moveGlowOpacity / 100}"><g filter="url(#${id}-glow)">${outline}</g></g>`
-      + outline;
-    if (idSuffix.startsWith("last-move")) svg.classList?.add("lfs-last-move-outline");
+      + (fillets.length ? `<mask id="${id}-fillets" maskUnits="userSpaceOnUse" x="-1" y="-1" width="10" height="10">${maskFrame}<g fill="black">${filletShapes}</g><g fill="none" stroke="black" stroke-width="${lineWidth * 2 + (lastMove ? 0.032 : 2)}" stroke-linecap="butt">${fillets.map(({ legs }) => `<path d="${legs}"${vectorEffect}/>`).join("")}</g></mask>` : "")
+      + "</defs>"
+      + (lastMove ? `<g opacity="${settings.lastMoveLineOpacityPercent / 100}">${outline}</g>` : glow + outline);
+    if (lastMove) svg.classList?.add("lfs-last-move-outline");
     return svg;
   }
 
@@ -4658,7 +4696,7 @@
     const defs = document.createElementNS(svgNamespace, "defs");
     const outlines = [];
     const hatchPatterns = [];
-    const scrollDistance = advanceHatchScroll();
+    const scrollDistance = hatchScrollDistance;
     for (const [index, { target, color, piece }] of centerOutlines.entries()) {
       const pieceUrl = getPieceAssetUrl(piece.color, piece.type);
       const pieceColor = color === "w" ? settings.whitePieceColor : settings.blackPieceColor;
@@ -4757,6 +4795,7 @@
   function observeBoard(board) {
     if (observedBoards.has(board)) return;
     const entry = {
+      outlineId: ++outlineBoardId,
       svg: null,
       arcSvg: null,
       centerSvg: null,
@@ -4784,6 +4823,7 @@
       frame: 0,
       figureBlends: new Map(),
       hatchPatterns: [],
+      isMiniGame: Boolean(board.closest(".mini-game")),
       isVisible: !getHatchVisibilityObserver()
     };
     observedBoards.set(board, entry);
@@ -4893,7 +4933,7 @@
       renderBoard(board, entry);
     },
     update(nextSettings) {
-      advanceHatchScroll();
+      if (hatchAnimationFrame) advanceHatchScroll();
       settings = nextSettings;
       settingsRevision++;
       updatePinnedPieceOutlineFilters();

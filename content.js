@@ -1795,8 +1795,8 @@
     }
     const blackOrientation = board.closest(".cg-wrap")?.classList.contains("orientation-black");
     const key = `${move.dataset.board}:${blackOrientation}:${JSON.stringify([
-      settings.markLastMove, settings.moveOutlineWidthPx, settings.moveOutlineColor,
-      settings.moveGlowOpacity, settings.moveGlowRadiusPercent, settings.moveDotsPlayerColor,
+      settings.markLastMove, settings.lastMoveLineWidthPercent, settings.lastMoveLineOpacityPercent,
+      settings.moveOutlineColor, settings.moveOutlineStraightDiagonals, settings.moveDotsPlayerColor,
       settings.whitePieceColor, settings.blackPieceColor, settings.boardBevelEnabled,
       settings.boardFieldShape, settings.boardBevelPercent, settings.boardRoundPercent
     ])}`;

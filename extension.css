@@ -1831,7 +1831,8 @@ html:not([data-lfs-disabled])[data-lfs-board-bevel] body[data-board] .is2d .cg-w
   clip-path: var(--lfs-board-bevel-clip) !important;
 }
 
-html:not([data-lfs-disabled]) .is2d .cg-wrap cg-board square.last-move {
+html:not([data-lfs-disabled]) .is2d .cg-wrap cg-board square.last-move,
+html:not([data-lfs-disabled]) .round__app .main-board cg-board:has(> svg.lfs-last-move-outline) > square.last-move {
   background: none !important;
 }
 
@@ -3178,7 +3179,16 @@ main.lobby:has(> .lfs-maia-game-page.round) { display: contents; }
   gap: 0.15rem;
 }
 
-.lfs-maia-board-stack > .material { min-height: var(--lfs-material-size, 20px); }
+.lfs-maia-board-stack > .material {
+  flex: none;
+  height: max(var(--lfs-material-size, 20px), 1.35em);
+  min-height: 0;
+  box-sizing: content-box;
+}
+
+html:not([data-lfs-disabled]) .lfs-maia-board-stack > .material > div {
+  display: inline-flex !important;
+}
 
 .lfs-maia-board-stack[data-lfs-board-size-cap] {
   max-width: var(--lfs-board-size-cap-width);
@@ -3257,7 +3267,7 @@ main.lobby:has(> .lfs-maia-game-page.round) { display: contents; }
   flex: none;
 }
 
-.lfs-maia-game-page.round .round__app__table :is(maxn, .ricons, .act-confirm) {
+.lfs-maia-game-page.round .round__app__table :is(maxn, .ricons) {
   display: flex;
   align-items: stretch;
   gap: 0.25rem;
@@ -3268,12 +3278,10 @@ main.lobby:has(> .lfs-maia-game-page.round) { display: contents; }
   padding: 0.25rem;
 }
 
-.lfs-maia-game-page.round .round__app__table :is(maxn, .ricons, .act-confirm) > :is(.fbt, .noop, .act-confirm) {
+.lfs-maia-game-page.round .round__app__table :is(maxn, .ricons) > :is(.fbt, .noop) {
   flex: 1 1 0;
   min-width: 0;
 }
-
-.lfs-maia-game-page.round .round__app__table .ricons > .act-confirm { flex-grow: 2; }
 
 .lfs-maia-game-page.round .round__app__table :is(maxn, .ricons, .act-confirm, .col1-moves) > .fbt {
   display: grid;
@@ -3293,6 +3301,42 @@ main.lobby:has(> .lfs-maia-game-page.round) { display: contents; }
   color: #fff;
 }
 .lfs-maia-game-page.round .round__app__table .resign:not(:disabled):hover { background: var(--c-bad, #c33); }
+
+.lfs-maia-game-page.round .round__app__table .ricons.confirm {
+  justify-content: center;
+}
+
+.lfs-maia-game-page.round .round__app__table .ricons.confirm > button {
+  display: none;
+}
+
+.lfs-maia-game-page.round .round__app__table .act-confirm {
+  display: grid;
+  grid-template-columns: 60px 30px;
+  align-items: start;
+  gap: 4px;
+  min-height: 2.75rem;
+  --lfs-resign-accent: var(--c-accent, #d59120);
+  --lfs-resign-shadow: color-mix(in oklab, var(--lfs-resign-accent) 70%, black);
+}
+
+.lfs-maia-game-page.round .round__app__table .act-confirm > .fbt.no {
+  min-height: 0;
+  padding: 0.1em 0;
+}
+
+.lfs-maia-game-page.round .round__app__table .act-confirm > .fbt.yes {
+  position: relative;
+  top: -3px;
+  border-radius: 8px;
+  border-bottom: 5px solid var(--lfs-resign-shadow);
+  background: var(--lfs-resign-accent);
+  color: #fff;
+  text-shadow: 0 -1px var(--lfs-resign-shadow);
+}
+
+.lfs-maia-game-page.round .round__app__table .act-confirm > .fbt.yes:hover { filter: brightness(1.07); }
+.lfs-maia-game-page.round .round__app__table .act-confirm > .fbt.yes:active { transform: translateY(4px); }
 
 .lfs-maia-game-page.round .round__app__table .follow-up {
   display: grid;

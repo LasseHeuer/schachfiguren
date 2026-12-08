@@ -30,7 +30,8 @@
     zenClockActiveEndBlendPercent: 27,
     zenClockShowTimeOnlyWhenLow: true,
     lastMoveLight: "oklch(0.8995751716 0.0137046779 134.9026614921)",
-    lastMoveLineWidth: 20,
+    lastMoveLineWidthPercent: 0.4,
+    lastMoveLineOpacityPercent: 100,
     selectedLight: "oklch(1 0 0)",
     checkSquareLight: "oklch(0.6875468257 0.1419550249 21.4565765629)",
     engineArrowLight: "oklch(0.409120004 0 0)",
@@ -302,7 +303,8 @@
     moveGlowOpacity: [0, 100],
     moveGlowRadiusPercent: [0, 50],
     movePreviewMixPercent: [0, 100],
-    lastMoveLineWidth: [1, 100],
+    lastMoveLineWidthPercent: [0.05, 2],
+    lastMoveLineOpacityPercent: [0, 100],
     engineArrowOutlineWidthPercent: [1, 10],
     engineArrowOpacity: [0, 100],
     engineArrowShaftWidthPercent: [8, 60],
@@ -528,7 +530,8 @@
     result.engineArrowShaftWidthPercent = Number(result.engineArrowShaftWidthPercent.toFixed(1));
     result.engineArrowStartOffsetPercent = Math.round(result.engineArrowStartOffsetPercent);
     result.engineArrowEndOffsetPercent = Math.round(result.engineArrowEndOffsetPercent);
-    result.lastMoveLineWidth = Math.round(result.lastMoveLineWidth);
+    result.lastMoveLineWidthPercent = Number(result.lastMoveLineWidthPercent.toFixed(2));
+    result.lastMoveLineOpacityPercent = Math.round(result.lastMoveLineOpacityPercent);
     for (const key of ["zenBackgroundTintPercent", "zenClockFontSizePx", "zenClockMarginPx", "zenClockLineThicknessPx", "zenClockLineGapPx", "zenClockWarningThresholdPercent", "zenClockActiveEndSizePercent", "zenClockActiveEndBlendPercent", "zenMaterialScalePercent", "pvSliderAreaHeightPx", "boardCursorPointerDotSizePx", "boardCursorDiameterPx", "boardCursorRoundnessPercent"]) {
       result[key] = Math.round(result[key]);
     }

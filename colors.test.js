@@ -1316,17 +1316,24 @@ test("move outlines keep rounded joins and share formatting with last-move previ
     assert.equal(entry.premoveOutlineSvg, null);
     assert.equal(removed, true);
   }
+  context.testing.configure(settings.normalize({ enabled: true, moveOutlineStraightDiagonals: true, boardBevelEnabled: false }));
+  const squareDiagonal = render([{ row: 2, col: 2 }, { row: 3, col: 3 }]);
+  assert.match(squareDiagonal.path, /A0\.12 0\.12/, "straight diagonals keep rounded ends on square boards");
   const dragOutline = render([{ row: 2, col: 3 }], [], [], [], { row: 2, col: 2 });
   assert.ok(dragOutline.path.includes("M2 2L3 2"), "the drag outline includes the source field edge");
   assert.ok(dragOutline.path.includes("M2 3L2 2"), "the drag outline encloses the source field");
   const outlineSettings = settings.normalize({
     enabled: true, markLastMove: true, moveDotsPlayerColor: true,
     whitePieceColor: "#abcdef", moveOutlineColor: "#123456", moveOutlineWidthPx: 3,
-    moveGlowOpacity: 20, moveGlowRadiusPercent: 5, boardBevelEnabled: false
+    moveGlowOpacity: 20, moveGlowRadiusPercent: 5, boardBevelEnabled: false,
+    lastMoveLineWidthPercent: 1, lastMoveLineOpacityPercent: 65
   });
   context.testing.configure(outlineSettings);
   const preview = context.testing.createLastMovePreview({}, "e2e4", false, "w");
-  assert.ok(preview.innerHTML.includes(`stroke="${outlineSettings.whitePieceColor}" stroke-width="3"`));
+  assert.ok(preview.innerHTML.includes(`stroke="${outlineSettings.whitePieceColor}" stroke-width="0.08"`));
+  assert.match(preview.innerHTML, /<g opacity="0\.65">/);
+  assert.doesNotMatch(preview.innerHTML, /non-scaling-stroke/);
+  assert.doesNotMatch(preview.innerHTML, /feGaussianBlur/);
   assert.ok(preview.innerHTML.includes("M4 4L5 4"));
   assert.ok(preview.innerHTML.includes("M5 7L4 7"));
   assert.ok(!preview.innerHTML.includes("M4 5L5 5"));
@@ -1348,7 +1355,8 @@ test("move outlines keep rounded joins and share formatting with last-move previ
   };
   const entry = {};
   context.testing.renderLastMoveOutline(board, entry);
-  assert.ok(entry.lastMoveOutlineSvg.innerHTML.includes(`stroke="${outlineSettings.whitePieceColor}" stroke-width="3"`));
+  assert.ok(entry.lastMoveOutlineSvg.innerHTML.includes(`stroke="${outlineSettings.whitePieceColor}" stroke-width="0.08"`));
+  assert.doesNotMatch(entry.lastMoveOutlineSvg.innerHTML, /feGaussianBlur/);
   assert.ok(entry.lastMoveOutlineSvg.innerHTML.includes("M4 4L5 4"));
   assert.ok(!entry.lastMoveOutlineSvg.innerHTML.includes("M4 6L5 6"));
   const roundBoard = {
@@ -1369,7 +1377,7 @@ test("move outlines keep rounded joins and share formatting with last-move previ
     "hidden stale Chessground squares do not suppress the current move outline");
   movedPieceColor = "black";
   context.testing.renderLastMoveOutline(board, entry);
-  assert.ok(entry.lastMoveOutlineSvg.innerHTML.includes(`stroke="${outlineSettings.blackPieceColor}" stroke-width="3"`));
+  assert.ok(entry.lastMoveOutlineSvg.innerHTML.includes(`stroke="${outlineSettings.blackPieceColor}" stroke-width="0.08"`));
 
   const extensionCss = readFileSync(join(__dirname, "extension.css"), "utf8");
   assert.match(extensionCss, /\.cg-wrap > cg-container\s*\{\s*overflow:\s*visible\s*!important;/);
@@ -3785,11 +3793,12 @@ test("hover state follows scrolling, window exit and re-entry without pointer mo
   assert.equal(entry.hoveredSquare, null, "scrolling after blur must not restore stale hover");
 });
 
-test("threat hatch animation updates only visible boards at 30 fps", () => {
+test("threat hatch animation caps its frame rate and pauses under load", () => {
   const vm = require("node:vm");
   const { readFileSync } = require("node:fs");
   const { join } = require("node:path");
   const frames = new Map();
+  let retry;
   let nextFrameId = 0;
   const context = vm.createContext({
     document: { addEventListener() {}, hidden: false },
@@ -3799,7 +3808,8 @@ test("threat hatch animation updates only visible boards at 30 fps", () => {
       frames.set(id, callback);
       return id;
     },
-    cancelAnimationFrame: id => frames.delete(id)
+    cancelAnimationFrame: id => frames.delete(id),
+    setTimeout: callback => { retry = callback; return 1; }
   });
   vm.runInContext(readFileSync(join(__dirname, "selected-piece-wedge.js"), "utf8")
     .replace("  documentObserver = new MutationObserver", `
@@ -3833,6 +3843,19 @@ test("threat hatch animation updates only visible boards at 30 fps", () => {
   runNextFrame(1034);
   assert.equal(visiblePattern.writes, 2);
   assert.equal(hiddenPattern.writes, 0, "offscreen patterns must not be rewritten");
+
+  const extraBoards = Array.from({ length: 4 }, () => ({}));
+  for (const board of extraBoards) context.testing.observedBoards.set(board, { isVisible: true, hatchPatterns: [] });
+  context.testing.syncHatchAnimation();
+  assert.equal(frames.size, 0, "keep hatch patterns static on a busy board grid");
+
+  for (const board of extraBoards) context.testing.observedBoards.delete(board);
+  context.testing.syncHatchAnimation();
+  for (const timestamp of [1100, 1160, 1220, 1280]) runNextFrame(timestamp);
+  assert.equal(frames.size, 0, "sustained slow frames stop the animation");
+  assert.equal(typeof retry, "function");
+  retry();
+  assert.equal(frames.size, 1, "retry after giving the page time to recover");
 });
 
 test("board mount changes identify only boards in the changed DOM nodes", () => {
@@ -6036,10 +6059,11 @@ ${marker}`));
           const corner = ${crossing} ? [3.5, 3.5 + 2 * inset] : [4, 6 + 2 * inset];
           let edges = ${crossing} ? [[[3.1, 3.1 + 2 * inset], corner], [corner, [3.9, 3.1 + 2 * inset]]]
             : [[[4, 5.5], corner], [corner, [4.8, 5.2 + 2 * inset]]];
-          if ('${shape}' === 'round') {
+          {
             const halfAngle = ${crossing} ? Math.PI / 4 : Math.PI / 8;
             const u = ${crossing} ? [-Math.SQRT1_2, -Math.SQRT1_2] : [0, -1], v = [Math.SQRT1_2, -Math.SQRT1_2];
-            const trim = ${crossing} ? ${roundPercent} / 200 : Math.min(${roundPercent} / 200 / Math.tan(halfAngle), (corner[1] - 5.5) * 0.95);
+            const junctionRadius = '${shape}' === 'round' ? ${roundPercent} / 200 : 0.12;
+            const trim = ${crossing} ? junctionRadius : Math.min(junctionRadius / Math.tan(halfAngle), (corner[1] - 5.5) * 0.95);
             const radius = trim * Math.tan(halfAngle);
             const bisector = [u[0] + v[0], u[1] + v[1]], length = Math.hypot(...bisector);
             const center = corner.map((value, axis) => value + bisector[axis] / length * radius / Math.sin(halfAngle));
@@ -6083,7 +6107,7 @@ ${marker}`));
             if (Math.min(...edges.map(edge => distance(x, y, edge))) * ${size} / 8 > ${lineWidth} / 2 + 1.5) result.extraPixels.push([x, y]);
           }
           // Limit connectivity to the junction so a detour around the contour cannot hide a gap.
-          const connectionPoints = ${crossing} && '${shape}' !== 'round' ? [visible[0], [3.3, 3.3 + 2 * inset], [3.7, 3.3 + 2 * inset]] : visible;
+          const connectionPoints = visible;
           const seeds = connectionPoints.map(([x, y]) => {
             if (${transposed}) [x, y] = [y, x];
             const px = Math.round(x * ${size} / 8), py = Math.round(y * ${size} / 8);
@@ -6137,7 +6161,7 @@ ${marker}`));
           return result;
         })()`);
         assert.ok(result.visible.every(alpha => alpha > 100), `${size}/${shape}/${crossing}: joined outer edges must remain visible: ${result.visible}`);
-        assert.equal(result.fillets, shape === "round", "only rounded fields receive circular junctions");
+        assert.equal(result.fillets, true, "straight outlines receive circular junctions for both field shapes");
         assert.ok(result.hidden.every(alpha => alpha === 0), `${size}/${shape}/${crossing}: interior crossings and shortcuts must be hidden: ${result.hidden}`);
         assert.equal(result.connected, true, `${size}/${shape}/${crossing}/${transposed}/${lineWidth}: all outer edges must form one connected contour`);
         assert.equal(result.extraPixels.length, 0, `${size}/${shape}/${crossing}/${transposed}/${lineWidth}: obsolete contour fragments: ${JSON.stringify(result.extraPixels.slice(0, 5))}`);

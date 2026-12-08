@@ -28,7 +28,9 @@
 
     const boardObserver = new MutationObserver(mutations => {
       // Ignore our own SVG changes to avoid triggering a continuous render loop.
-      if (mutations.some(mutation => mutation.target === board || mutation.target.matches("square"))) {
+      if (mutations.some(mutation => mutation.type === "childList"
+        ? [...mutation.addedNodes, ...mutation.removedNodes].some(node => node.matches?.("square.last-move"))
+        : mutation.target === board || mutation.target.matches("square"))) {
         scheduleRender(board);
       }
     });
@@ -69,14 +71,11 @@
   }
 
   const documentObserver = new MutationObserver(mutations => {
-    const shouldRefresh = mutations.some(mutation => mutation.type === "attributes"
-      ? containsBoard(mutation.target)
-      : [...mutation.addedNodes, ...mutation.removedNodes].some(containsBoard));
+    const shouldRefresh = mutations.some(mutation => [...mutation.addedNodes, ...mutation.removedNodes].some(containsBoard));
     if (!shouldRefresh) return;
     scanBoards();
-    for (const board of observedBoards.keys()) scheduleRender(board);
   });
-  documentObserver.observe(document, { attributes: true, attributeFilter: ["class"], childList: true, subtree: true });
+  documentObserver.observe(document, { childList: true, subtree: true });
   scanBoards();
 
   function scheduleAllBoards() {
