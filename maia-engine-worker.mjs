@@ -1,4 +1,5 @@
-import * as ort from "onnxruntime-web";
+import { encodeLc0, lc0MoveIndex, lc0Orientation } from "./lc0-inference.mjs";
+import * as ort from "onnxruntime-web/all";
 import { chooseMaiaMove, getLegalMoves, moveToUci, positionFromFen, encodeMaiaBoard, moveDestination } from "./maia-chess.mjs";
 
 const MODEL_BYTES = 45790054;
@@ -7,12 +8,14 @@ let session;
 let modelUrl = "";
 let wasmPaths = "";
 let nova = false;
+let lc0 = false;
+let frc = false;
 
 async function loadSession(buffer) {
   ort.env.wasm.wasmPaths = wasmPaths;
   ort.env.wasm.numThreads = 1;
   session = await ort.InferenceSession.create(buffer, {
-    executionProviders: ["wasm"], graphOptimizationLevel: "basic",
+    executionProviders: lc0 && navigator.gpu ? ["webgpu", "wasm"] : ["wasm"], graphOptimizationLevel: "basic",
     ...(nova && { externalData: [{ path: "nova_v3b.onnx.data", data: `${modelUrl}.data` }] }),
   });
   self.postMessage({ type: "status", status: "ready" });
@@ -22,8 +25,10 @@ async function loadBundledModel() {
   self.postMessage({ type: "status", status: "loading-model" });
   const response = await fetch(modelUrl);
   if (!response.ok) throw new Error(`Das Modell konnte nicht geladen werden (${response.status})`);
-  const buffer = await response.arrayBuffer();
-  if (buffer.byteLength !== (nova ? 1252431 : MODEL_BYTES)) throw new Error("Die Modelldatei ist unvollständig oder beschädigt.");
+  const buffer = lc0
+    ? await new Response(response.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()
+    : await response.arrayBuffer();
+  if (!lc0 && buffer.byteLength !== (nova ? 1252431 : MODEL_BYTES)) throw new Error("Die Modelldatei ist unvollständig oder beschädigt.");
   await loadSession(buffer);
 }
 
@@ -57,10 +62,38 @@ async function inferNova(fen, moves, position, elo, style) {
   return moveToUci(moves.find((_, index) => (target -= weights[index]) < 0) ?? moves.at(-1));
 }
 
-function infer(positionFen, eloSelf, eloOppo, style) {
+async function inferLc0(fenHistory, position, moves) {
+  const seen = new Set();
+  const history = fenHistory.map(fen => {
+    const key = fen.split(" ").slice(0, 4).join(" ");
+    const repeated = seen.has(key);
+    seen.add(key);
+    return { position: positionFromFen(fen), repeated };
+  });
+  const orient = lc0Orientation(position, frc);
+  const result = await session.run({
+    [session.inputNames[0]]: new ort.Tensor("float32", encodeLc0(position, history, frc, orient), [1, 112, 8, 8]),
+  });
+  const policy = Object.entries(result).find(([name]) => name.toLowerCase().includes("policy"))?.[1]?.data;
+  if (policy?.length !== 1858) throw new Error("Das Modell liefert keine g?ltigen Zugbewertungen.");
+  let selected;
+  let best = -Infinity;
+  for (const move of moves) {
+    const score = policy[lc0MoveIndex(move, position.turn === "black", orient)];
+    if (score > best) {
+      best = score;
+      selected = move;
+    }
+  }
+  if (!selected) throw new Error("Das Modell hat keinen legalen Zug gew?hlt.");
+  return moveToUci(selected);
+}
+
+function infer(positionFen, eloSelf, eloOppo, style, history) {
   const position = positionFromFen(positionFen);
   const moves = getLegalMoves(position);
   if (!moves.length) throw new Error("Für diese Stellung gibt es keinen legalen Zug.");
+  if (lc0) return inferLc0(history ?? [positionFen], position, moves);
   if (nova) return inferNova(positionFen, moves, position, eloSelf, style);
   const input = {
     tokens: new ort.Tensor("float32", encodeMaiaBoard(position), [1, 64, 12]),
@@ -80,13 +113,15 @@ self.onmessage = async ({ data }) => {
       nova = data.engine === "nova";
       wasmPaths = data.wasmPaths;
       modelUrl = data.modelUrl;
+      lc0 = data.engine === "lc0";
+      frc = lc0 && modelUrl.endsWith("/t71-frc.onnx.bin");
       if (!modelUrl) throw new Error("Der Pfad zum mitgelieferten Maia-Modell fehlt.");
       await loadBundledModel();
       return;
     }
     if (data.type === "infer") {
       if (!session) throw new Error("Maia ist noch nicht geladen.");
-      const move = await infer(data.fen, data.eloSelf, data.eloOppo, data.style);
+      const move = await infer(data.fen, data.eloSelf, data.eloOppo, data.style, data.history);
       self.postMessage({ type: "move", id: data.id, move });
     }
   } catch (error) {

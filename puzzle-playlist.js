@@ -672,9 +672,9 @@
       localGameTiles.className = "lobby__app__content lpools lfs-local-game-tiles";
       for (const [mode, title, variant, subtitle] of [
         ["maia", "Maia", "standard", "Schach"],
-        ["maia", "Maia", "chess960", "Chess960"],
         ["nova", "Nova", "standard", "Schach"],
-        ["nova", "Nova", "chess960", "Chess960"],
+        ["lc0", "odds", "standard", "Schach"],
+        ["lc0", "Fischer random odds", "chess960", "Chess960"],
         ["self-play", "Self Play"],
       ]) {
         const button = document.createElement("button");

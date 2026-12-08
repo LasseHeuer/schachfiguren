@@ -26,7 +26,7 @@
           <div class="maia-form-grid">
             <label>
               <span>Gegner</span>
-              <select id="engine"><option value="maia">Maia</option><option value="nova">NovaChess</option></select>
+              <select id="engine"><option value="maia">Maia</option><option value="nova">NovaChess</option><option value="lc0">Neuronale Gegner</option></select>
             </label>
             <label>
               <span>Variante</span>
@@ -48,7 +48,24 @@
               <input id="chess960-seed" type="number" min="0" max="959" step="1" placeholder="Zufällig">
             </label>
           </div>
+          <div id="lc0-setup" hidden>
+            <label id="lc0-model-label">Spielcharakter <select id="lc0-model"></select></label>
+            <fieldset class="lc0-odds">
+              <legend>Figurenvorgabe · Diese Figuren fehlen dem Bot</legend>
+              <div id="lc0-odds"></div>
+            </fieldset>
+          </div>
           <div id="setup-style-controls" class="maia-style-controls" role="group" aria-label="Spielstil des Gegners"></div>
+          <section class="maia-opponent-info" aria-labelledby="opponent-info-title">
+            <div class="maia-opponent-info-heading" aria-live="polite">
+              <h2 id="opponent-info-title"></h2>
+            </div>
+            <dl class="maia-opponent-info-grid">
+              <div><dt>Training</dt><dd id="opponent-info-training"></dd></div>
+              <div><dt>Technik</dt><dd id="opponent-info-technique"></dd></div>
+            </dl>
+            <a id="opponent-info-source" target="_blank" rel="noopener noreferrer">Quelle <span aria-hidden="true">↗</span></a>
+          </section>
           <div id="engine-status" class="maia-engine-status" role="status" aria-live="polite"></div>
           <button id="start-game" class="button button-metal lobby__start__button lobby__start__button--ai maia-button maia-button-primary" type="button">Spiel starten</button>
         </section>

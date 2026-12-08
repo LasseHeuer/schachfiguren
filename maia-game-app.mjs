@@ -1,3 +1,5 @@
+import { opponentInfo } from "./maia-opponent-info.mjs";
+import { LC0_MODELS, ODDS_ROLES, applyFigureOdds } from "./lc0-game.mjs";
 import { castlingSide } from "chessops/chess";
 import { makeSan } from "chessops/san";
 import { boardMoveDestination, createChess960Fen, DEFAULT_MAIA_STYLE, estimateMaiaElo, getLegalMoves, moveDestination, moveToUci, normalizeMaiaStyle, positionFromFen, positionToFen, squareName } from "./maia-chess.mjs";
@@ -36,8 +38,62 @@ const NOVA_CONTROLS = [
   { key: "classical", label: "Eröffnungsstil", low: "Hypermodern", high: "Klassisch" },
   STYLE_CONTROLS[1],
 ];
+const lc0Setup = document.querySelector("#lc0-setup");
+const lc0Model = document.querySelector("#lc0-model");
+const lc0Odds = document.querySelector("#lc0-odds");
+const isLc0 = () => ui.engine.value === "lc0";
+const modelId = () => ui.variant.value === "chess960" ? "t71-frc" : lc0Model.value;
+const oddsKey = () => "lc0FigureOdds:" + modelId();
+const oddsByModel = {};
+for (const [id, label] of Object.entries(LC0_MODELS)) {
+  if (id !== "t71-frc") lc0Model.add(new Option(label, id));
+}
+function pieceAssetUrl(color, role) {
+  const letters = { pawn: "p", knight: "n", bishop: "b", rook: "r", queen: "q", king: "k" };
+  const side = color === "white" ? "w" : "b";
+  const letter = letters[role];
+  const path = globalThis.LichessSettings?.getPieceAsset(pieceSettings, side, letter) ?? "system_eckig/" + side + letter + ".svg";
+  return chrome.runtime.getURL(path);
+}
+
+function renderLc0Setup() {
+  lc0Setup.hidden = !isLc0();
+  document.querySelector("#game-style-panel").hidden = isLc0();
+  document.querySelector("#lc0-model-label").hidden = ui.variant.value === "chess960";
+  if (!isLc0()) return;
+  const key = oddsKey();
+  const odds = oddsByModel[key] ?? {};
+  lc0Odds.replaceChildren();
+  for (const [role, [label, max]] of Object.entries(ODDS_ROLES)) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "button button-metal";
+    const count = Number(odds[role]) || 0;
+    const icon = document.createElement("span");
+    icon.className = "lc0-odds-piece";
+    icon.setAttribute("aria-hidden", "true");
+    const color = ui.side.value === "black" ? "white" : "black";
+    icon.style.maskImage = 'url("' + pieceAssetUrl(color, role) + '")';
+    if (ui.side.value !== "random") {
+      icon.style.backgroundColor = pieceSettings[color + "PieceColor"] ?? "currentColor";
+    }
+    const value = document.createElement("span");
+    value.textContent = "−" + count;
+    button.title = label;
+    button.append(icon, value);
+    button.setAttribute("aria-label", label + ": " + count + " fehlen. Zum Ändern drücken.");
+    button.addEventListener("click", () => {
+      oddsByModel[key] = { ...odds, [role]: (count + 1) % (max + 1) };
+      void chrome.storage.local.set({ [key]: oddsByModel[key] }).catch(() => setEngineStatus("Figurenvorgabe konnte nicht gespeichert werden.", true));
+      renderLc0Setup();
+      lc0Odds.children[[...Object.keys(ODDS_ROLES)].indexOf(role)]?.focus();
+    });
+    lc0Odds.append(button);
+  }
+}
+lc0Model.addEventListener("change", () => ui.engine.dispatchEvent(new Event("change")));
 const isNova = () => ui.engine.value === "nova";
-const engineName = () => isNova() ? "NovaChess" : "Maia";
+const engineName = () => isLc0() ? LC0_MODELS[modelId()] : isNova() ? "NovaChess" : "Maia";
 const botKey = () => isNova() ? "nova" : "maia";
 const botProfileKey = (engine, variant) => variant === "chess960" ? engine + "960" : engine;
 const currentBotProfileKey = () => botProfileKey(botKey(), ui.variant.value);
@@ -55,6 +111,7 @@ function readUnlockedBotElo(value) {
 }
 
 function styleControls() {
+  if (isLc0()) return [];
   const [elo, ...other] = isNova() ? NOVA_CONTROLS : STYLE_CONTROLS;
   const max = unlockedBotElo[currentBotProfileKey()];
   return [{ ...elo, max, high: String(max), step: BOT_ELO_STEP }, ...other];
@@ -110,7 +167,20 @@ let selfPlayTaskTimer;
 let selfPlaySessionTimerInterval;
 let finishingSelfPlayTask = false;
 const pendingRequests = new Map();
-const setupControls = [ui.variant, ui.side, ui.seedInput, ui.engine];
+const setupControls = [ui.variant, ui.side, ui.seedInput, ui.engine, lc0Model];
+
+const oddsMode = requestedEngine === "lc0";
+const fixedVariant = oddsMode && requestedVariant === "chess960" ? "chess960" : "standard";
+for (const option of [...ui.engine.options]) {
+  if (oddsMode !== (option.value === "lc0")) option.remove();
+}
+for (const option of [...ui.variant.options]) {
+  if (option.value !== fixedVariant) option.remove();
+}
+ui.variant.value = fixedVariant;
+ui.variant.closest("label").hidden = true;
+ui.engine.closest("label").hidden = oddsMode;
+
 
 ui.engine.addEventListener("change", () => {
   worker?.terminate();
@@ -232,6 +302,13 @@ function setSetupDisabled(disabled) {
 }
 
 function initializeStyleControls() {
+  renderLc0Setup();
+  const id = isLc0() ? modelId() : botKey();
+  const info = opponentInfo[id];
+  document.querySelector("#opponent-info-title").textContent = info.title ?? LC0_MODELS[id].split(" · ")[0];
+  document.querySelector("#opponent-info-training").textContent = info.training;
+  document.querySelector("#opponent-info-technique").textContent = info.technique;
+  document.querySelector("#opponent-info-source").href = info.source;
   for (const container of [ui.setupStyleControls, ui.gameStyleControls]) {
     container.replaceChildren();
     for (const control of styleControls()) {
@@ -336,7 +413,7 @@ function saveStrength() {
 
 async function loadSettings() {
   const keys = Object.keys(globalThis.LichessSettings?.defaults ?? {});
-  const stored = await chrome.storage.local.get([...(selfPlay ? [SELF_PLAY_KEY] : [STORAGE_KEY, SETUP_KEY, ...Object.values(BOT_STYLE_KEYS), BOT_LEVEL_KEY]), ...keys]);
+  const stored = await chrome.storage.local.get([...(selfPlay ? [SELF_PLAY_KEY] : [STORAGE_KEY, SETUP_KEY, ...Object.values(BOT_STYLE_KEYS), BOT_LEVEL_KEY, ...Object.keys(LC0_MODELS).map(id => "lc0FigureOdds:" + id)]), ...keys]);
   if (globalThis.LichessSettings) pieceSettings = globalThis.LichessSettings.normalize(stored);
   if (selfPlay) return loadSelfPlay(stored[SELF_PLAY_KEY]);
   strength = stored[STORAGE_KEY] ? ratings.normalizeState(stored[STORAGE_KEY]) : ratings.createState();
@@ -345,15 +422,16 @@ async function loadSettings() {
     const normalize = profile.startsWith("nova") ? normalizeNovaStyle : normalizeMaiaBotStyle;
     return [profile, normalize(stored[key] ?? {}, profile)];
   }));
+  for (const id of Object.keys(LC0_MODELS)) oddsByModel["lc0FigureOdds:" + id] = stored["lc0FigureOdds:" + id] ?? {};
   const setup = stored[SETUP_KEY];
+  if ([...lc0Model.options].some(option => option.value === setup?.lc0Model)) lc0Model.value = setup.lc0Model;
   if (setup) {
-    for (const key of ["engine", "variant", "side"]) {
+    for (const key of ["engine", "side"]) {
       if ([...ui[key].options].some(option => option.value === setup[key])) ui[key].value = setup[key];
     }
     ui.seedInput.value = typeof setup.seed === "string" ? setup.seed : "";
   }
-  if (requestedEngine === "maia" || requestedEngine === "nova") ui.engine.value = requestedEngine;
-  if (requestedVariant === "standard" || requestedVariant === "chess960") ui.variant.value = requestedVariant;
+  if ([...ui.engine.options].some(option => option.value === requestedEngine)) ui.engine.value = requestedEngine;
   syncVariantSetup();
   ui.engine.dispatchEvent(new Event("change"));
   syncStyleControls();
@@ -438,11 +516,8 @@ function renderBoard() {
         if (piece) button.classList.add("maia-square-occupied");
       }
       if (piece) {
-        const letters = { pawn: "p", knight: "n", bishop: "b", rook: "r", queen: "q", king: "k" };
-        const color = piece.color === "white" ? "w" : "b";
-        const path = globalThis.LichessSettings?.getPieceAsset(pieceSettings, color, letters[piece.role]) ?? `system_eckig/${color}${letters[piece.role]}.svg`;
         const image = document.createElement("img");
-        image.src = chrome.runtime.getURL(path);
+        image.src = pieceAssetUrl(piece.color, piece.role);
         image.alt = "";
         image.draggable = false;
         image.dataset.color = piece.color;
@@ -506,7 +581,7 @@ function renderMoves() {
 
 function updateGameLabels() {
   ui.playerLabel.textContent = `Du · ${game.playerRating}`;
-  ui.opponentLabel.textContent = `${engineName()} · ${game.botRating}`;
+  ui.opponentLabel.textContent = isLc0() ? engineName() : `${engineName()} · ${game.botRating}`;
   const opponentColor = game.playerColor === "white" ? "black" : "white";
   ui.playerMark.className = `maia-player-mark maia-${game.playerColor}-mark`;
   ui.opponentMark.className = `maia-player-mark maia-${opponentColor}-mark`;
@@ -1009,6 +1084,7 @@ function prepareGame() {
   } else {
     fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
   }
+  if (isLc0()) fen = applyFigureOdds(fen, playerColor === "white" ? "black" : "white", oddsByModel[oddsKey()] ?? {});
   return { variant, playerColor, fen, seed, playerRating: profile.playerRating, botRating: botElo() };
 }
 
@@ -1069,7 +1145,7 @@ function initWorker() {
   worker.postMessage({
     type: "init",
     engine: ui.engine.value,
-    modelUrl: chrome.runtime.getURL(isNova() ? "models/nova_v3b.onnx" : "models/maia3-23m.fp16.onnx"),
+    modelUrl: chrome.runtime.getURL(isLc0() ? `models/lc0/${modelId()}.onnx.bin` : isNova() ? "models/nova_v3b.onnx" : "models/maia3-23m.fp16.onnx"),
     wasmPaths: chrome.runtime.getURL("dist/"),
   });
 }
@@ -1083,6 +1159,7 @@ function requestMaiaMove(position, style) {
       type: "infer",
       id,
       fen,
+      ...(isLc0() && { history: game.history.map(entry => positionToFen(entry.position)) }),
       eloSelf: game.style.elo,
       eloOppo: game.playerRating,
       style,
@@ -1280,21 +1357,22 @@ function finishGame(result, message, reason) {
   game.ended = true;
   game.result = result;
   notifyResultSound(result);
-  if (result === "win" && game.lowestBotElo === unlockedBotElo[botProfileKey(game.engine, game.variant)]) void unlockBotLevel(game);
+  if (!isLc0() && result === "win" && game.lowestBotElo === unlockedBotElo[botProfileKey(game.engine, game.variant)]) void unlockBotLevel(game);
   game.endReason = reason;
   game.winner = result === "draw" ? null : result === "win" ? game.playerColor : game.playerColor === "white" ? "black" : "white";
   const score = result === "draw" ? "1/2-1/2" : (result === "win") === (game.playerColor === "white") ? "1-0" : "0-1";
   const tags = [`[White "${game.playerColor === "white" ? "Spieler" : engineName()}"]`,
     `[Black "${game.playerColor === "black" ? "Spieler" : engineName()}"]`, `[Result "${score}"]`];
-  if (game.variant === "chess960") tags.push('[Variant "Chess960"]', '[SetUp "1"]', `[FEN "${positionToFen(game.history[0].position)}"]`);
+  if (game.variant === "chess960") tags.push('[Variant "Chess960"]');
+  if (game.variant === "chess960" || isLc0()) tags.push('[SetUp "1"]', `[FEN "${positionToFen(game.history[0].position)}"]`);
   const moves = game.moves.map(({ san }, index) => index % 2 ? san : `${index / 2 + 1}. ${san}`);
   game.pgn = `${tags.join("\n")}\n\n${[...moves, score].join(" ")}`;
   game.thinking = false;
-  strength = ratings.recordResult(strength, result, game.variant, game.botRating);
+  if (!isLc0()) strength = ratings.recordResult(strength, result, game.variant, game.botRating);
   const profile = ratings.profileForVariant(strength, game.variant);
   game.playerRating = profile.playerRating;
   void saveStrength();
-  ui.gameStatus.textContent = `${message} · neue Schätzung: ${profile.playerRating} Elo`;
+  ui.gameStatus.textContent = isLc0() ? message : `${message} · neue Schätzung: ${profile.playerRating} Elo`;
   ui.resign.hidden = true;
   clearPendingMoveChoice();
   updateGameLabels();
@@ -1306,7 +1384,7 @@ async function onStart() {
     const setup = prepareGame();
     setSetupDisabled(true);
     await chrome.storage.local.set({ [SETUP_KEY]: {
-      engine: ui.engine.value, variant: ui.variant.value, side: ui.side.value, seed: ui.seedInput.value.trim()
+      engine: ui.engine.value, variant: ui.variant.value, side: ui.side.value, seed: ui.seedInput.value.trim(), lc0Model: lc0Model.value
     } });
     setEngineStatus(engineReady ? `${engineName()} ist bereit. Die Zugberechnung läuft lokal.` : `${engineName()} wird lokal vorbereitet …`);
     startGame(setup);
@@ -1325,8 +1403,10 @@ function syncVariantSetup() {
 
 ui.variant.addEventListener("change", () => {
   syncVariantSetup();
-  initializeStyleControls();
+  if (isLc0()) ui.engine.dispatchEvent(new Event("change"));
+  else initializeStyleControls();
 });
+ui.side.addEventListener("change", renderLc0Setup);
 ui.start.addEventListener("click", () => void onStart());
 ui.board.addEventListener("click", handleBoardClick);
 ui.back.addEventListener("click", () => {
@@ -1356,6 +1436,7 @@ ui.resign.addEventListener("click", () => finishGame("loss", "Du hast aufgegeben
 
 if (selfPlay) initializeSelfPlay();
 else {
+  syncVariantSetup();
   initializeStyleControls();
   ui.start.disabled = true;
   void loadSettings().catch((error) => setEngineStatus(error instanceof Error ? error.message : String(error), true))

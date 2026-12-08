@@ -1,4 +1,57 @@
 (() => {
+  // maia-opponent-info.mjs
+  var leela = "https://lczero.org/play/networks/legacy/";
+  var gyal = "https://github.com/dkappe/leela-chess-weights/wiki/Bad-Gyal";
+  var opponentInfo = {
+    maia: {
+      title: "Maia 3",
+      training: "Lernt aus menschlichen Blitzpartien auf Lichess und sagt typische Z\xFCge f\xFCr die Spielst\xE4rke beider Seiten voraus.",
+      technique: "Chessformer mit 23 Millionen Parametern. Die Stilregler beeinflussen, welche legalen Zugvorschl\xE4ge die Erweiterung bevorzugt.",
+      source: "https://github.com/CSSLab/maia3"
+    },
+    nova: {
+      title: "NovaChess",
+      training: "Trainiert auf Lichess-Rapidpartien aus sechs Spielst\xE4rkebereichen. Ziel sind Z\xFCge, die Menschen in der jeweiligen Spielst\xE4rke w\xE4hlen.",
+      technique: "Ein Transformer erzeugt Zugwahrscheinlichkeiten aus der aktuellen Stellung, der Zielst\xE4rke und den Reglern f\xFCr Er\xF6ffnungsstil und Angriffslust.",
+      source: "https://huggingface.co/novachess/novachess-engine"
+    },
+    "11258-96x8-se": {
+      training: "Eine kleinere Version lernt, die Zugbewertungen des gr\xF6\xDFeren Leela-Netzes 11258 aus dem T10-Lauf nachzuahmen.",
+      technique: "Faltungsnetz mit 8 Bl\xF6cken und 96 Filtern. Jeder Block kann seine Merkmalskan\xE4le unterschiedlich stark gewichten.",
+      source: "https://github.com/dkappe/leela-chess-weights/wiki/Distilled-Networks"
+    },
+    "evilgyal-6": {
+      training: "Die Gyal-Reihe verbindet menschliche Lichess-Partien mit Engine-Bewertungen. Diese Variante gewichtet menschliches Blitzspiel st\xE4rker und spielt gern Gambits.",
+      technique: "Kompaktes Leela-Faltungsnetz mit 5 Bl\xF6cken und 48 Filtern.",
+      source: gyal
+    },
+    "mean-girl-8": {
+      training: "Der Autor nennt rund f\xFCnf Millionen Trainingspartien. Das Modell ist f\xFCr ungew\xF6hnliche Angriffe und Opfer bekannt.",
+      technique: "Kleines Leela-Faltungsnetz. Der Autor dokumentiert 4 Bl\xF6cke mit 32 Filtern.",
+      source: "https://github.com/dkappe/leela-chess-weights/wiki/Mean-Girl%3A--the-most-fun-leela-style-net"
+    },
+    "tiny-gyal": {
+      training: "F\xFCr die kleine Gyal-Variante dienten menschliche Lichess-Partien als Trainingsgrundlage. Sie eignet sich mit ihren h\xE4ufigeren Fehlern f\xFCr den Einstieg.",
+      technique: "Leela-Faltungsnetz mit nur 2 Bl\xF6cken und 16 Filtern.",
+      source: gyal
+    },
+    "t70-703810": {
+      training: "Letzter Stand der T70-Reihe von Leela Chess Zero. Die Trainingspartien entstanden durch Selbstspiel.",
+      technique: "Faltungsnetz mit 10 Bl\xF6cken und 128 Filtern. Es gibt unter anderem eine Rangfolge f\xFCr die m\xF6glichen Z\xFCge aus.",
+      source: leela
+    },
+    t42850: {
+      training: "Letzter Stand des T40-Trainingslaufs von Leela Chess Zero. Gelernt wurde aus Partien gegen eigene Netzversionen.",
+      technique: "Gro\xDFes Faltungsnetz mit 20 Bl\xF6cken und 256 Filtern. Der STS-Wert im Men\xFC stammt aus einem Stellungstest.",
+      source: leela
+    },
+    "t71-frc": {
+      training: "Leela Chess Zero trainierte dieses Netz von Grund auf mit Chess960-Selbstspiel aus variierenden Startstellungen.",
+      technique: "Faltungsnetz mit 19 Bl\xF6cken und 256 Filtern. Die Eingabe kodiert die Felder der T\xFCrme, mit denen noch rochiert werden darf.",
+      source: leela
+    }
+  };
+
   // node_modules/@badrap/result/dist/mjs/index.mjs
   var _Result = class {
     unwrap(ok, err) {
@@ -273,146 +326,6 @@
   var CASTLING_SIDES = ["a", "h"];
   var isDrop = (v) => "role" in v;
 
-  // node_modules/chessops/dist/util.js
-  var defined = (v) => v !== void 0;
-  var opposite = (color) => color === "white" ? "black" : "white";
-  var squareRank = (square) => square >> 3;
-  var squareFile = (square) => square & 7;
-  var squareFromCoords = (file, rank) => 0 <= file && file < 8 && 0 <= rank && rank < 8 ? file + 8 * rank : void 0;
-  var roleToChar = (role) => {
-    switch (role) {
-      case "pawn":
-        return "p";
-      case "knight":
-        return "n";
-      case "bishop":
-        return "b";
-      case "rook":
-        return "r";
-      case "queen":
-        return "q";
-      case "king":
-        return "k";
-    }
-  };
-  function charToRole(ch) {
-    switch (ch.toLowerCase()) {
-      case "p":
-        return "pawn";
-      case "n":
-        return "knight";
-      case "b":
-        return "bishop";
-      case "r":
-        return "rook";
-      case "q":
-        return "queen";
-      case "k":
-        return "king";
-      default:
-        return;
-    }
-  }
-  function parseSquare(str) {
-    if (str.length !== 2)
-      return;
-    return squareFromCoords(str.charCodeAt(0) - "a".charCodeAt(0), str.charCodeAt(1) - "1".charCodeAt(0));
-  }
-  var makeSquare = (square) => FILE_NAMES[squareFile(square)] + RANK_NAMES[squareRank(square)];
-  var parseUci = (str) => {
-    if (str[1] === "@" && str.length === 4) {
-      const role = charToRole(str[0]);
-      const to = parseSquare(str.slice(2));
-      if (role && defined(to))
-        return { role, to };
-    } else if (str.length === 4 || str.length === 5) {
-      const from = parseSquare(str.slice(0, 2));
-      const to = parseSquare(str.slice(2, 4));
-      let promotion;
-      if (str.length === 5) {
-        promotion = charToRole(str[4]);
-        if (!promotion)
-          return;
-      }
-      if (defined(from) && defined(to))
-        return { from, to, promotion };
-    }
-    return;
-  };
-  var makeUci = (move) => isDrop(move) ? `${roleToChar(move.role).toUpperCase()}@${makeSquare(move.to)}` : makeSquare(move.from) + makeSquare(move.to) + (move.promotion ? roleToChar(move.promotion) : "");
-  var kingCastlesTo = (color, side) => color === "white" ? side === "a" ? 2 : 6 : side === "a" ? 58 : 62;
-  var rookCastlesTo = (color, side) => color === "white" ? side === "a" ? 3 : 5 : side === "a" ? 59 : 61;
-
-  // node_modules/chessops/dist/attacks.js
-  var computeRange = (square, deltas) => {
-    let range = SquareSet.empty();
-    for (const delta of deltas) {
-      const sq = square + delta;
-      if (0 <= sq && sq < 64 && Math.abs(squareFile(square) - squareFile(sq)) <= 2) {
-        range = range.with(sq);
-      }
-    }
-    return range;
-  };
-  var tabulate = (f) => {
-    const table = [];
-    for (let square = 0; square < 64; square++)
-      table[square] = f(square);
-    return table;
-  };
-  var KING_ATTACKS = tabulate((sq) => computeRange(sq, [-9, -8, -7, -1, 1, 7, 8, 9]));
-  var KNIGHT_ATTACKS = tabulate((sq) => computeRange(sq, [-17, -15, -10, -6, 6, 10, 15, 17]));
-  var PAWN_ATTACKS = {
-    white: tabulate((sq) => computeRange(sq, [7, 9])),
-    black: tabulate((sq) => computeRange(sq, [-7, -9]))
-  };
-  var kingAttacks = (square) => KING_ATTACKS[square];
-  var knightAttacks = (square) => KNIGHT_ATTACKS[square];
-  var pawnAttacks = (color, square) => PAWN_ATTACKS[color][square];
-  var FILE_RANGE = tabulate((sq) => SquareSet.fromFile(squareFile(sq)).without(sq));
-  var RANK_RANGE = tabulate((sq) => SquareSet.fromRank(squareRank(sq)).without(sq));
-  var DIAG_RANGE = tabulate((sq) => {
-    const diag = new SquareSet(134480385, 2151686160);
-    const shift = 8 * (squareRank(sq) - squareFile(sq));
-    return (shift >= 0 ? diag.shl64(shift) : diag.shr64(-shift)).without(sq);
-  });
-  var ANTI_DIAG_RANGE = tabulate((sq) => {
-    const diag = new SquareSet(270549120, 16909320);
-    const shift = 8 * (squareRank(sq) + squareFile(sq) - 7);
-    return (shift >= 0 ? diag.shl64(shift) : diag.shr64(-shift)).without(sq);
-  });
-  var hyperbola = (sq, range, occupied) => {
-    const o = range.intersect(occupied);
-    const fwd = o.minus64(SquareSet.fromSquare(sq));
-    const rev = o.bswap64().minus64(SquareSet.fromSquare(56 ^ sq));
-    return fwd.xor(rev.bswap64()).intersect(range);
-  };
-  var rankAttacks = (sq, occupied) => {
-    const range = RANK_RANGE[sq];
-    const o = range.intersect(occupied);
-    const fwd = o.minus64(SquareSet.fromSquare(sq));
-    const rev = o.rbit64().minus64(SquareSet.fromSquare(63 - sq));
-    return fwd.xor(rev.rbit64()).intersect(range);
-  };
-  var bishopAttacks = (square, occupied) => {
-    return hyperbola(square, DIAG_RANGE[square], occupied).xor(hyperbola(square, ANTI_DIAG_RANGE[square], occupied));
-  };
-  var rookAttacks = (square, occupied) => hyperbola(square, FILE_RANGE[square], occupied).xor(rankAttacks(square, occupied));
-  var queenAttacks = (square, occupied) => bishopAttacks(square, occupied).xor(rookAttacks(square, occupied));
-  var ray = (a, b) => {
-    const other = SquareSet.fromSquare(b);
-    if (RANK_RANGE[a].intersects(other))
-      return RANK_RANGE[a].with(a);
-    if (ANTI_DIAG_RANGE[a].intersects(other))
-      return ANTI_DIAG_RANGE[a].with(a);
-    if (DIAG_RANGE[a].intersects(other))
-      return DIAG_RANGE[a].with(a);
-    if (FILE_RANGE[a].intersects(other))
-      return FILE_RANGE[a].with(a);
-    return SquareSet.empty();
-  };
-  var between = (a, b) => ray(a, b).intersect(SquareSet.full().shl64(a).xor(SquareSet.full().shl64(b))).withoutFirst();
-
   // node_modules/chessops/dist/board.js
   var Board = class _Board {
     constructor() {
@@ -539,6 +452,548 @@
       return this.pieces(color, "king").singleSquare();
     }
   };
+
+  // node_modules/chessops/dist/setup.js
+  var MaterialSide = class _MaterialSide {
+    constructor() {
+    }
+    static empty() {
+      const m = new _MaterialSide();
+      for (const role of ROLES)
+        m[role] = 0;
+      return m;
+    }
+    static fromBoard(board, color) {
+      const m = new _MaterialSide();
+      for (const role of ROLES)
+        m[role] = board.pieces(color, role).size();
+      return m;
+    }
+    clone() {
+      const m = new _MaterialSide();
+      for (const role of ROLES)
+        m[role] = this[role];
+      return m;
+    }
+    equals(other) {
+      return ROLES.every((role) => this[role] === other[role]);
+    }
+    add(other) {
+      const m = new _MaterialSide();
+      for (const role of ROLES)
+        m[role] = this[role] + other[role];
+      return m;
+    }
+    subtract(other) {
+      const m = new _MaterialSide();
+      for (const role of ROLES)
+        m[role] = this[role] - other[role];
+      return m;
+    }
+    nonEmpty() {
+      return ROLES.some((role) => this[role] > 0);
+    }
+    isEmpty() {
+      return !this.nonEmpty();
+    }
+    hasPawns() {
+      return this.pawn > 0;
+    }
+    hasNonPawns() {
+      return this.knight > 0 || this.bishop > 0 || this.rook > 0 || this.queen > 0 || this.king > 0;
+    }
+    size() {
+      return this.pawn + this.knight + this.bishop + this.rook + this.queen + this.king;
+    }
+  };
+  var Material = class _Material {
+    constructor(white, black) {
+      this.white = white;
+      this.black = black;
+    }
+    static empty() {
+      return new _Material(MaterialSide.empty(), MaterialSide.empty());
+    }
+    static fromBoard(board) {
+      return new _Material(MaterialSide.fromBoard(board, "white"), MaterialSide.fromBoard(board, "black"));
+    }
+    clone() {
+      return new _Material(this.white.clone(), this.black.clone());
+    }
+    equals(other) {
+      return this.white.equals(other.white) && this.black.equals(other.black);
+    }
+    add(other) {
+      return new _Material(this.white.add(other.white), this.black.add(other.black));
+    }
+    subtract(other) {
+      return new _Material(this.white.subtract(other.white), this.black.subtract(other.black));
+    }
+    count(role) {
+      return this.white[role] + this.black[role];
+    }
+    size() {
+      return this.white.size() + this.black.size();
+    }
+    isEmpty() {
+      return this.white.isEmpty() && this.black.isEmpty();
+    }
+    nonEmpty() {
+      return !this.isEmpty();
+    }
+    hasPawns() {
+      return this.white.hasPawns() || this.black.hasPawns();
+    }
+    hasNonPawns() {
+      return this.white.hasNonPawns() || this.black.hasNonPawns();
+    }
+  };
+  var RemainingChecks = class _RemainingChecks {
+    constructor(white, black) {
+      this.white = white;
+      this.black = black;
+    }
+    static default() {
+      return new _RemainingChecks(3, 3);
+    }
+    clone() {
+      return new _RemainingChecks(this.white, this.black);
+    }
+    equals(other) {
+      return this.white === other.white && this.black === other.black;
+    }
+  };
+
+  // node_modules/chessops/dist/util.js
+  var defined = (v) => v !== void 0;
+  var opposite = (color) => color === "white" ? "black" : "white";
+  var squareRank = (square) => square >> 3;
+  var squareFile = (square) => square & 7;
+  var squareFromCoords = (file, rank) => 0 <= file && file < 8 && 0 <= rank && rank < 8 ? file + 8 * rank : void 0;
+  var roleToChar = (role) => {
+    switch (role) {
+      case "pawn":
+        return "p";
+      case "knight":
+        return "n";
+      case "bishop":
+        return "b";
+      case "rook":
+        return "r";
+      case "queen":
+        return "q";
+      case "king":
+        return "k";
+    }
+  };
+  function charToRole(ch) {
+    switch (ch.toLowerCase()) {
+      case "p":
+        return "pawn";
+      case "n":
+        return "knight";
+      case "b":
+        return "bishop";
+      case "r":
+        return "rook";
+      case "q":
+        return "queen";
+      case "k":
+        return "king";
+      default:
+        return;
+    }
+  }
+  function parseSquare(str) {
+    if (str.length !== 2)
+      return;
+    return squareFromCoords(str.charCodeAt(0) - "a".charCodeAt(0), str.charCodeAt(1) - "1".charCodeAt(0));
+  }
+  var makeSquare = (square) => FILE_NAMES[squareFile(square)] + RANK_NAMES[squareRank(square)];
+  var parseUci = (str) => {
+    if (str[1] === "@" && str.length === 4) {
+      const role = charToRole(str[0]);
+      const to = parseSquare(str.slice(2));
+      if (role && defined(to))
+        return { role, to };
+    } else if (str.length === 4 || str.length === 5) {
+      const from = parseSquare(str.slice(0, 2));
+      const to = parseSquare(str.slice(2, 4));
+      let promotion;
+      if (str.length === 5) {
+        promotion = charToRole(str[4]);
+        if (!promotion)
+          return;
+      }
+      if (defined(from) && defined(to))
+        return { from, to, promotion };
+    }
+    return;
+  };
+  var makeUci = (move) => isDrop(move) ? `${roleToChar(move.role).toUpperCase()}@${makeSquare(move.to)}` : makeSquare(move.from) + makeSquare(move.to) + (move.promotion ? roleToChar(move.promotion) : "");
+  var kingCastlesTo = (color, side) => color === "white" ? side === "a" ? 2 : 6 : side === "a" ? 58 : 62;
+  var rookCastlesTo = (color, side) => color === "white" ? side === "a" ? 3 : 5 : side === "a" ? 59 : 61;
+
+  // node_modules/chessops/dist/fen.js
+  var INITIAL_BOARD_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR";
+  var INITIAL_EPD = INITIAL_BOARD_FEN + " w KQkq -";
+  var INITIAL_FEN = INITIAL_EPD + " 0 1";
+  var EMPTY_BOARD_FEN = "8/8/8/8/8/8/8/8";
+  var EMPTY_EPD = EMPTY_BOARD_FEN + " w - -";
+  var EMPTY_FEN = EMPTY_EPD + " 0 1";
+  var InvalidFen;
+  (function(InvalidFen2) {
+    InvalidFen2["Fen"] = "ERR_FEN";
+    InvalidFen2["Board"] = "ERR_BOARD";
+    InvalidFen2["Pockets"] = "ERR_POCKETS";
+    InvalidFen2["Turn"] = "ERR_TURN";
+    InvalidFen2["Castling"] = "ERR_CASTLING";
+    InvalidFen2["EpSquare"] = "ERR_EP_SQUARE";
+    InvalidFen2["RemainingChecks"] = "ERR_REMAINING_CHECKS";
+    InvalidFen2["Halfmoves"] = "ERR_HALFMOVES";
+    InvalidFen2["Fullmoves"] = "ERR_FULLMOVES";
+  })(InvalidFen || (InvalidFen = {}));
+  var FenError = class extends Error {
+  };
+  var nthIndexOf = (haystack, needle, n) => {
+    let index = haystack.indexOf(needle);
+    while (n-- > 0) {
+      if (index === -1)
+        break;
+      index = haystack.indexOf(needle, index + needle.length);
+    }
+    return index;
+  };
+  var parseSmallUint = (str) => /^\d{1,4}$/.test(str) ? parseInt(str, 10) : void 0;
+  var charToPiece = (ch) => {
+    const role = charToRole(ch);
+    return role && { role, color: ch.toLowerCase() === ch ? "black" : "white" };
+  };
+  var parseBoardFen = (boardPart) => {
+    const board = Board.empty();
+    let rank = 7;
+    let file = 0;
+    for (let i = 0; i < boardPart.length; i++) {
+      const c = boardPart[i];
+      if (c === "/" && file === 8) {
+        file = 0;
+        rank--;
+      } else {
+        const step = parseInt(c, 10);
+        if (step > 0)
+          file += step;
+        else {
+          if (file >= 8 || rank < 0)
+            return Result.err(new FenError(InvalidFen.Board));
+          const square = file + rank * 8;
+          const piece = charToPiece(c);
+          if (!piece)
+            return Result.err(new FenError(InvalidFen.Board));
+          if (boardPart[i + 1] === "~") {
+            piece.promoted = true;
+            i++;
+          }
+          board.set(square, piece);
+          file++;
+        }
+      }
+    }
+    if (rank !== 0 || file !== 8)
+      return Result.err(new FenError(InvalidFen.Board));
+    return Result.ok(board);
+  };
+  var parsePockets = (pocketPart) => {
+    if (pocketPart.length > 64)
+      return Result.err(new FenError(InvalidFen.Pockets));
+    const pockets = Material.empty();
+    for (const c of pocketPart) {
+      const piece = charToPiece(c);
+      if (!piece)
+        return Result.err(new FenError(InvalidFen.Pockets));
+      pockets[piece.color][piece.role]++;
+    }
+    return Result.ok(pockets);
+  };
+  var parseCastlingFen = (board, castlingPart) => {
+    let castlingRights = SquareSet.empty();
+    if (castlingPart === "-")
+      return Result.ok(castlingRights);
+    for (const c of castlingPart) {
+      const lower = c.toLowerCase();
+      const color = c === lower ? "black" : "white";
+      const rank = color === "white" ? 0 : 7;
+      if ("a" <= lower && lower <= "h") {
+        castlingRights = castlingRights.with(squareFromCoords(lower.charCodeAt(0) - "a".charCodeAt(0), rank));
+      } else if (lower === "k" || lower === "q") {
+        const rooksAndKings = board[color].intersect(SquareSet.backrank(color)).intersect(board.rook.union(board.king));
+        const candidate = lower === "k" ? rooksAndKings.last() : rooksAndKings.first();
+        castlingRights = castlingRights.with(defined(candidate) && board.rook.has(candidate) ? candidate : squareFromCoords(lower === "k" ? 7 : 0, rank));
+      } else
+        return Result.err(new FenError(InvalidFen.Castling));
+    }
+    if (COLORS.some((color) => SquareSet.backrank(color).intersect(castlingRights).size() > 2)) {
+      return Result.err(new FenError(InvalidFen.Castling));
+    }
+    return Result.ok(castlingRights);
+  };
+  var parseRemainingChecks = (part) => {
+    const parts = part.split("+");
+    if (parts.length === 3 && parts[0] === "") {
+      const white = parseSmallUint(parts[1]);
+      const black = parseSmallUint(parts[2]);
+      if (!defined(white) || white > 3 || !defined(black) || black > 3) {
+        return Result.err(new FenError(InvalidFen.RemainingChecks));
+      }
+      return Result.ok(new RemainingChecks(3 - white, 3 - black));
+    } else if (parts.length === 2) {
+      const white = parseSmallUint(parts[0]);
+      const black = parseSmallUint(parts[1]);
+      if (!defined(white) || white > 3 || !defined(black) || black > 3) {
+        return Result.err(new FenError(InvalidFen.RemainingChecks));
+      }
+      return Result.ok(new RemainingChecks(white, black));
+    } else
+      return Result.err(new FenError(InvalidFen.RemainingChecks));
+  };
+  var parseFen = (fen) => {
+    const parts = fen.split(/[\s_]+/);
+    const boardPart = parts.shift();
+    let board;
+    let pockets = Result.ok(void 0);
+    if (boardPart.endsWith("]")) {
+      const pocketStart = boardPart.indexOf("[");
+      if (pocketStart === -1)
+        return Result.err(new FenError(InvalidFen.Fen));
+      board = parseBoardFen(boardPart.slice(0, pocketStart));
+      pockets = parsePockets(boardPart.slice(pocketStart + 1, -1));
+    } else {
+      const pocketStart = nthIndexOf(boardPart, "/", 7);
+      if (pocketStart === -1)
+        board = parseBoardFen(boardPart);
+      else {
+        board = parseBoardFen(boardPart.slice(0, pocketStart));
+        pockets = parsePockets(boardPart.slice(pocketStart + 1));
+      }
+    }
+    let turn;
+    const turnPart = parts.shift();
+    if (!defined(turnPart) || turnPart === "w")
+      turn = "white";
+    else if (turnPart === "b")
+      turn = "black";
+    else
+      return Result.err(new FenError(InvalidFen.Turn));
+    return board.chain((board2) => {
+      const castlingPart = parts.shift();
+      const castlingRights = defined(castlingPart) ? parseCastlingFen(board2, castlingPart) : Result.ok(SquareSet.empty());
+      const epPart = parts.shift();
+      let epSquare;
+      if (defined(epPart) && epPart !== "-") {
+        epSquare = parseSquare(epPart);
+        if (!defined(epSquare))
+          return Result.err(new FenError(InvalidFen.EpSquare));
+      }
+      let halfmovePart = parts.shift();
+      let earlyRemainingChecks;
+      if (defined(halfmovePart) && halfmovePart.includes("+")) {
+        earlyRemainingChecks = parseRemainingChecks(halfmovePart);
+        halfmovePart = parts.shift();
+      }
+      const halfmoves = defined(halfmovePart) ? parseSmallUint(halfmovePart) : 0;
+      if (!defined(halfmoves))
+        return Result.err(new FenError(InvalidFen.Halfmoves));
+      const fullmovesPart = parts.shift();
+      const fullmoves = defined(fullmovesPart) ? parseSmallUint(fullmovesPart) : 1;
+      if (!defined(fullmoves))
+        return Result.err(new FenError(InvalidFen.Fullmoves));
+      const remainingChecksPart = parts.shift();
+      let remainingChecks = Result.ok(void 0);
+      if (defined(remainingChecksPart)) {
+        if (defined(earlyRemainingChecks))
+          return Result.err(new FenError(InvalidFen.RemainingChecks));
+        remainingChecks = parseRemainingChecks(remainingChecksPart);
+      } else if (defined(earlyRemainingChecks)) {
+        remainingChecks = earlyRemainingChecks;
+      }
+      if (parts.length > 0)
+        return Result.err(new FenError(InvalidFen.Fen));
+      return pockets.chain((pockets2) => castlingRights.chain((castlingRights2) => remainingChecks.map((remainingChecks2) => {
+        return {
+          board: board2,
+          pockets: pockets2,
+          turn,
+          castlingRights: castlingRights2,
+          remainingChecks: remainingChecks2,
+          epSquare,
+          halfmoves,
+          fullmoves: Math.max(1, fullmoves)
+        };
+      })));
+    });
+  };
+  var makePiece = (piece) => {
+    let r = roleToChar(piece.role);
+    if (piece.color === "white")
+      r = r.toUpperCase();
+    if (piece.promoted)
+      r += "~";
+    return r;
+  };
+  var makeBoardFen = (board) => {
+    let fen = "";
+    let empty = 0;
+    for (let rank = 7; rank >= 0; rank--) {
+      for (let file = 0; file < 8; file++) {
+        const square = file + rank * 8;
+        const piece = board.get(square);
+        if (!piece)
+          empty++;
+        else {
+          if (empty > 0) {
+            fen += empty;
+            empty = 0;
+          }
+          fen += makePiece(piece);
+        }
+        if (file === 7) {
+          if (empty > 0) {
+            fen += empty;
+            empty = 0;
+          }
+          if (rank !== 0)
+            fen += "/";
+        }
+      }
+    }
+    return fen;
+  };
+  var makePocket = (material) => ROLES.map((role) => roleToChar(role).repeat(material[role])).join("");
+  var makePockets = (pocket) => makePocket(pocket.white).toUpperCase() + makePocket(pocket.black);
+  var makeCastlingFen = (board, castlingRights) => {
+    let fen = "";
+    for (const color of COLORS) {
+      const backrank = SquareSet.backrank(color);
+      let king = board.kingOf(color);
+      if (defined(king) && !backrank.has(king))
+        king = void 0;
+      const candidates = board.pieces(color, "rook").intersect(backrank);
+      for (const rook of castlingRights.intersect(backrank).reversed()) {
+        if (rook === candidates.first() && defined(king) && rook < king) {
+          fen += color === "white" ? "Q" : "q";
+        } else if (rook === candidates.last() && defined(king) && king < rook) {
+          fen += color === "white" ? "K" : "k";
+        } else {
+          const file = FILE_NAMES[squareFile(rook)];
+          fen += color === "white" ? file.toUpperCase() : file;
+        }
+      }
+    }
+    return fen || "-";
+  };
+  var makeRemainingChecks = (checks) => `${checks.white}+${checks.black}`;
+  var makeFen = (setup, opts) => [
+    makeBoardFen(setup.board) + (setup.pockets ? `[${makePockets(setup.pockets)}]` : ""),
+    setup.turn[0],
+    makeCastlingFen(setup.board, setup.castlingRights),
+    defined(setup.epSquare) ? makeSquare(setup.epSquare) : "-",
+    ...setup.remainingChecks ? [makeRemainingChecks(setup.remainingChecks)] : [],
+    ...(opts === null || opts === void 0 ? void 0 : opts.epd) ? [] : [Math.max(0, Math.min(setup.halfmoves, 9999)), Math.max(1, Math.min(setup.fullmoves, 9999))]
+  ].join(" ");
+
+  // lc0-game.mjs
+  var LC0_MODELS = {
+    "11258-96x8-se": "Pr\xE4zise Taktik, solides Positionsspiel \xB7 ca. 2150\u20132250 Elo",
+    "evilgyal-6": "Chaotisch, gambitfreudig \xB7 ca. 1700\u20131800 Elo",
+    "mean-girl-8": "Aggressiv, ungew\xF6hnliche Opfer \xB7 ca. 1200\u20131400 Elo",
+    "tiny-gyal": "Anf\xE4ngerfreundlich, macht viele Fehler \xB7 ca. 800\u20131000 Elo",
+    "t70-703810": "Klassisches Leela-Selbstspiel \xB7 ca. 2200\u20132350 Elo",
+    t42850: "Strategisch, tiefes Positionsspiel \xB7 ca. 2525\u20132581 STS",
+    "t71-frc": "Fischer Random \xB7 ca. 2500 Elo"
+  };
+  var ODDS_ROLES = { queen: ["Dame", 1], rook: ["Turm", 2], knight: ["Springer", 2], bishop: ["L\xE4ufer", 2], pawn: ["Bauer", 8] };
+  function applyFigureOdds(fen, color, odds) {
+    const setup = parseFen(fen).unwrap();
+    for (const [role, [, max]] of Object.entries(ODDS_ROLES)) {
+      const count = Math.max(0, Math.min(max, Math.trunc(Number(odds[role])) || 0));
+      const squares = [...setup.board.pieces(color, role)];
+      if (color === "white") squares.reverse();
+      for (const square of squares.slice(0, count)) {
+        setup.board.take(square);
+        setup.castlingRights = setup.castlingRights.without(square);
+      }
+    }
+    return makeFen(setup);
+  }
+
+  // node_modules/chessops/dist/attacks.js
+  var computeRange = (square, deltas) => {
+    let range = SquareSet.empty();
+    for (const delta of deltas) {
+      const sq = square + delta;
+      if (0 <= sq && sq < 64 && Math.abs(squareFile(square) - squareFile(sq)) <= 2) {
+        range = range.with(sq);
+      }
+    }
+    return range;
+  };
+  var tabulate = (f) => {
+    const table = [];
+    for (let square = 0; square < 64; square++)
+      table[square] = f(square);
+    return table;
+  };
+  var KING_ATTACKS = tabulate((sq) => computeRange(sq, [-9, -8, -7, -1, 1, 7, 8, 9]));
+  var KNIGHT_ATTACKS = tabulate((sq) => computeRange(sq, [-17, -15, -10, -6, 6, 10, 15, 17]));
+  var PAWN_ATTACKS = {
+    white: tabulate((sq) => computeRange(sq, [7, 9])),
+    black: tabulate((sq) => computeRange(sq, [-7, -9]))
+  };
+  var kingAttacks = (square) => KING_ATTACKS[square];
+  var knightAttacks = (square) => KNIGHT_ATTACKS[square];
+  var pawnAttacks = (color, square) => PAWN_ATTACKS[color][square];
+  var FILE_RANGE = tabulate((sq) => SquareSet.fromFile(squareFile(sq)).without(sq));
+  var RANK_RANGE = tabulate((sq) => SquareSet.fromRank(squareRank(sq)).without(sq));
+  var DIAG_RANGE = tabulate((sq) => {
+    const diag = new SquareSet(134480385, 2151686160);
+    const shift = 8 * (squareRank(sq) - squareFile(sq));
+    return (shift >= 0 ? diag.shl64(shift) : diag.shr64(-shift)).without(sq);
+  });
+  var ANTI_DIAG_RANGE = tabulate((sq) => {
+    const diag = new SquareSet(270549120, 16909320);
+    const shift = 8 * (squareRank(sq) + squareFile(sq) - 7);
+    return (shift >= 0 ? diag.shl64(shift) : diag.shr64(-shift)).without(sq);
+  });
+  var hyperbola = (sq, range, occupied) => {
+    const o = range.intersect(occupied);
+    const fwd = o.minus64(SquareSet.fromSquare(sq));
+    const rev = o.bswap64().minus64(SquareSet.fromSquare(56 ^ sq));
+    return fwd.xor(rev.bswap64()).intersect(range);
+  };
+  var rankAttacks = (sq, occupied) => {
+    const range = RANK_RANGE[sq];
+    const o = range.intersect(occupied);
+    const fwd = o.minus64(SquareSet.fromSquare(sq));
+    const rev = o.rbit64().minus64(SquareSet.fromSquare(63 - sq));
+    return fwd.xor(rev.rbit64()).intersect(range);
+  };
+  var bishopAttacks = (square, occupied) => {
+    return hyperbola(square, DIAG_RANGE[square], occupied).xor(hyperbola(square, ANTI_DIAG_RANGE[square], occupied));
+  };
+  var rookAttacks = (square, occupied) => hyperbola(square, FILE_RANGE[square], occupied).xor(rankAttacks(square, occupied));
+  var queenAttacks = (square, occupied) => bishopAttacks(square, occupied).xor(rookAttacks(square, occupied));
+  var ray = (a, b) => {
+    const other = SquareSet.fromSquare(b);
+    if (RANK_RANGE[a].intersects(other))
+      return RANK_RANGE[a].with(a);
+    if (ANTI_DIAG_RANGE[a].intersects(other))
+      return ANTI_DIAG_RANGE[a].with(a);
+    if (DIAG_RANGE[a].intersects(other))
+      return DIAG_RANGE[a].with(a);
+    if (FILE_RANGE[a].intersects(other))
+      return FILE_RANGE[a].with(a);
+    return SquareSet.empty();
+  };
+  var between = (a, b) => ray(a, b).intersect(SquareSet.full().shl64(a).xor(SquareSet.full().shl64(b))).withoutFirst();
 
   // node_modules/chessops/dist/chess.js
   var IllegalSetup;
@@ -1121,383 +1576,6 @@
   };
   var makeSan = (pos, move) => makeSanAndPlay(pos.clone(), move);
 
-  // node_modules/chessops/dist/setup.js
-  var MaterialSide = class _MaterialSide {
-    constructor() {
-    }
-    static empty() {
-      const m = new _MaterialSide();
-      for (const role of ROLES)
-        m[role] = 0;
-      return m;
-    }
-    static fromBoard(board, color) {
-      const m = new _MaterialSide();
-      for (const role of ROLES)
-        m[role] = board.pieces(color, role).size();
-      return m;
-    }
-    clone() {
-      const m = new _MaterialSide();
-      for (const role of ROLES)
-        m[role] = this[role];
-      return m;
-    }
-    equals(other) {
-      return ROLES.every((role) => this[role] === other[role]);
-    }
-    add(other) {
-      const m = new _MaterialSide();
-      for (const role of ROLES)
-        m[role] = this[role] + other[role];
-      return m;
-    }
-    subtract(other) {
-      const m = new _MaterialSide();
-      for (const role of ROLES)
-        m[role] = this[role] - other[role];
-      return m;
-    }
-    nonEmpty() {
-      return ROLES.some((role) => this[role] > 0);
-    }
-    isEmpty() {
-      return !this.nonEmpty();
-    }
-    hasPawns() {
-      return this.pawn > 0;
-    }
-    hasNonPawns() {
-      return this.knight > 0 || this.bishop > 0 || this.rook > 0 || this.queen > 0 || this.king > 0;
-    }
-    size() {
-      return this.pawn + this.knight + this.bishop + this.rook + this.queen + this.king;
-    }
-  };
-  var Material = class _Material {
-    constructor(white, black) {
-      this.white = white;
-      this.black = black;
-    }
-    static empty() {
-      return new _Material(MaterialSide.empty(), MaterialSide.empty());
-    }
-    static fromBoard(board) {
-      return new _Material(MaterialSide.fromBoard(board, "white"), MaterialSide.fromBoard(board, "black"));
-    }
-    clone() {
-      return new _Material(this.white.clone(), this.black.clone());
-    }
-    equals(other) {
-      return this.white.equals(other.white) && this.black.equals(other.black);
-    }
-    add(other) {
-      return new _Material(this.white.add(other.white), this.black.add(other.black));
-    }
-    subtract(other) {
-      return new _Material(this.white.subtract(other.white), this.black.subtract(other.black));
-    }
-    count(role) {
-      return this.white[role] + this.black[role];
-    }
-    size() {
-      return this.white.size() + this.black.size();
-    }
-    isEmpty() {
-      return this.white.isEmpty() && this.black.isEmpty();
-    }
-    nonEmpty() {
-      return !this.isEmpty();
-    }
-    hasPawns() {
-      return this.white.hasPawns() || this.black.hasPawns();
-    }
-    hasNonPawns() {
-      return this.white.hasNonPawns() || this.black.hasNonPawns();
-    }
-  };
-  var RemainingChecks = class _RemainingChecks {
-    constructor(white, black) {
-      this.white = white;
-      this.black = black;
-    }
-    static default() {
-      return new _RemainingChecks(3, 3);
-    }
-    clone() {
-      return new _RemainingChecks(this.white, this.black);
-    }
-    equals(other) {
-      return this.white === other.white && this.black === other.black;
-    }
-  };
-
-  // node_modules/chessops/dist/fen.js
-  var INITIAL_BOARD_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR";
-  var INITIAL_EPD = INITIAL_BOARD_FEN + " w KQkq -";
-  var INITIAL_FEN = INITIAL_EPD + " 0 1";
-  var EMPTY_BOARD_FEN = "8/8/8/8/8/8/8/8";
-  var EMPTY_EPD = EMPTY_BOARD_FEN + " w - -";
-  var EMPTY_FEN = EMPTY_EPD + " 0 1";
-  var InvalidFen;
-  (function(InvalidFen2) {
-    InvalidFen2["Fen"] = "ERR_FEN";
-    InvalidFen2["Board"] = "ERR_BOARD";
-    InvalidFen2["Pockets"] = "ERR_POCKETS";
-    InvalidFen2["Turn"] = "ERR_TURN";
-    InvalidFen2["Castling"] = "ERR_CASTLING";
-    InvalidFen2["EpSquare"] = "ERR_EP_SQUARE";
-    InvalidFen2["RemainingChecks"] = "ERR_REMAINING_CHECKS";
-    InvalidFen2["Halfmoves"] = "ERR_HALFMOVES";
-    InvalidFen2["Fullmoves"] = "ERR_FULLMOVES";
-  })(InvalidFen || (InvalidFen = {}));
-  var FenError = class extends Error {
-  };
-  var nthIndexOf = (haystack, needle, n) => {
-    let index = haystack.indexOf(needle);
-    while (n-- > 0) {
-      if (index === -1)
-        break;
-      index = haystack.indexOf(needle, index + needle.length);
-    }
-    return index;
-  };
-  var parseSmallUint = (str) => /^\d{1,4}$/.test(str) ? parseInt(str, 10) : void 0;
-  var charToPiece = (ch) => {
-    const role = charToRole(ch);
-    return role && { role, color: ch.toLowerCase() === ch ? "black" : "white" };
-  };
-  var parseBoardFen = (boardPart) => {
-    const board = Board.empty();
-    let rank = 7;
-    let file = 0;
-    for (let i = 0; i < boardPart.length; i++) {
-      const c = boardPart[i];
-      if (c === "/" && file === 8) {
-        file = 0;
-        rank--;
-      } else {
-        const step = parseInt(c, 10);
-        if (step > 0)
-          file += step;
-        else {
-          if (file >= 8 || rank < 0)
-            return Result.err(new FenError(InvalidFen.Board));
-          const square = file + rank * 8;
-          const piece = charToPiece(c);
-          if (!piece)
-            return Result.err(new FenError(InvalidFen.Board));
-          if (boardPart[i + 1] === "~") {
-            piece.promoted = true;
-            i++;
-          }
-          board.set(square, piece);
-          file++;
-        }
-      }
-    }
-    if (rank !== 0 || file !== 8)
-      return Result.err(new FenError(InvalidFen.Board));
-    return Result.ok(board);
-  };
-  var parsePockets = (pocketPart) => {
-    if (pocketPart.length > 64)
-      return Result.err(new FenError(InvalidFen.Pockets));
-    const pockets = Material.empty();
-    for (const c of pocketPart) {
-      const piece = charToPiece(c);
-      if (!piece)
-        return Result.err(new FenError(InvalidFen.Pockets));
-      pockets[piece.color][piece.role]++;
-    }
-    return Result.ok(pockets);
-  };
-  var parseCastlingFen = (board, castlingPart) => {
-    let castlingRights = SquareSet.empty();
-    if (castlingPart === "-")
-      return Result.ok(castlingRights);
-    for (const c of castlingPart) {
-      const lower = c.toLowerCase();
-      const color = c === lower ? "black" : "white";
-      const rank = color === "white" ? 0 : 7;
-      if ("a" <= lower && lower <= "h") {
-        castlingRights = castlingRights.with(squareFromCoords(lower.charCodeAt(0) - "a".charCodeAt(0), rank));
-      } else if (lower === "k" || lower === "q") {
-        const rooksAndKings = board[color].intersect(SquareSet.backrank(color)).intersect(board.rook.union(board.king));
-        const candidate = lower === "k" ? rooksAndKings.last() : rooksAndKings.first();
-        castlingRights = castlingRights.with(defined(candidate) && board.rook.has(candidate) ? candidate : squareFromCoords(lower === "k" ? 7 : 0, rank));
-      } else
-        return Result.err(new FenError(InvalidFen.Castling));
-    }
-    if (COLORS.some((color) => SquareSet.backrank(color).intersect(castlingRights).size() > 2)) {
-      return Result.err(new FenError(InvalidFen.Castling));
-    }
-    return Result.ok(castlingRights);
-  };
-  var parseRemainingChecks = (part) => {
-    const parts = part.split("+");
-    if (parts.length === 3 && parts[0] === "") {
-      const white = parseSmallUint(parts[1]);
-      const black = parseSmallUint(parts[2]);
-      if (!defined(white) || white > 3 || !defined(black) || black > 3) {
-        return Result.err(new FenError(InvalidFen.RemainingChecks));
-      }
-      return Result.ok(new RemainingChecks(3 - white, 3 - black));
-    } else if (parts.length === 2) {
-      const white = parseSmallUint(parts[0]);
-      const black = parseSmallUint(parts[1]);
-      if (!defined(white) || white > 3 || !defined(black) || black > 3) {
-        return Result.err(new FenError(InvalidFen.RemainingChecks));
-      }
-      return Result.ok(new RemainingChecks(white, black));
-    } else
-      return Result.err(new FenError(InvalidFen.RemainingChecks));
-  };
-  var parseFen = (fen) => {
-    const parts = fen.split(/[\s_]+/);
-    const boardPart = parts.shift();
-    let board;
-    let pockets = Result.ok(void 0);
-    if (boardPart.endsWith("]")) {
-      const pocketStart = boardPart.indexOf("[");
-      if (pocketStart === -1)
-        return Result.err(new FenError(InvalidFen.Fen));
-      board = parseBoardFen(boardPart.slice(0, pocketStart));
-      pockets = parsePockets(boardPart.slice(pocketStart + 1, -1));
-    } else {
-      const pocketStart = nthIndexOf(boardPart, "/", 7);
-      if (pocketStart === -1)
-        board = parseBoardFen(boardPart);
-      else {
-        board = parseBoardFen(boardPart.slice(0, pocketStart));
-        pockets = parsePockets(boardPart.slice(pocketStart + 1));
-      }
-    }
-    let turn;
-    const turnPart = parts.shift();
-    if (!defined(turnPart) || turnPart === "w")
-      turn = "white";
-    else if (turnPart === "b")
-      turn = "black";
-    else
-      return Result.err(new FenError(InvalidFen.Turn));
-    return board.chain((board2) => {
-      const castlingPart = parts.shift();
-      const castlingRights = defined(castlingPart) ? parseCastlingFen(board2, castlingPart) : Result.ok(SquareSet.empty());
-      const epPart = parts.shift();
-      let epSquare;
-      if (defined(epPart) && epPart !== "-") {
-        epSquare = parseSquare(epPart);
-        if (!defined(epSquare))
-          return Result.err(new FenError(InvalidFen.EpSquare));
-      }
-      let halfmovePart = parts.shift();
-      let earlyRemainingChecks;
-      if (defined(halfmovePart) && halfmovePart.includes("+")) {
-        earlyRemainingChecks = parseRemainingChecks(halfmovePart);
-        halfmovePart = parts.shift();
-      }
-      const halfmoves = defined(halfmovePart) ? parseSmallUint(halfmovePart) : 0;
-      if (!defined(halfmoves))
-        return Result.err(new FenError(InvalidFen.Halfmoves));
-      const fullmovesPart = parts.shift();
-      const fullmoves = defined(fullmovesPart) ? parseSmallUint(fullmovesPart) : 1;
-      if (!defined(fullmoves))
-        return Result.err(new FenError(InvalidFen.Fullmoves));
-      const remainingChecksPart = parts.shift();
-      let remainingChecks = Result.ok(void 0);
-      if (defined(remainingChecksPart)) {
-        if (defined(earlyRemainingChecks))
-          return Result.err(new FenError(InvalidFen.RemainingChecks));
-        remainingChecks = parseRemainingChecks(remainingChecksPart);
-      } else if (defined(earlyRemainingChecks)) {
-        remainingChecks = earlyRemainingChecks;
-      }
-      if (parts.length > 0)
-        return Result.err(new FenError(InvalidFen.Fen));
-      return pockets.chain((pockets2) => castlingRights.chain((castlingRights2) => remainingChecks.map((remainingChecks2) => {
-        return {
-          board: board2,
-          pockets: pockets2,
-          turn,
-          castlingRights: castlingRights2,
-          remainingChecks: remainingChecks2,
-          epSquare,
-          halfmoves,
-          fullmoves: Math.max(1, fullmoves)
-        };
-      })));
-    });
-  };
-  var makePiece = (piece) => {
-    let r = roleToChar(piece.role);
-    if (piece.color === "white")
-      r = r.toUpperCase();
-    if (piece.promoted)
-      r += "~";
-    return r;
-  };
-  var makeBoardFen = (board) => {
-    let fen = "";
-    let empty = 0;
-    for (let rank = 7; rank >= 0; rank--) {
-      for (let file = 0; file < 8; file++) {
-        const square = file + rank * 8;
-        const piece = board.get(square);
-        if (!piece)
-          empty++;
-        else {
-          if (empty > 0) {
-            fen += empty;
-            empty = 0;
-          }
-          fen += makePiece(piece);
-        }
-        if (file === 7) {
-          if (empty > 0) {
-            fen += empty;
-            empty = 0;
-          }
-          if (rank !== 0)
-            fen += "/";
-        }
-      }
-    }
-    return fen;
-  };
-  var makePocket = (material) => ROLES.map((role) => roleToChar(role).repeat(material[role])).join("");
-  var makePockets = (pocket) => makePocket(pocket.white).toUpperCase() + makePocket(pocket.black);
-  var makeCastlingFen = (board, castlingRights) => {
-    let fen = "";
-    for (const color of COLORS) {
-      const backrank = SquareSet.backrank(color);
-      let king = board.kingOf(color);
-      if (defined(king) && !backrank.has(king))
-        king = void 0;
-      const candidates = board.pieces(color, "rook").intersect(backrank);
-      for (const rook of castlingRights.intersect(backrank).reversed()) {
-        if (rook === candidates.first() && defined(king) && rook < king) {
-          fen += color === "white" ? "Q" : "q";
-        } else if (rook === candidates.last() && defined(king) && king < rook) {
-          fen += color === "white" ? "K" : "k";
-        } else {
-          const file = FILE_NAMES[squareFile(rook)];
-          fen += color === "white" ? file.toUpperCase() : file;
-        }
-      }
-    }
-    return fen || "-";
-  };
-  var makeRemainingChecks = (checks) => `${checks.white}+${checks.black}`;
-  var makeFen = (setup, opts) => [
-    makeBoardFen(setup.board) + (setup.pockets ? `[${makePockets(setup.pockets)}]` : ""),
-    setup.turn[0],
-    makeCastlingFen(setup.board, setup.castlingRights),
-    defined(setup.epSquare) ? makeSquare(setup.epSquare) : "-",
-    ...setup.remainingChecks ? [makeRemainingChecks(setup.remainingChecks)] : [],
-    ...(opts === null || opts === void 0 ? void 0 : opts.epd) ? [] : [Math.max(0, Math.min(setup.halfmoves, 9999)), Math.max(1, Math.min(setup.fullmoves, 9999))]
-  ].join(" ");
-
   // maia-chess.mjs
   var PROMOTION_CHANNELS = { queen: 0, rook: 1, bishop: 2, knight: 3 };
   var PROMOTION_ROLES = Object.keys(PROMOTION_CHANNELS);
@@ -1876,8 +1954,61 @@
     { key: "classical", label: "Er\xF6ffnungsstil", low: "Hypermodern", high: "Klassisch" },
     STYLE_CONTROLS[1]
   ];
+  var lc0Setup = document.querySelector("#lc0-setup");
+  var lc0Model = document.querySelector("#lc0-model");
+  var lc0Odds = document.querySelector("#lc0-odds");
+  var isLc0 = () => ui.engine.value === "lc0";
+  var modelId = () => ui.variant.value === "chess960" ? "t71-frc" : lc0Model.value;
+  var oddsKey = () => "lc0FigureOdds:" + modelId();
+  var oddsByModel = {};
+  for (const [id, label] of Object.entries(LC0_MODELS)) {
+    if (id !== "t71-frc") lc0Model.add(new Option(label, id));
+  }
+  function pieceAssetUrl(color, role) {
+    const letters = { pawn: "p", knight: "n", bishop: "b", rook: "r", queen: "q", king: "k" };
+    const side = color === "white" ? "w" : "b";
+    const letter = letters[role];
+    const path = globalThis.LichessSettings?.getPieceAsset(pieceSettings, side, letter) ?? "system_eckig/" + side + letter + ".svg";
+    return chrome.runtime.getURL(path);
+  }
+  function renderLc0Setup() {
+    lc0Setup.hidden = !isLc0();
+    document.querySelector("#game-style-panel").hidden = isLc0();
+    document.querySelector("#lc0-model-label").hidden = ui.variant.value === "chess960";
+    if (!isLc0()) return;
+    const key = oddsKey();
+    const odds = oddsByModel[key] ?? {};
+    lc0Odds.replaceChildren();
+    for (const [role, [label, max]] of Object.entries(ODDS_ROLES)) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "button button-metal";
+      const count = Number(odds[role]) || 0;
+      const icon = document.createElement("span");
+      icon.className = "lc0-odds-piece";
+      icon.setAttribute("aria-hidden", "true");
+      const color = ui.side.value === "black" ? "white" : "black";
+      icon.style.maskImage = 'url("' + pieceAssetUrl(color, role) + '")';
+      if (ui.side.value !== "random") {
+        icon.style.backgroundColor = pieceSettings[color + "PieceColor"] ?? "currentColor";
+      }
+      const value = document.createElement("span");
+      value.textContent = "\u2212" + count;
+      button.title = label;
+      button.append(icon, value);
+      button.setAttribute("aria-label", label + ": " + count + " fehlen. Zum \xC4ndern dr\xFCcken.");
+      button.addEventListener("click", () => {
+        oddsByModel[key] = { ...odds, [role]: (count + 1) % (max + 1) };
+        void chrome.storage.local.set({ [key]: oddsByModel[key] }).catch(() => setEngineStatus("Figurenvorgabe konnte nicht gespeichert werden.", true));
+        renderLc0Setup();
+        lc0Odds.children[[...Object.keys(ODDS_ROLES)].indexOf(role)]?.focus();
+      });
+      lc0Odds.append(button);
+    }
+  }
+  lc0Model.addEventListener("change", () => ui.engine.dispatchEvent(new Event("change")));
   var isNova = () => ui.engine.value === "nova";
-  var engineName = () => isNova() ? "NovaChess" : "Maia";
+  var engineName = () => isLc0() ? LC0_MODELS[modelId()] : isNova() ? "NovaChess" : "Maia";
   var botKey = () => isNova() ? "nova" : "maia";
   var botProfileKey = (engine, variant) => variant === "chess960" ? engine + "960" : engine;
   var currentBotProfileKey = () => botProfileKey(botKey(), ui.variant.value);
@@ -1892,6 +2023,7 @@
     ]));
   }
   function styleControls() {
+    if (isLc0()) return [];
     const [elo, ...other] = isNova() ? NOVA_CONTROLS : STYLE_CONTROLS;
     const max = unlockedBotElo[currentBotProfileKey()];
     return [{ ...elo, max, high: String(max), step: BOT_ELO_STEP }, ...other];
@@ -1946,7 +2078,18 @@
   var selfPlaySessionTimerInterval;
   var finishingSelfPlayTask = false;
   var pendingRequests = /* @__PURE__ */ new Map();
-  var setupControls = [ui.variant, ui.side, ui.seedInput, ui.engine];
+  var setupControls = [ui.variant, ui.side, ui.seedInput, ui.engine, lc0Model];
+  var oddsMode = requestedEngine === "lc0";
+  var fixedVariant = oddsMode && requestedVariant === "chess960" ? "chess960" : "standard";
+  for (const option of [...ui.engine.options]) {
+    if (oddsMode !== (option.value === "lc0")) option.remove();
+  }
+  for (const option of [...ui.variant.options]) {
+    if (option.value !== fixedVariant) option.remove();
+  }
+  ui.variant.value = fixedVariant;
+  ui.variant.closest("label").hidden = true;
+  ui.engine.closest("label").hidden = oddsMode;
   ui.engine.addEventListener("change", () => {
     worker?.terminate();
     worker = null;
@@ -2102,6 +2245,13 @@
     ui.start.disabled = disabled;
   }
   function initializeStyleControls() {
+    renderLc0Setup();
+    const id = isLc0() ? modelId() : botKey();
+    const info = opponentInfo[id];
+    document.querySelector("#opponent-info-title").textContent = info.title ?? LC0_MODELS[id].split(" \xB7 ")[0];
+    document.querySelector("#opponent-info-training").textContent = info.training;
+    document.querySelector("#opponent-info-technique").textContent = info.technique;
+    document.querySelector("#opponent-info-source").href = info.source;
     for (const container of [ui.setupStyleControls, ui.gameStyleControls]) {
       container.replaceChildren();
       for (const control of styleControls()) {
@@ -2193,7 +2343,7 @@
   }
   async function loadSettings() {
     const keys = Object.keys(globalThis.LichessSettings?.defaults ?? {});
-    const stored = await chrome.storage.local.get([...selfPlay ? [SELF_PLAY_KEY] : [STORAGE_KEY, SETUP_KEY, ...Object.values(BOT_STYLE_KEYS), BOT_LEVEL_KEY], ...keys]);
+    const stored = await chrome.storage.local.get([...selfPlay ? [SELF_PLAY_KEY] : [STORAGE_KEY, SETUP_KEY, ...Object.values(BOT_STYLE_KEYS), BOT_LEVEL_KEY, ...Object.keys(LC0_MODELS).map((id) => "lc0FigureOdds:" + id)], ...keys]);
     if (globalThis.LichessSettings) pieceSettings = globalThis.LichessSettings.normalize(stored);
     if (selfPlay) return loadSelfPlay(stored[SELF_PLAY_KEY]);
     strength = stored[STORAGE_KEY] ? ratings.normalizeState(stored[STORAGE_KEY]) : ratings.createState();
@@ -2202,15 +2352,16 @@
       const normalize = profile.startsWith("nova") ? normalizeNovaStyle : normalizeMaiaBotStyle;
       return [profile, normalize(stored[key] ?? {}, profile)];
     }));
+    for (const id of Object.keys(LC0_MODELS)) oddsByModel["lc0FigureOdds:" + id] = stored["lc0FigureOdds:" + id] ?? {};
     const setup = stored[SETUP_KEY];
+    if ([...lc0Model.options].some((option) => option.value === setup?.lc0Model)) lc0Model.value = setup.lc0Model;
     if (setup) {
-      for (const key of ["engine", "variant", "side"]) {
+      for (const key of ["engine", "side"]) {
         if ([...ui[key].options].some((option) => option.value === setup[key])) ui[key].value = setup[key];
       }
       ui.seedInput.value = typeof setup.seed === "string" ? setup.seed : "";
     }
-    if (requestedEngine === "maia" || requestedEngine === "nova") ui.engine.value = requestedEngine;
-    if (requestedVariant === "standard" || requestedVariant === "chess960") ui.variant.value = requestedVariant;
+    if ([...ui.engine.options].some((option) => option.value === requestedEngine)) ui.engine.value = requestedEngine;
     syncVariantSetup();
     ui.engine.dispatchEvent(new Event("change"));
     syncStyleControls();
@@ -2298,11 +2449,8 @@
           if (piece) button.classList.add("maia-square-occupied");
         }
         if (piece) {
-          const letters = { pawn: "p", knight: "n", bishop: "b", rook: "r", queen: "q", king: "k" };
-          const color = piece.color === "white" ? "w" : "b";
-          const path = globalThis.LichessSettings?.getPieceAsset(pieceSettings, color, letters[piece.role]) ?? `system_eckig/${color}${letters[piece.role]}.svg`;
           const image = document.createElement("img");
-          image.src = chrome.runtime.getURL(path);
+          image.src = pieceAssetUrl(piece.color, piece.role);
           image.alt = "";
           image.draggable = false;
           image.dataset.color = piece.color;
@@ -2364,7 +2512,7 @@
   }
   function updateGameLabels() {
     ui.playerLabel.textContent = `Du \xB7 ${game.playerRating}`;
-    ui.opponentLabel.textContent = `${engineName()} \xB7 ${game.botRating}`;
+    ui.opponentLabel.textContent = isLc0() ? engineName() : `${engineName()} \xB7 ${game.botRating}`;
     const opponentColor = game.playerColor === "white" ? "black" : "white";
     ui.playerMark.className = `maia-player-mark maia-${game.playerColor}-mark`;
     ui.opponentMark.className = `maia-player-mark maia-${opponentColor}-mark`;
@@ -2844,6 +2992,7 @@
     } else {
       fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
     }
+    if (isLc0()) fen = applyFigureOdds(fen, playerColor === "white" ? "black" : "white", oddsByModel[oddsKey()] ?? {});
     return { variant, playerColor, fen, seed, playerRating: profile.playerRating, botRating: botElo() };
   }
   function handleWorkerMessage({ data }) {
@@ -2902,7 +3051,7 @@
     worker.postMessage({
       type: "init",
       engine: ui.engine.value,
-      modelUrl: chrome.runtime.getURL(isNova() ? "models/nova_v3b.onnx" : "models/maia3-23m.fp16.onnx"),
+      modelUrl: chrome.runtime.getURL(isLc0() ? `models/lc0/${modelId()}.onnx.bin` : isNova() ? "models/nova_v3b.onnx" : "models/maia3-23m.fp16.onnx"),
       wasmPaths: chrome.runtime.getURL("dist/")
     });
   }
@@ -2915,6 +3064,7 @@
         type: "infer",
         id,
         fen,
+        ...isLc0() && { history: game.history.map((entry) => positionToFen(entry.position)) },
         eloSelf: game.style.elo,
         eloOppo: game.playerRating,
         style
@@ -3100,7 +3250,7 @@
     game.ended = true;
     game.result = result;
     notifyResultSound(result);
-    if (result === "win" && game.lowestBotElo === unlockedBotElo[botProfileKey(game.engine, game.variant)]) void unlockBotLevel(game);
+    if (!isLc0() && result === "win" && game.lowestBotElo === unlockedBotElo[botProfileKey(game.engine, game.variant)]) void unlockBotLevel(game);
     game.endReason = reason;
     game.winner = result === "draw" ? null : result === "win" ? game.playerColor : game.playerColor === "white" ? "black" : "white";
     const score = result === "draw" ? "1/2-1/2" : result === "win" === (game.playerColor === "white") ? "1-0" : "0-1";
@@ -3109,17 +3259,18 @@
       `[Black "${game.playerColor === "black" ? "Spieler" : engineName()}"]`,
       `[Result "${score}"]`
     ];
-    if (game.variant === "chess960") tags.push('[Variant "Chess960"]', '[SetUp "1"]', `[FEN "${positionToFen(game.history[0].position)}"]`);
+    if (game.variant === "chess960") tags.push('[Variant "Chess960"]');
+    if (game.variant === "chess960" || isLc0()) tags.push('[SetUp "1"]', `[FEN "${positionToFen(game.history[0].position)}"]`);
     const moves = game.moves.map(({ san }, index) => index % 2 ? san : `${index / 2 + 1}. ${san}`);
     game.pgn = `${tags.join("\n")}
 
 ${[...moves, score].join(" ")}`;
     game.thinking = false;
-    strength = ratings.recordResult(strength, result, game.variant, game.botRating);
+    if (!isLc0()) strength = ratings.recordResult(strength, result, game.variant, game.botRating);
     const profile = ratings.profileForVariant(strength, game.variant);
     game.playerRating = profile.playerRating;
     void saveStrength();
-    ui.gameStatus.textContent = `${message} \xB7 neue Sch\xE4tzung: ${profile.playerRating} Elo`;
+    ui.gameStatus.textContent = isLc0() ? message : `${message} \xB7 neue Sch\xE4tzung: ${profile.playerRating} Elo`;
     ui.resign.hidden = true;
     clearPendingMoveChoice();
     updateGameLabels();
@@ -3133,7 +3284,8 @@ ${[...moves, score].join(" ")}`;
         engine: ui.engine.value,
         variant: ui.variant.value,
         side: ui.side.value,
-        seed: ui.seedInput.value.trim()
+        seed: ui.seedInput.value.trim(),
+        lc0Model: lc0Model.value
       } });
       setEngineStatus(engineReady ? `${engineName()} ist bereit. Die Zugberechnung l\xE4uft lokal.` : `${engineName()} wird lokal vorbereitet \u2026`);
       startGame(setup);
@@ -3150,8 +3302,10 @@ ${[...moves, score].join(" ")}`;
   }
   ui.variant.addEventListener("change", () => {
     syncVariantSetup();
-    initializeStyleControls();
+    if (isLc0()) ui.engine.dispatchEvent(new Event("change"));
+    else initializeStyleControls();
   });
+  ui.side.addEventListener("change", renderLc0Setup);
   ui.start.addEventListener("click", () => void onStart());
   ui.board.addEventListener("click", handleBoardClick);
   ui.back.addEventListener("click", () => {
@@ -3180,6 +3334,7 @@ ${[...moves, score].join(" ")}`;
   ui.resign.addEventListener("click", () => finishGame("loss", "Du hast aufgegeben", "resign"));
   if (selfPlay) initializeSelfPlay();
   else {
+    syncVariantSetup();
     initializeStyleControls();
     ui.start.disabled = true;
     void loadSettings().catch((error) => setEngineStatus(error instanceof Error ? error.message : String(error), true)).finally(() => {

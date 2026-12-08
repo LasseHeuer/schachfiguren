@@ -340,3 +340,60 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.7rem; font-s
   stroke: var(--accent);
   stroke-width: 3px;
 }
+#lc0-setup { margin-block: 0.75rem; }
+#lc0-model { display: block; width: 100%; margin-top: 0.25rem; }
+.lc0-odds { margin-top: 0.75rem; padding: 0.5rem; border: 1px solid var(--border); }
+#lc0-odds { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+#lc0-odds button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  min-height: 2.5rem;
+  padding: 0.3rem 0.5rem;
+  font-variant-numeric: tabular-nums;
+}
+.lc0-odds-piece {
+  width: 1.6rem;
+  height: 1.6rem;
+  flex: none;
+  background: currentColor;
+  mask: center / contain no-repeat;
+}
+
+.maia-opponent-info {
+  border-block-start: 1px solid var(--line);
+  padding-block-start: 0.65rem;
+  margin-block: 0.75rem;
+}
+.maia-opponent-info-heading h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 0.92rem;
+}
+.maia-opponent-info-grid {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.4rem 0;
+}
+.maia-opponent-info-grid > div {
+  display: grid;
+  grid-template-columns: 3.75rem minmax(0, 1fr);
+  gap: 0.35rem;
+}
+.maia-opponent-info-grid dt {
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+.maia-opponent-info-grid dd {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+#opponent-info-source {
+  color: var(--accent);
+  font-size: 0.75rem;
+  text-underline-offset: 0.15em;
+}
