@@ -114,6 +114,14 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.7rem; font-s
 .maia-self-play-task-card h2,
 .maia-self-play-task-card p { margin: 0; }
 .maia-self-play-task-card #self-play-task-text { font-size: clamp(1.2rem, 3vw, 1.8rem); line-height: 1.4; white-space: pre-wrap; }
+#self-play-edit-task {
+  grid-row: 3;
+  justify-self: end;
+  align-self: end;
+  min-height: 0;
+  padding: 0.2rem 0.45rem;
+  font-size: 0.75rem;
+}
 :root[data-self-play].maia-native-board #game-screen { padding: 0; }
 :root[data-self-play].maia-native-board .maia-game-topbar,
 :root[data-self-play].maia-native-board .maia-board-layout > :not(#self-play-setup) { display: none; }
@@ -264,11 +272,13 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.7rem; font-s
 
 .maia-self-play-task-card {
   position: relative;
+  grid-template-rows: 1fr auto 1fr;
   justify-items: stretch;
   padding: 1.5rem clamp(1.25rem, 5vw, 3rem);
   text-align: left;
 }
 .maia-self-play-task-card #self-play-task-text {
+  grid-row: 2;
   text-align: justify;
   text-align-last: left;
   overflow-wrap: anywhere;

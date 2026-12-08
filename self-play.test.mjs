@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addSelfPlayTask, chooseSelfPlayTurn, finishSelfPlayTask, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, selfPlayContinuations, selfPlayGameCount, selfPlayLine, selfPlaySettings, startSelfPlay } from "./self-play.mjs";
+import { addSelfPlayTask, chooseSelfPlayTurn, editSelfPlayTask, finishSelfPlayTask, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, selfPlayContinuations, selfPlayGameCount, selfPlayLine, selfPlaySettings, startSelfPlay } from "./self-play.mjs";
 
 function play(state, uci, now = 1000, nodeId = state.active.nodeId) {
   return playSelfPlayMove(state, state.active.gameId, nodeId, uci, now);
@@ -229,6 +229,16 @@ test("keeps an unrestricted task fund while showing one task after every nine ga
   }
   assert.deepEqual(state.active, { taskId: first.id, startedAt: 10_008 });
   assert.deepEqual(loadSelfPlay(JSON.parse(JSON.stringify(state))).active, state.active);
+  const original = state.active;
+  assert.throws(() => editSelfPlayTask(state, original, " ", 120_000, true, 10_500));
+  assert.equal(state.active, original);
+  assert.deepEqual(editSelfPlayTask(state, original, " Neue Aufgabe ", 120_000, true, 10_500), {
+    taskId: first.id, startedAt: 10_500,
+  });
+  assert.equal(editSelfPlayTask(state, original, "Veraltete Bearbeitung", 60_000, false, 10_600), null);
+  const restored = loadSelfPlay(JSON.parse(JSON.stringify(state)));
+  assert.deepEqual(restored.tasks[0], { id: first.id, text: "Neue Aufgabe", durationMs: 120_000, showBoard: true });
+  assert.deepEqual(restored.active, state.active);
   assert.ok(finishSelfPlayTask(state, first.id, 11_000));
 
   for (let index = 0; index < 9; index += 1) {

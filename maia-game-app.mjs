@@ -4,7 +4,7 @@ import { castlingSide } from "chessops/chess";
 import { makeSan } from "chessops/san";
 import { boardMoveDestination, createChess960Fen, DEFAULT_MAIA_STYLE, estimateMaiaElo, getLegalMoves, moveDestination, moveToUci, normalizeMaiaStyle, positionFromFen, positionToFen, squareName } from "./maia-chess.mjs";
 import { endgameGlyphForColor, endgameGlyphSvg } from "./maia-endgame-glyphs.mjs";
-import { SELF_PLAY_SETTINGS, addSelfPlayTask, finishSelfPlayTask, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, selfPlayContinuations, selfPlayGameCount, selfPlayLine, startSelfPlay } from "./self-play.mjs";
+import { SELF_PLAY_SETTINGS, addSelfPlayTask, editSelfPlayTask, finishSelfPlayTask, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, selfPlayContinuations, selfPlayGameCount, selfPlayLine, startSelfPlay } from "./self-play.mjs";
 
 const STORAGE_KEY = "maiaLocalStrength";
 const BOT_LEVEL_KEY = "localBotUnlockedElo";
@@ -169,6 +169,7 @@ let selfPlayState;
 let savingSelfPlay = false;
 let closeAfterSelfPlaySave = false;
 let selfPlayTaskTimer;
+let editingSelfPlayTask;
 let selfPlaySessionTimerInterval;
 let finishingSelfPlayTask = false;
 const pendingRequests = new Map();
@@ -796,6 +797,7 @@ function showSelfPlayTask({ taskId, startedAt }) {
 
   const outline = document.querySelector("#self-play-task-outline");
   const time = document.querySelector("#self-play-task-remaining");
+  const editor = document.querySelector("#self-play-task-editor");
   const white = pieceSettings.whitePieceColor ?? "white";
   const black = pieceSettings.blackPieceColor ?? "black";
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -807,7 +809,7 @@ function showSelfPlayTask({ taskId, startedAt }) {
     outline.style.stroke = `color-mix(in oklch, ${white} ${mix}%, ${black})`;
     const formatted = formatSelfPlayTaskTime(remaining);
     if (time.textContent !== formatted) time.textContent = formatted;
-    if (remaining <= 0) void expireSelfPlayTask(taskId);
+    if (remaining <= 0 && !(editor.open && editingSelfPlayTask)) void expireSelfPlayTask(taskId, startedAt);
   };
   selfPlayTaskTimer = window.setInterval(updateTimer, 40);
   updateTimer();
@@ -818,19 +820,20 @@ function showSelfPlayActive(active) {
   else if (active) showSelfPlayPosition(active);
 }
 
-async function expireSelfPlayTask(taskId) {
+async function expireSelfPlayTask(taskId, startedAt) {
   if (finishingSelfPlayTask) return;
   finishingSelfPlayTask = true;
   clearInterval(selfPlayTaskTimer);
   try {
     const claimed = await updateSelfPlay(state => {
-      if (state.active?.taskId !== taskId) return null;
+      if (state.active?.taskId !== taskId || state.active.startedAt !== startedAt) return null;
       if (state.active.finishing) return "resume";
       state.active.finishing = true;
       return true;
     });
     if (!claimed) {
       finishingSelfPlayTask = false;
+      showSelfPlayActive(selfPlayState.active);
       return;
     }
     const timer = selfPlaySessionTimerConfig();
@@ -865,12 +868,25 @@ async function advanceSelfPlayTask(taskId) {
   }
 }
 
-function openSelfPlayTaskEditor() {
+function openSelfPlayTaskEditor(active = null) {
   const dialog = document.querySelector("#self-play-task-editor");
   if (dialog.open) return;
+  const task = active && selfPlayState.tasks[active.taskId - 1];
+  if (active && (!task || active.finishing || finishingSelfPlayTask)) return;
+  editingSelfPlayTask = active;
+  const text = document.querySelector("#self-play-task-text-input");
+  const minutes = document.querySelector("#self-play-task-minutes");
+  dialog.querySelector("form").reset();
+  document.querySelector("#self-play-editor-title").textContent = task ? "Aufgabe bearbeiten" : "Aufgabe hinzufügen";
+  document.querySelector("#self-play-task-save").textContent = task ? "Speichern" : "Aufgabe speichern";
+  if (task) {
+    text.value = task.text;
+    minutes.value = task.durationMs / 60_000;
+    document.querySelector("#self-play-task-board").checked = task.showBoard === true;
+  }
   document.querySelector("#self-play-task-error").textContent = "";
   dialog.showModal();
-  document.querySelector("#self-play-task-text-input").focus();
+  text.focus();
 }
 
 async function restartSelfPlaySession() {
@@ -892,22 +908,33 @@ async function saveSelfPlayTask(text, minutes, showBoard) {
   publishTable();
 }
 
-async function createSelfPlayTask() {
+async function submitSelfPlayTask() {
   const text = document.querySelector("#self-play-task-text-input").value;
   const minutes = Number(document.querySelector("#self-play-task-minutes").value);
   const save = document.querySelector("#self-play-task-save");
+  const cancel = document.querySelector("#self-play-task-cancel");
+  const dialog = document.querySelector("#self-play-task-editor");
+  if (save.disabled) return;
   save.disabled = true;
+  cancel.disabled = true;
   try {
     const showBoard = document.querySelector("#self-play-task-board");
-    await saveSelfPlayTask(text, minutes, showBoard.checked);
-    showBoard.checked = false;
-    document.querySelector("#self-play-task-editor").close();
-    document.querySelector("#self-play-task-text-input").value = "";
-    document.querySelector("#self-play-status").textContent = "Aufgabe zur Abfolge hinzugefügt.";
+    if (editingSelfPlayTask) {
+      const active = await updateSelfPlay(state =>
+        editSelfPlayTask(state, editingSelfPlayTask, text, minutes * 60_000, showBoard.checked, Date.now()));
+      if (!active) throw new Error("Die Aufgabe ist nicht mehr aktuell.");
+      dialog.close();
+      showSelfPlayTask(active);
+    } else {
+      await saveSelfPlayTask(text, minutes, showBoard.checked);
+      dialog.close();
+      document.querySelector("#self-play-status").textContent = "Aufgabe zur Abfolge hinzugefügt.";
+    }
   } catch (error) {
     document.querySelector("#self-play-task-error").textContent = error.message;
   } finally {
     save.disabled = false;
+    cancel.disabled = false;
   }
 }
 
@@ -989,12 +1016,16 @@ function initializeSelfPlay() {
   document.querySelector("#self-play-fallback-nav").hidden = false;
   document.querySelector("#self-play-root").onclick = () => viewMove(0);
   document.querySelector("#self-play-remove").onclick = () => void saveSelfPlayMove();
-  document.querySelector("#self-play-add-task").onclick = openSelfPlayTaskEditor;
+  document.querySelector("#self-play-add-task").onclick = () => openSelfPlayTaskEditor();
+  document.querySelector("#self-play-edit-task").onclick = () => openSelfPlayTaskEditor(selfPlayState.active);
   for (const button of document.querySelectorAll(".maia-session-restart")) button.onclick = restartSelfPlaySession;
   const taskEditor = document.querySelector("#self-play-task-editor");
   taskEditor.querySelector("form").onsubmit = event => {
     event.preventDefault();
-    void createSelfPlayTask();
+    void submitSelfPlayTask();
+  };
+  taskEditor.oncancel = event => {
+    if (document.querySelector("#self-play-task-save").disabled) event.preventDefault();
   };
   document.querySelector("#self-play-task-cancel").onclick = () => taskEditor.close();
 

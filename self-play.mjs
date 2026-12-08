@@ -63,17 +63,30 @@ export function selfPlayGameCount(state) {
   return state.games.length;
 }
 
-export function addSelfPlayTask(state, text, durationMs, showBoard = false) {
+function createSelfPlayTask(id, text, durationMs, showBoard) {
   const taskText = typeof text === "string" ? text.trim() : "";
   if (!taskText || taskText.length > 500) throw new Error("Bitte eine Aufgabe mit höchstens 500 Zeichen eingeben.");
   if (!Number.isSafeInteger(durationMs) || durationMs < 1000 || durationMs > 86_400_000) {
     throw new Error("Der Timer muss zwischen 1 Sekunde und 24 Stunden liegen.");
   }
-  if (!state.tasks.length) state.taskScheduleProgress = 0;
-  const task = { id: state.tasks.length + 1, text: taskText, durationMs };
+  const task = { id, text: taskText, durationMs };
   if (showBoard === true) task.showBoard = true;
+  return task;
+}
+
+export function addSelfPlayTask(state, text, durationMs, showBoard = false) {
+  const task = createSelfPlayTask(state.tasks.length + 1, text, durationMs, showBoard);
+  if (!state.tasks.length) state.taskScheduleProgress = 0;
   state.tasks.push(task);
   return task;
+}
+
+export function editSelfPlayTask(state, { taskId, startedAt }, text, durationMs, showBoard, now) {
+  const active = state.active;
+  if (active?.taskId !== taskId || active.startedAt !== startedAt || active.finishing) return null;
+  state.tasks[taskId - 1] = createSelfPlayTask(taskId, text, durationMs, showBoard);
+  state.active = { taskId, startedAt: now };
+  return state.active;
 }
 
 function addSelfPlayGame(state) {

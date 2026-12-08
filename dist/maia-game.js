@@ -1738,17 +1738,28 @@
   function selfPlayGameCount(state) {
     return state.games.length;
   }
-  function addSelfPlayTask(state, text, durationMs, showBoard = false) {
+  function createSelfPlayTask(id, text, durationMs, showBoard) {
     const taskText = typeof text === "string" ? text.trim() : "";
     if (!taskText || taskText.length > 500) throw new Error("Bitte eine Aufgabe mit h\xF6chstens 500 Zeichen eingeben.");
     if (!Number.isSafeInteger(durationMs) || durationMs < 1e3 || durationMs > 864e5) {
       throw new Error("Der Timer muss zwischen 1 Sekunde und 24 Stunden liegen.");
     }
-    if (!state.tasks.length) state.taskScheduleProgress = 0;
-    const task = { id: state.tasks.length + 1, text: taskText, durationMs };
+    const task = { id, text: taskText, durationMs };
     if (showBoard === true) task.showBoard = true;
+    return task;
+  }
+  function addSelfPlayTask(state, text, durationMs, showBoard = false) {
+    const task = createSelfPlayTask(state.tasks.length + 1, text, durationMs, showBoard);
+    if (!state.tasks.length) state.taskScheduleProgress = 0;
     state.tasks.push(task);
     return task;
+  }
+  function editSelfPlayTask(state, { taskId, startedAt }, text, durationMs, showBoard, now) {
+    const active = state.active;
+    if (active?.taskId !== taskId || active.startedAt !== startedAt || active.finishing) return null;
+    state.tasks[taskId - 1] = createSelfPlayTask(taskId, text, durationMs, showBoard);
+    state.active = { taskId, startedAt: now };
+    return state.active;
   }
   function addSelfPlayGame(state) {
     if (selfPlayGameCount(state) >= state.settings.maxGames) return null;
@@ -2083,6 +2094,7 @@
   var savingSelfPlay = false;
   var closeAfterSelfPlaySave = false;
   var selfPlayTaskTimer;
+  var editingSelfPlayTask;
   var selfPlaySessionTimerInterval;
   var finishingSelfPlayTask = false;
   var pendingRequests = /* @__PURE__ */ new Map();
@@ -2717,6 +2729,7 @@
     notifyParent("task-state", { active: true, showBoard: task.showBoard === true });
     const outline = document.querySelector("#self-play-task-outline");
     const time = document.querySelector("#self-play-task-remaining");
+    const editor = document.querySelector("#self-play-task-editor");
     const white = pieceSettings.whitePieceColor ?? "white";
     const black = pieceSettings.blackPieceColor ?? "black";
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -2728,7 +2741,7 @@
       outline.style.stroke = `color-mix(in oklch, ${white} ${mix}%, ${black})`;
       const formatted = formatSelfPlayTaskTime(remaining);
       if (time.textContent !== formatted) time.textContent = formatted;
-      if (remaining <= 0) void expireSelfPlayTask(taskId);
+      if (remaining <= 0 && !(editor.open && editingSelfPlayTask)) void expireSelfPlayTask(taskId, startedAt);
     };
     selfPlayTaskTimer = window.setInterval(updateTimer, 40);
     updateTimer();
@@ -2737,19 +2750,20 @@
     if (active?.taskId) showSelfPlayTask(active);
     else if (active) showSelfPlayPosition(active);
   }
-  async function expireSelfPlayTask(taskId) {
+  async function expireSelfPlayTask(taskId, startedAt) {
     if (finishingSelfPlayTask) return;
     finishingSelfPlayTask = true;
     clearInterval(selfPlayTaskTimer);
     try {
       const claimed = await updateSelfPlay((state) => {
-        if (state.active?.taskId !== taskId) return null;
+        if (state.active?.taskId !== taskId || state.active.startedAt !== startedAt) return null;
         if (state.active.finishing) return "resume";
         state.active.finishing = true;
         return true;
       });
       if (!claimed) {
         finishingSelfPlayTask = false;
+        showSelfPlayActive(selfPlayState.active);
         return;
       }
       const timer = selfPlaySessionTimerConfig();
@@ -2782,12 +2796,25 @@
       document.querySelector("#self-play-status").textContent = error.message;
     }
   }
-  function openSelfPlayTaskEditor() {
+  function openSelfPlayTaskEditor(active = null) {
     const dialog = document.querySelector("#self-play-task-editor");
     if (dialog.open) return;
+    const task = active && selfPlayState.tasks[active.taskId - 1];
+    if (active && (!task || active.finishing || finishingSelfPlayTask)) return;
+    editingSelfPlayTask = active;
+    const text = document.querySelector("#self-play-task-text-input");
+    const minutes = document.querySelector("#self-play-task-minutes");
+    dialog.querySelector("form").reset();
+    document.querySelector("#self-play-editor-title").textContent = task ? "Aufgabe bearbeiten" : "Aufgabe hinzuf\xFCgen";
+    document.querySelector("#self-play-task-save").textContent = task ? "Speichern" : "Aufgabe speichern";
+    if (task) {
+      text.value = task.text;
+      minutes.value = task.durationMs / 6e4;
+      document.querySelector("#self-play-task-board").checked = task.showBoard === true;
+    }
     document.querySelector("#self-play-task-error").textContent = "";
     dialog.showModal();
-    document.querySelector("#self-play-task-text-input").focus();
+    text.focus();
   }
   async function restartSelfPlaySession() {
     try {
@@ -2806,22 +2833,32 @@
     renderSelfPlayTaskCount();
     publishTable();
   }
-  async function createSelfPlayTask() {
+  async function submitSelfPlayTask() {
     const text = document.querySelector("#self-play-task-text-input").value;
     const minutes = Number(document.querySelector("#self-play-task-minutes").value);
     const save = document.querySelector("#self-play-task-save");
+    const cancel = document.querySelector("#self-play-task-cancel");
+    const dialog = document.querySelector("#self-play-task-editor");
+    if (save.disabled) return;
     save.disabled = true;
+    cancel.disabled = true;
     try {
       const showBoard = document.querySelector("#self-play-task-board");
-      await saveSelfPlayTask(text, minutes, showBoard.checked);
-      showBoard.checked = false;
-      document.querySelector("#self-play-task-editor").close();
-      document.querySelector("#self-play-task-text-input").value = "";
-      document.querySelector("#self-play-status").textContent = "Aufgabe zur Abfolge hinzugef\xFCgt.";
+      if (editingSelfPlayTask) {
+        const active = await updateSelfPlay((state) => editSelfPlayTask(state, editingSelfPlayTask, text, minutes * 6e4, showBoard.checked, Date.now()));
+        if (!active) throw new Error("Die Aufgabe ist nicht mehr aktuell.");
+        dialog.close();
+        showSelfPlayTask(active);
+      } else {
+        await saveSelfPlayTask(text, minutes, showBoard.checked);
+        dialog.close();
+        document.querySelector("#self-play-status").textContent = "Aufgabe zur Abfolge hinzugef\xFCgt.";
+      }
     } catch (error) {
       document.querySelector("#self-play-task-error").textContent = error.message;
     } finally {
       save.disabled = false;
+      cancel.disabled = false;
     }
   }
   function showSelfPlayVariation(nodeId) {
@@ -2898,12 +2935,16 @@
     document.querySelector("#self-play-fallback-nav").hidden = false;
     document.querySelector("#self-play-root").onclick = () => viewMove(0);
     document.querySelector("#self-play-remove").onclick = () => void saveSelfPlayMove();
-    document.querySelector("#self-play-add-task").onclick = openSelfPlayTaskEditor;
+    document.querySelector("#self-play-add-task").onclick = () => openSelfPlayTaskEditor();
+    document.querySelector("#self-play-edit-task").onclick = () => openSelfPlayTaskEditor(selfPlayState.active);
     for (const button of document.querySelectorAll(".maia-session-restart")) button.onclick = restartSelfPlaySession;
     const taskEditor = document.querySelector("#self-play-task-editor");
     taskEditor.querySelector("form").onsubmit = (event) => {
       event.preventDefault();
-      void createSelfPlayTask();
+      void submitSelfPlayTask();
+    };
+    taskEditor.oncancel = (event) => {
+      if (document.querySelector("#self-play-task-save").disabled) event.preventDefault();
     };
     document.querySelector("#self-play-task-cancel").onclick = () => taskEditor.close();
     document.querySelector("#self-play-continuations").onchange = (event) => {
