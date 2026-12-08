@@ -9,11 +9,20 @@ const BOT_LEVEL_KEY = "localBotUnlockedElo";
 const INITIAL_BOT_ELO = 1000;
 const BOT_ELO_STEP = 10;
 const BOT_ELO_UNLOCK_INCREMENT = 50;
-const BOT_ELO_CEILINGS = { maia: 2600, nova: 2700 };
-let unlockedBotElo = { maia: INITIAL_BOT_ELO, nova: INITIAL_BOT_ELO };
+const BOT_ELO_CEILINGS = { maia: 2600, maia960: 2600, nova: 2700, nova960: 2700 };
+const BOT_STYLE_KEYS = {
+  maia: "maiaLocalStyle",
+  maia960: "maiaLocalStyle960",
+  nova: "novaLocalStyle",
+  nova960: "novaLocalStyle960",
+};
+let unlockedBotElo = readUnlockedBotElo();
 const SETUP_KEY = "maiaLocalSetup";
 const SELF_PLAY_KEY = "localSelfPlay";
-const selfPlay = new URLSearchParams(window.location.search).get("mode") === "self-play";
+const launchParams = new URLSearchParams(window.location.search);
+const selfPlay = launchParams.get("mode") === "self-play";
+const requestedEngine = launchParams.get("engine");
+const requestedVariant = launchParams.get("variant");
 const STYLE_CONTROLS = [
   { key: "elo", label: "Spielstärke (Elo)", low: "600", high: "2600", min: 600, max: 2600 },
   { key: "aggression", label: "Aggressivität", low: "Ruhig", high: "Angriff" },
@@ -30,6 +39,8 @@ const NOVA_CONTROLS = [
 const isNova = () => ui.engine.value === "nova";
 const engineName = () => isNova() ? "NovaChess" : "Maia";
 const botKey = () => isNova() ? "nova" : "maia";
+const botProfileKey = (engine, variant) => variant === "chess960" ? engine + "960" : engine;
+const currentBotProfileKey = () => botProfileKey(botKey(), ui.variant.value);
 function botEloLevel(value, min, max, step = BOT_ELO_STEP) {
   const number = Number(value);
   return Number.isFinite(number)
@@ -45,11 +56,14 @@ function readUnlockedBotElo(value) {
 
 function styleControls() {
   const [elo, ...other] = isNova() ? NOVA_CONTROLS : STYLE_CONTROLS;
-  const max = unlockedBotElo[botKey()];
+  const max = unlockedBotElo[currentBotProfileKey()];
   return [{ ...elo, max, high: String(max), step: BOT_ELO_STEP }, ...other];
 }
-const currentStyle = () => isNova() ? novaStyle : maiaStyle;
-const botElo = () => isNova() ? novaStyle.elo : estimateMaiaElo(maiaStyle.elo, maiaStyle);
+const currentStyle = () => botStyles[currentBotProfileKey()];
+const botElo = () => {
+  const style = currentStyle();
+  return isNova() ? style.elo : estimateMaiaElo(style.elo, style);
+};
 const SVG_NS = "http://www.w3.org/2000/svg";
 const ratings = globalThis.LfsMaiaRating;
 const ui = {
@@ -81,8 +95,9 @@ const ui = {
 };
 
 let strength = ratings.createState();
-let maiaStyle = { ...normalizeMaiaStyle(DEFAULT_MAIA_STYLE), elo: INITIAL_BOT_ELO };
-let novaStyle = { elo: INITIAL_BOT_ELO, classical: 50, aggression: 50 };
+const defaultMaiaStyle = { ...normalizeMaiaStyle(DEFAULT_MAIA_STYLE), elo: INITIAL_BOT_ELO };
+const defaultNovaStyle = { elo: INITIAL_BOT_ELO, classical: 50, aggression: 50 };
+let botStyles = { maia: defaultMaiaStyle, maia960: defaultMaiaStyle, nova: defaultNovaStyle, nova960: defaultNovaStyle };
 let pieceSettings = globalThis.LichessSettings?.defaults ?? { pieceSet: "system_eckig", complexPawn: false };
 let worker = null;
 let engineReady = false;
@@ -263,22 +278,31 @@ function syncStyleControls() {
   }
 }
 
-function normalizeNovaStyle(value) {
+function normalizeMaiaBotStyle(value, profile, fallback = defaultMaiaStyle) {
+  return {
+    ...normalizeMaiaStyle(value),
+    elo: botEloLevel(value.elo ?? fallback.elo, STYLE_CONTROLS[0].min, unlockedBotElo[profile]),
+  };
+}
+
+function normalizeNovaStyle(value, profile, fallback = defaultNovaStyle) {
   return Object.fromEntries(NOVA_CONTROLS.map(({ key, min = 0, max = 100 }) => {
-    if (key === "elo") return [key, botEloLevel(value.elo ?? novaStyle.elo, min, unlockedBotElo.nova)];
+    if (key === "elo") return [key, botEloLevel(value.elo ?? fallback.elo, min, unlockedBotElo[profile])];
     const number = Number(value[key]);
-    return [key, Number.isFinite(number) ? Math.max(min, Math.min(max, Math.round(number))) : novaStyle[key]];
+    return [key, Number.isFinite(number) ? Math.max(min, Math.min(max, Math.round(number))) : fallback[key]];
   }));
 }
 
 function setMaiaStyle(value, { notify = true, persist = false } = {}) {
-  const next = isNova() ? normalizeNovaStyle(value) : { ...normalizeMaiaStyle(value), elo: botEloLevel(value.elo ?? maiaStyle.elo, STYLE_CONTROLS[0].min, unlockedBotElo.maia) };
+  const profile = currentBotProfileKey();
+  const next = isNova()
+    ? normalizeNovaStyle(value, profile, currentStyle())
+    : normalizeMaiaBotStyle(value, profile, currentStyle());
   if (Object.keys(next).every((key) => next[key] === currentStyle()[key])) {
     if (persist) persistMaiaStyle();
     return;
   }
-  if (isNova()) novaStyle = next;
-  else maiaStyle = next;
+  botStyles[profile] = next;
   if (game) {
     if (!game.ended) game.lowestBotElo = Math.min(game.lowestBotElo, next.elo);
     game.style = { ...next };
@@ -292,7 +316,7 @@ function setMaiaStyle(value, { notify = true, persist = false } = {}) {
 }
 
 function persistMaiaStyle() {
-  void chrome.storage.local.set({ [isNova() ? "novaLocalStyle" : "maiaLocalStyle"]: currentStyle() }).catch(() => {
+  void chrome.storage.local.set({ [BOT_STYLE_KEYS[currentBotProfileKey()]]: currentStyle() }).catch(() => {
     setEngineStatus("Dein Spielstil konnte nicht gespeichert werden.", true);
   });
 }
@@ -307,21 +331,25 @@ function saveStrength() {
 
 async function loadSettings() {
   const keys = Object.keys(globalThis.LichessSettings?.defaults ?? {});
-  const stored = await chrome.storage.local.get([...(selfPlay ? [SELF_PLAY_KEY] : [STORAGE_KEY, SETUP_KEY, "maiaLocalStyle", "novaLocalStyle", BOT_LEVEL_KEY]), ...keys]);
+  const stored = await chrome.storage.local.get([...(selfPlay ? [SELF_PLAY_KEY] : [STORAGE_KEY, SETUP_KEY, ...Object.values(BOT_STYLE_KEYS), BOT_LEVEL_KEY]), ...keys]);
   if (globalThis.LichessSettings) pieceSettings = globalThis.LichessSettings.normalize(stored);
   if (selfPlay) return loadSelfPlay(stored[SELF_PLAY_KEY]);
   strength = stored[STORAGE_KEY] ? ratings.normalizeState(stored[STORAGE_KEY]) : ratings.createState();
   unlockedBotElo = readUnlockedBotElo(stored[BOT_LEVEL_KEY]);
-  maiaStyle = { ...normalizeMaiaStyle(stored.maiaLocalStyle), elo: botEloLevel(stored.maiaLocalStyle?.elo ?? INITIAL_BOT_ELO, STYLE_CONTROLS[0].min, unlockedBotElo.maia) };
-  novaStyle = normalizeNovaStyle(stored.novaLocalStyle ?? {});
+  botStyles = Object.fromEntries(Object.entries(BOT_STYLE_KEYS).map(([profile, key]) => {
+    const normalize = profile.startsWith("nova") ? normalizeNovaStyle : normalizeMaiaBotStyle;
+    return [profile, normalize(stored[key] ?? {}, profile)];
+  }));
   const setup = stored[SETUP_KEY];
   if (setup) {
     for (const key of ["engine", "variant", "side"]) {
       if ([...ui[key].options].some(option => option.value === setup[key])) ui[key].value = setup[key];
     }
     ui.seedInput.value = typeof setup.seed === "string" ? setup.seed : "";
-    ui.variant.dispatchEvent(new Event("change"));
   }
+  if (requestedEngine === "maia" || requestedEngine === "nova") ui.engine.value = requestedEngine;
+  if (requestedVariant === "standard" || requestedVariant === "chess960") ui.variant.value = requestedVariant;
+  syncVariantSetup();
   ui.engine.dispatchEvent(new Event("change"));
   syncStyleControls();
   if (!stored[STORAGE_KEY]) await saveStrength();
@@ -1205,13 +1233,14 @@ function playMove(move, analysis = false) {
 }
 
 async function unlockBotLevel(finishedGame) {
-  const { engine, lowestBotElo } = finishedGame;
+  const { engine, variant, lowestBotElo } = finishedGame;
+  const profile = botProfileKey(engine, variant);
   try {
     const next = await navigator.locks.request(BOT_LEVEL_KEY, async () => {
       const stored = await chrome.storage.local.get(BOT_LEVEL_KEY);
       const levels = readUnlockedBotElo(stored[BOT_LEVEL_KEY]);
-      if (lowestBotElo === levels[engine] && levels[engine] < BOT_ELO_CEILINGS[engine]) {
-        levels[engine] += BOT_ELO_UNLOCK_INCREMENT;
+      if (lowestBotElo === levels[profile] && levels[profile] < BOT_ELO_CEILINGS[profile]) {
+        levels[profile] += BOT_ELO_UNLOCK_INCREMENT;
         await chrome.storage.local.set({ [BOT_LEVEL_KEY]: levels });
       }
       return levels;
@@ -1219,8 +1248,8 @@ async function unlockBotLevel(finishedGame) {
     unlockedBotElo = next;
     initializeStyleControls();
     notifyParent("style-state", { style: currentStyle(), controls: styleControls() });
-    if (game === finishedGame && next[engine] > lowestBotElo) {
-      ui.gameStatus.textContent += ` · ${next[engine]} Elo freigeschaltet`;
+    if (game === finishedGame && next[profile] > lowestBotElo) {
+      ui.gameStatus.textContent += ` · ${next[profile]} Elo freigeschaltet`;
       publishTable();
     }
   } catch {
@@ -1232,7 +1261,7 @@ function finishGame(result, message, reason) {
   if (!game || game.ended) return;
   game.ended = true;
   game.result = result;
-  if (result === "win" && game.lowestBotElo === unlockedBotElo[game.engine]) void unlockBotLevel(game);
+  if (result === "win" && game.lowestBotElo === unlockedBotElo[botProfileKey(game.engine, game.variant)]) void unlockBotLevel(game);
   game.endReason = reason;
   game.winner = result === "draw" ? null : result === "win" ? game.playerColor : game.playerColor === "white" ? "black" : "white";
   const score = result === "draw" ? "1/2-1/2" : (result === "win") === (game.playerColor === "white") ? "1-0" : "0-1";
@@ -1271,8 +1300,13 @@ async function onStart() {
   }
 }
 
-ui.variant.addEventListener("change", () => {
+function syncVariantSetup() {
   ui.seedWrap.hidden = ui.variant.value !== "chess960";
+}
+
+ui.variant.addEventListener("change", () => {
+  syncVariantSetup();
+  initializeStyleControls();
 });
 ui.start.addEventListener("click", () => void onStart());
 ui.board.addEventListener("click", handleBoardClick);

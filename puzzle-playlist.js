@@ -22,6 +22,8 @@
   let homeSide;
   let maiaHomeButton;
   let selfPlayHomeButton;
+  let localGameTiles;
+  let hideUserGames = settings.defaults.hideUserGames;
   let localGameMode;
   let maiaDialog;
   let maiaFrame;
@@ -388,6 +390,7 @@
 
     restorePlaylistPage();
     if (lobby) syncMaiaHomeButton(lobby);
+    syncLocalGameTiles(lobby);
     const side = lobby?.querySelector(".lobby__side") ?? null;
     if (side !== homeSide) {
       restoreHomeSide();
@@ -658,10 +661,52 @@
     }
   }
 
-  function openMaiaGame(mode = "maia") {
-    if (maiaDialog && localGameMode !== mode) closeMaiaGame();
-    localGameMode = mode;
+  function syncLocalGameTiles(lobby) {
+    const pools = hideUserGames && lobby?.querySelector(".lobby__app__content.lpools:not(.lfs-local-game-tiles)");
+    if (!pools) {
+      localGameTiles?.remove();
+      return;
+    }
+    if (!localGameTiles) {
+      localGameTiles = document.createElement("div");
+      localGameTiles.className = "lobby__app__content lpools lfs-local-game-tiles";
+      for (const [mode, title, variant, subtitle] of [
+        ["maia", "Maia", "standard", "Schach"],
+        ["maia", "Maia", "chess960", "Chess960"],
+        ["nova", "Nova", "standard", "Schach"],
+        ["nova", "Nova", "chess960", "Chess960"],
+        ["self-play", "Self Play"],
+      ]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "lpool";
+        const label = document.createElement("span");
+        label.className = "lfs-local-game-title";
+        label.textContent = title;
+        button.append(label);
+        if (subtitle) {
+          const detail = document.createElement("span");
+          detail.className = "lfs-local-game-variant";
+          detail.textContent = subtitle;
+          button.append(detail);
+        } else {
+          button.classList.add("lfs-local-game-self-play");
+        }
+        button.addEventListener("click", () => openMaiaGame(mode, variant));
+        localGameTiles.append(button);
+      }
+    }
+    if (pools.nextElementSibling !== localGameTiles) pools.after(localGameTiles);
+  }
+
+  function openMaiaGame(mode, variant) {
     const selfPlay = mode === "self-play";
+    const gameUrl = new URL(chrome.runtime.getURL("maia-game.html"));
+    if (selfPlay) gameUrl.searchParams.set("mode", mode);
+    else if (mode) gameUrl.searchParams.set("engine", mode);
+    if (variant) gameUrl.searchParams.set("variant", variant);
+    if (maiaDialog && maiaFrame.src !== gameUrl.href) closeMaiaGame();
+    localGameMode = mode;
     if (selfPlay && maiaFrame?.dataset.maiaLoaded === "true") {
       maiaFrame.contentWindow.postMessage({ type: "lfs-maia-restart-session" }, extensionOrigin());
     }
@@ -679,7 +724,7 @@
       maiaFrame = document.createElement("iframe");
       maiaFrame.className = "lfs-maia-game-frame";
       maiaFrame.title = title;
-      maiaFrame.src = chrome.runtime.getURL("maia-game.html") + (selfPlay ? "?mode=self-play" : "");
+      maiaFrame.src = gameUrl.href;
       maiaFrame.addEventListener("load", () => {
         maiaFrame.dataset.maiaLoaded = "true";
         sendMaiaTheme();
@@ -974,7 +1019,7 @@
     maiaPage.className = "lfs-maia-game-page";
     if (localGameMode !== "self-play") maiaPage.setAttribute("data-lfs-local-bot", "");
     else maiaPage.setAttribute("data-lfs-self-play", "");
-    maiaPage.setAttribute("aria-label", localGameMode === "self-play" ? "Self Play" : "Lokale Partie gegen Maia");
+    maiaPage.setAttribute("aria-label", localGameMode === "self-play" ? "Self Play" : "Lokale Partie");
     for (const child of maiaLobby.children) child.setAttribute("data-lfs-maia-game-hidden", "");
     maiaLobby.append(maiaPage);
     // Moving a connected iframe with append() reloads its document.
@@ -1552,6 +1597,7 @@
   }
 
   function teardown() {
+    localGameTiles?.remove();
     puzzleObserver?.disconnect();
     observedPuzzle = null;
     puzzleToolbar?.remove();
@@ -1651,7 +1697,8 @@
     return settings.normalize(partial);
   }
 
-  chrome.storage.local.get([storageKey, ratingMaxPositionSetting, ratingIntervalSetting, "enabled", "pieceSet", "complexPawn"], stored => {
+  chrome.storage.local.get([storageKey, ratingMaxPositionSetting, ratingIntervalSetting, "enabled", "pieceSet", "complexPawn", "hideUserGames"], stored => {
+    hideUserGames = stored.hideUserGames === true;
     pluginEnabled = stored.enabled !== false;
     pieceSettings = normalizePieceSettings(stored);
     ratingMaxPosition = settings.normalize({ [ratingMaxPositionSetting]: stored[ratingMaxPositionSetting] })[ratingMaxPositionSetting];
@@ -1669,6 +1716,10 @@
     let changed = false;
     if (Object.hasOwn(changes, "enabled")) {
       pluginEnabled = changes.enabled.newValue !== false;
+      changed = true;
+    }
+    if (Object.hasOwn(changes, "hideUserGames")) {
+      hideUserGames = changes.hideUserGames.newValue === true;
       changed = true;
     }
     if (Object.hasOwn(changes, storageKey)) {
@@ -1699,7 +1750,7 @@
     const atHome = /^\/(?:[a-z]{2,3}(?:-[a-z0-9]+)*\/?)?$/i.test(location.pathname);
     const onPuzzlePage = /^\/training(?:\/|$)/.test(location.pathname);
     if (!atHome && !onPuzzlePage) return;
-    const selector = atHome ? "main.lobby, .lobby__side" : ".puzzle";
+    const selector = atHome ? "main.lobby, .lobby__side, .lobby__app, .lobby__app__content.lpools" : ".puzzle";
     const relevant = records.some(record => {
       const target = record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement;
       // Lichess swaps the feedback element itself (fail -> good -> after) on a
