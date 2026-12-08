@@ -1,3 +1,4 @@
+(globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
   function getLayer(element) {
     const value = Number.parseInt(getComputedStyle(element).zIndex, 10);
@@ -60,3 +61,4 @@
 
   globalThis.LichessBoardOverlay = { getBoardPoint, place };
 })();
+});

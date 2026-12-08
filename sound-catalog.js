@@ -1,3 +1,4 @@
+(globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
   globalThis.LichessSoundCatalog = Object.freeze({
     packs: [
@@ -52,3 +53,4 @@
     ].map(([id, label, packs]) => ({ id, key: id.toLowerCase(), file: `${id[0].toUpperCase()}${id.slice(1)}`, label, packs }))
   });
 })();
+});

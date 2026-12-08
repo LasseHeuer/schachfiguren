@@ -1,3 +1,4 @@
+(globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
   const previewBoardId = "lfs-move-preview";
   const baseBoardSelector = ".round__app .main-board cg-board, .analyse__board cg-board, .bot-game__board cg-board, .puzzle__board cg-board, .study__board cg-board";
@@ -1066,3 +1067,4 @@
     createVariationPathSvg
   };
 })();
+});

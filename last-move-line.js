@@ -1,3 +1,4 @@
+(globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
   const boardSelector = "cg-board";
   const observedBoards = new Map();
@@ -98,3 +99,4 @@
     }
   };
 })();
+});

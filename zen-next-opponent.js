@@ -1,3 +1,4 @@
+(globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
   const BUTTON_TEXT = "Nächster Gegner";
   const LOBBY_URL = "https://lichess.org/";
@@ -109,3 +110,4 @@
 
   globalThis.LichessZenNextOpponent = { update, sync, BUTTON_TEXT, LOBBY_URL };
 })();
+});

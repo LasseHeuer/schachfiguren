@@ -1,0 +1,353 @@
+/* Static board appearance on Lichess player pages. */
+@scope (html:has(body.playing .round__app):not(:has(.round__app .result-wrap, .round__app .follow-up .new-opponent, .lfs-maia-game-page))) {
+/* .cg-wrap umfasst Brettfiguren und den Drag-Geist ausserhalb von cg-board. */
+
+/* Lichess-Oberflaeche ohne Schatten und abgerundete Ecken. */
+.is2d,
+.is2d *,
+.is2d *::before,
+.is2d *::after {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+
+/* Einstellbare Graumischung bei Hover ueber einem Lichess-Brett. */
+html {
+  --mix-percent: 0%;
+  --hover-desaturation: 0%;
+  --hover-mix-color: #808080;
+  --move-dot-size: {{moveDotSize}}%;
+  --square-move-dot-size: calc(var(--move-dot-size) * 1.4142);
+  --square-move-dots: {{squareMoveDots}};
+  --mark-last-move: {{markLastMove}};
+  --white-piece-color: {{whitePieceColor}};
+  --black-piece-color: {{blackPieceColor}};
+  background-color: var(--c-bg-page) !important;
+}
+
+html.light {
+  --last-move-color: {{lastMoveLight}};
+  --selected-square-color: {{selectedLight}};
+  --check-square-color: {{checkSquareLight}};
+  --engine-arrow-color: #15781b;
+  --hover-mix-color: {{hoverMixLight}};
+  --move-dot-color: var(--selected-square-color);
+}
+
+html:not(.light) {
+  --last-move-color: {{lastMoveDark}};
+  --selected-square-color: {{selectedDark}};
+  --check-square-color: {{checkSquareDark}};
+  --engine-arrow-color: #80b64c;
+  --hover-mix-color: {{hoverMixDark}};
+  --move-dot-color: var(--selected-square-color);
+}
+
+html:has(cg-board) {
+  --mix-percent: {{idleMixPercent}}%;
+}
+
+html:has(cg-board:hover) {
+  --mix-percent: {{hoverMixPercent}}%;
+  --hover-desaturation: {{hoverDesaturation}}%;
+}
+
+/* Eine einzige Ebene mischt die gesamte Seite bei Brett-Hover. */
+html::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 2147483645;
+  background-color: color-mix(in srgb, transparent, var(--hover-mix-color) var(--mix-percent));
+  backdrop-filter: none;
+  transition: background-color 150ms ease, backdrop-filter 150ms ease;
+  pointer-events: none;
+}
+
+html:has(cg-board:hover)::after {
+  backdrop-filter: saturate(calc(100% - var(--hover-desaturation)));
+}
+
+/* Analysegraph ohne den horizontalen Hintergrundverlauf. */
+#acpl-chart-container {
+  background: none !important;
+}
+
+html:has(cg-board) .cg-wrap .cg-shapes line[marker-end^="url(#arrowhead-pb"],
+html:has(cg-board) .cg-wrap .cg-shapes line[marker-end^="url(#arrowhead-pg"],
+html:has(cg-board) .cg-wrap .cg-shapes line[marker-end^="url(#arrowhead-pgr"],
+html:has(cg-board) .cg-wrap .cg-shapes line[marker-end^="url(#arrowhead-pr"],
+html:has(cg-board) .cg-wrap .cg-shapes-below line[marker-end^="url(#arrowhead-pb"],
+html:has(cg-board) .cg-wrap .cg-shapes-below line[marker-end^="url(#arrowhead-pg"],
+html:has(cg-board) .cg-wrap .cg-shapes-below line[marker-end^="url(#arrowhead-pgr"],
+html:has(cg-board) .cg-wrap .cg-shapes-below line[marker-end^="url(#arrowhead-pr"] {
+  stroke: var(--engine-arrow-color) !important;
+}
+
+html:has(cg-board) .cg-wrap .cg-shapes marker[id^="arrowhead-pb"] path,
+html:has(cg-board) .cg-wrap .cg-shapes marker[id^="arrowhead-pg"] path,
+html:has(cg-board) .cg-wrap .cg-shapes marker[id^="arrowhead-pgr"] path,
+html:has(cg-board) .cg-wrap .cg-shapes marker[id^="arrowhead-pr"] path,
+html:has(cg-board) .cg-wrap .cg-shapes-below marker[id^="arrowhead-pb"] path,
+html:has(cg-board) .cg-wrap .cg-shapes-below marker[id^="arrowhead-pg"] path,
+html:has(cg-board) .cg-wrap .cg-shapes-below marker[id^="arrowhead-pgr"] path,
+html:has(cg-board) .cg-wrap .cg-shapes-below marker[id^="arrowhead-pr"] path {
+  fill: var(--engine-arrow-color) !important;
+}
+
+html:has(cg-board) .material {
+  position: relative !important;
+  z-index: 2147483646 !important;
+}
+
+html:has(cg-board) .material mpiece {
+  opacity: 1 !important;
+  filter: none !important;
+  background: var(--captured-piece-color) !important;
+}
+
+html:has(cg-board) .round__app:has(.main-board > .cg-wrap.orientation-white) .material-top,
+html:has(cg-board) .round__app:has(.main-board > .cg-wrap.orientation-black) .material-bottom {
+  --captured-piece-color: var(--white-piece-color);
+  --captured-pawn: {{wp}};
+  --captured-bishop: {{wb}};
+  --captured-knight: {{wn}};
+  --captured-rook: {{wr}};
+  --captured-queen: {{wq}};
+  --captured-king: {{wk}};
+}
+
+html:has(cg-board) .round__app:has(.main-board > .cg-wrap.orientation-white) .material-bottom,
+html:has(cg-board) .round__app:has(.main-board > .cg-wrap.orientation-black) .material-top {
+  --captured-piece-color: var(--black-piece-color);
+  --captured-pawn: {{bp}};
+  --captured-bishop: {{bb}};
+  --captured-knight: {{bn}};
+  --captured-rook: {{br}};
+  --captured-queen: {{bq}};
+  --captured-king: {{bk}};
+}
+
+html:has(cg-board) .analyse__board:has(> .cg-wrap.orientation-white) .material-top,
+html:has(cg-board) .analyse__board:has(> .cg-wrap.orientation-black) .material-bottom,
+html:has(cg-board) .bot-game:has(.cg-wrap.orientation-white) .material-top,
+html:has(cg-board) .bot-game:has(.cg-wrap.orientation-black) .material-bottom {
+  --captured-piece-color: var(--white-piece-color);
+  --captured-pawn: {{wp}};
+  --captured-bishop: {{wb}};
+  --captured-knight: {{wn}};
+  --captured-rook: {{wr}};
+  --captured-queen: {{wq}};
+  --captured-king: {{wk}};
+}
+
+html:has(cg-board) .analyse__board:has(> .cg-wrap.orientation-white) .material-bottom,
+html:has(cg-board) .analyse__board:has(> .cg-wrap.orientation-black) .material-top,
+html:has(cg-board) .bot-game:has(.cg-wrap.orientation-white) .material-bottom,
+html:has(cg-board) .bot-game:has(.cg-wrap.orientation-black) .material-top {
+  --captured-piece-color: var(--black-piece-color);
+  --captured-pawn: {{bp}};
+  --captured-bishop: {{bb}};
+  --captured-knight: {{bn}};
+  --captured-rook: {{br}};
+  --captured-queen: {{bq}};
+  --captured-king: {{bk}};
+}
+
+html:has(cg-board) .eval-gauge {
+  background: linear-gradient(
+    to bottom,
+    var(--black-piece-color) var(--eval-percent, 50%),
+    var(--white-piece-color) var(--eval-percent, 50%)
+  ) !important;
+}
+
+html:has(cg-board) .eval-gauge:has(> .black) {
+  background: var(--white-piece-color) !important;
+}
+
+html:has(cg-board) .eval-gauge > .black {
+  background-color: var(--black-piece-color) !important;
+}
+
+html:has(cg-board) .material mpiece.pawn { -webkit-mask: var(--captured-pawn) center / contain no-repeat !important; mask: var(--captured-pawn) center / contain no-repeat !important; }
+html:has(cg-board) .material mpiece.bishop { -webkit-mask: var(--captured-bishop) center / contain no-repeat !important; mask: var(--captured-bishop) center / contain no-repeat !important; }
+html:has(cg-board) .material mpiece.knight { -webkit-mask: var(--captured-knight) center / contain no-repeat !important; mask: var(--captured-knight) center / contain no-repeat !important; }
+html:has(cg-board) .material mpiece.rook { -webkit-mask: var(--captured-rook) center / contain no-repeat !important; mask: var(--captured-rook) center / contain no-repeat !important; }
+html:has(cg-board) .material mpiece.queen { -webkit-mask: var(--captured-queen) center / contain no-repeat !important; mask: var(--captured-queen) center / contain no-repeat !important; }
+html:has(cg-board) .material mpiece.king { -webkit-mask: var(--captured-king) center / contain no-repeat !important; mask: var(--captured-king) center / contain no-repeat !important; }
+
+/* Die Mischebene liegt ueber der Oberflaeche, nicht aber ueber Brett und Figuren. */
+html:has(cg-board) .cg-wrap {
+  position: relative;
+  z-index: 2147483646 !important;
+}
+
+html:has(cg-board) .cg-wrap cg-board,
+html:has(cg-board) .cg-wrap > piece,
+html:has(cg-board) .cg-wrap .cg-custom-svgs,
+html:has(cg-board) .cg-wrap .cg-shapes,
+html:has(cg-board) .cg-wrap .cg-shapes-below,
+html:has(cg-board) piece:not(cg-board piece) {
+  z-index: 2147483646 !important;
+}
+
+html:has(cg-board) body :is(#promotion-choice, #analyse-cm, .board-menu, .popup, [role="dialog"], dialog[open]) {
+  z-index: 2147483647 !important;
+}
+
+html:has(cg-board) #top:hover {
+  z-index: 2147483647 !important;
+}
+
+html:has(cg-board) body:has(#top:hover) .cg-wrap,
+html:has(cg-board) body:has(#top:hover) .cg-wrap cg-board,
+html:has(cg-board) body:has(#top:hover) .cg-wrap > piece,
+html:has(cg-board) body:has(#top:hover) .cg-wrap .cg-custom-svgs,
+html:has(cg-board) body:has(#top:hover) .cg-wrap .cg-shapes,
+html:has(cg-board) body:has(#top:hover) .cg-wrap .cg-shapes-below,
+html:has(cg-board) body:has(#top:hover) piece:not(cg-board piece) {
+  z-index: 0 !important;
+}
+
+/* Lichess-Seitenhintergrund. Die Vollbild-Ebene darueber mischt ihn mit. */
+html::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--c-bg-page) linear-gradient(to bottom, var(--c-body-gradient), var(--c-bg-page) 116px) no-repeat;
+}
+
+body {
+  background: transparent !important;
+}
+
+/* Brettfarben in Stylus ueber die Farbfelder einstellen. */
+body[data-board] .is2d .cg-wrap cg-board::before {
+  filter: none !important;
+  opacity: 1 !important;
+  background-color: var(--board-dark) !important;
+  background-image:
+    linear-gradient(45deg, var(--board-light) 25%, transparent 25%, transparent 75%, var(--board-light) 75%),
+    linear-gradient(45deg, var(--board-light) 25%, transparent 25%, transparent 75%, var(--board-light) 75%) !important;
+  background-position: 16.666667% 0, 33.333333% 16.666667% !important;
+  background-repeat: repeat, repeat !important;
+  background-size: 25% 25% !important;
+}
+
+/* Getrennte, in Stylus gespeicherte Farben fuer beide Lichess-Designs. */
+html.light body[data-board] .is2d .cg-wrap cg-board::before {
+  --board-light: {{boardLightLight}};
+  --board-dark: {{boardDarkLight}};
+}
+
+html:not(.light) body[data-board] .is2d .cg-wrap cg-board::before {
+  --board-light: {{boardLightDark}};
+  --board-dark: {{boardDarkDark}};
+}
+
+body[data-board] .is2d .cg-wrap cg-board square.last-move {
+  background: none !important;
+}
+
+@container style(--mark-last-move: 1) {
+  body[data-board] .is2d .cg-wrap cg-board square.last-move {
+    background: var(--last-move-color) !important;
+  }
+}
+
+body[data-board] .is2d .cg-wrap cg-board square.selected {
+  background-color: var(--selected-square-color) !important;
+}
+
+body[data-board] .is2d .cg-wrap cg-board square.move-dest:not(.oc),
+body[data-board] .is2d .cg-wrap cg-board square.premove-dest:not(.oc) {
+  background: radial-gradient(
+    var(--move-dot-color) 0 var(--move-dot-size),
+    transparent calc(var(--move-dot-size) + 1%)
+  ) !important;
+}
+
+@container style(--square-move-dots: 1) {
+  body[data-board] .is2d .cg-wrap cg-board square.move-dest:not(.oc),
+  body[data-board] .is2d .cg-wrap cg-board square.premove-dest:not(.oc) {
+    background: linear-gradient(var(--move-dot-color), var(--move-dot-color)) center /
+      var(--square-move-dot-size) var(--square-move-dot-size) no-repeat !important;
+  }
+}
+
+body[data-board] .is2d .cg-wrap cg-board square.check {
+  background: var(--check-square-color) !important;
+}
+
+/* Beim Ziehen nur die bewegte Figur anzeigen, nicht den Platzhalter am Startfeld. */
+.is2d .cg-wrap piece.ghost { display: none !important; }
+
+/* WEISSE FIGUREN */
+.is2d .cg-wrap piece.white.king, .is2d .puzzle__feedback piece.white.king, #promotion-choice piece.white.king, .pocket piece.white.king {
+  background: var(--white-piece-color) !important;
+  -webkit-mask: {{wk}} center / contain no-repeat !important;
+  mask: {{wk}} center / contain no-repeat !important;
+}
+.is2d .cg-wrap piece.white.queen, .is2d .puzzle__feedback piece.white.queen, #promotion-choice piece.white.queen, .pocket piece.white.queen {
+  background: var(--white-piece-color) !important;
+  -webkit-mask: {{wq}} center / contain no-repeat !important;
+  mask: {{wq}} center / contain no-repeat !important;
+}
+.is2d .cg-wrap piece.white.rook, .is2d .puzzle__feedback piece.white.rook, #promotion-choice piece.white.rook, .pocket piece.white.rook {
+  background: var(--white-piece-color) !important;
+  -webkit-mask: {{wr}} center / contain no-repeat !important;
+  mask: {{wr}} center / contain no-repeat !important;
+}
+.is2d .cg-wrap piece.white.bishop, .is2d .puzzle__feedback piece.white.bishop, #promotion-choice piece.white.bishop, .pocket piece.white.bishop {
+  background: var(--white-piece-color) !important;
+  -webkit-mask: {{wb}} center / contain no-repeat !important;
+  mask: {{wb}} center / contain no-repeat !important;
+}
+.is2d .cg-wrap piece.white.knight, .is2d .puzzle__feedback piece.white.knight, #promotion-choice piece.white.knight, .pocket piece.white.knight {
+  background: var(--white-piece-color) !important;
+  -webkit-mask: {{wn}} center / contain no-repeat !important;
+  mask: {{wn}} center / contain no-repeat !important;
+}
+.is2d .cg-wrap piece.white.pawn, .is2d .puzzle__feedback piece.white.pawn, #promotion-choice piece.white.pawn, .pocket piece.white.pawn {
+  background: var(--white-piece-color) !important;
+  -webkit-mask: {{wp}} center / contain no-repeat !important;
+  mask: {{wp}} center / contain no-repeat !important;
+}
+
+/* SCHWARZE FIGUREN */
+.is2d .cg-wrap piece.black.king, .is2d .puzzle__feedback piece.black.king, #promotion-choice piece.black.king, .pocket piece.black.king {
+  background: var(--black-piece-color) !important;
+  -webkit-mask: {{bk}} center / contain no-repeat !important;
+  mask: {{bk}} center / contain no-repeat !important;
+}
+.is2d .cg-wrap piece.black.queen, .is2d .puzzle__feedback piece.black.queen, #promotion-choice piece.black.queen, .pocket piece.black.queen {
+  background: var(--black-piece-color) !important;
+  -webkit-mask: {{bq}} center / contain no-repeat !important;
+  mask: {{bq}} center / contain no-repeat !important;
+}
+.is2d .cg-wrap piece.black.rook, .is2d .puzzle__feedback piece.black.rook, #promotion-choice piece.black.rook, .pocket piece.black.rook {
+  background: var(--black-piece-color) !important;
+  -webkit-mask: {{br}} center / contain no-repeat !important;
+  mask: {{br}} center / contain no-repeat !important;
+}
+.is2d .cg-wrap piece.black.bishop, .is2d .puzzle__feedback piece.black.bishop, #promotion-choice piece.black.bishop, .pocket piece.black.bishop {
+  background: var(--black-piece-color) !important;
+  -webkit-mask: {{bb}} center / contain no-repeat !important;
+  mask: {{bb}} center / contain no-repeat !important;
+}
+.is2d .cg-wrap piece.black.knight, .is2d .puzzle__feedback piece.black.knight, #promotion-choice piece.black.knight, .pocket piece.black.knight {
+  background: var(--black-piece-color) !important;
+  -webkit-mask: {{bn}} center / contain no-repeat !important;
+  mask: {{bn}} center / contain no-repeat !important;
+}
+.is2d .cg-wrap piece.black.pawn, .is2d .puzzle__feedback piece.black.pawn, #promotion-choice piece.black.pawn, .pocket piece.black.pawn {
+  background: var(--black-piece-color) !important;
+  -webkit-mask: {{bp}} center / contain no-repeat !important;
+  mask: {{bp}} center / contain no-repeat !important;
+}
+{{fieldShape}}
+}

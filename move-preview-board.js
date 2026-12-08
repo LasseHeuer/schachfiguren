@@ -1,3 +1,4 @@
+(globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
   const files = "abcdefgh";
   const promotionTypes = new Set(["Q", "R", "B", "N"]);
@@ -244,3 +245,4 @@
     isSquareAttacked
   };
 })();
+});

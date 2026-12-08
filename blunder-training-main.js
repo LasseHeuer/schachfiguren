@@ -1,3 +1,4 @@
+(globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
   const gameId = location.pathname.match(/^\/([a-zA-Z0-9]{8})\/(white|black)$/)?.[1];
   const ply = Number(new URLSearchParams(location.search).get("lfs-blunder"));
@@ -120,3 +121,4 @@
   observer.observe(document, { childList: true, subtree: true });
   report("request");
 })();
+});

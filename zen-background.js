@@ -1,3 +1,4 @@
+(globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
   function materialAdvantage(topText, bottomText, blackAtBottom) {
     const score = text => Number(String(text ?? "").match(/\+\s*(\d+)/)?.[1] ?? 0);
@@ -72,3 +73,4 @@
   });
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-lfs-zen-mode", "class"], childList: true, characterData: true, subtree: true });
 })();
+});

@@ -1,3 +1,71 @@
+importScripts("colors.js", "settings.js");
+
+function liveRoundFieldStyle(settings) {
+  const { boardFieldShape, boardRoundPercent, boardBevelPercent } = settings;
+  const rounded = boardFieldShape === "round";
+  const corner = (rounded ? boardRoundPercent : boardBevelPercent) / 2;
+  const boards = "body[data-board] .is2d .cg-wrap cg-board";
+  const outline = settings.squareOutline ? `
+    ${boards}::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background-image: linear-gradient(to right, var(--board-gap) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--board-gap) 1px, transparent 1px);
+      background-size: 12.5% 12.5%;
+    }
+  ` : "";
+  const gaps = `
+    html.light { --board-gap: ${settings.boardGapLight}; }
+    html:not(.light) { --board-gap: ${settings.boardGapDark}; }
+  `;
+  if (!settings.boardBevelEnabled || !corner) return gaps + outline;
+  const far = 100 - corner;
+  const points = [[corner, 0], [far, 0], [100, corner], [100, far],
+    [far, 100], [corner, 100], [0, far], [0, corner]];
+  const shape = rounded
+    ? `<rect width="100" height="100" rx="${corner}" fill="white"/>`
+    : `<polygon points="${points.map(point => point.join(",")).join(" ")}" fill="white"/>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">${shape}</svg>`;
+  const clip = rounded ? `inset(0 round ${corner}%)`
+    : `polygon(${points.map(([x, y]) => `${x}% ${y}%`).join(", ")})`;
+  return gaps + outline + `
+    ${boards} { background-color: var(--board-gap) !important; }
+    ${boards}::before, ${boards}::after {
+      mask: url("data:image/svg+xml,${encodeURIComponent(svg)}") 0 0 / 12.5% 12.5% repeat;
+    }
+    ${boards} > square { clip-path: ${clip}; }
+  `;
+}
+
+async function applyLiveRoundStyle(sender) {
+  const { defaults, normalize, getPieceAsset } = globalThis.LichessSettings;
+  const settings = normalize(await chrome.storage.local.get(Object.keys(defaults)));
+  if (!settings.enabled) return;
+  // Only accept CSS color values without declaration or URL syntax.
+  for (const [key, fallback] of Object.entries(defaults)) {
+    if (typeof fallback !== "string" || !globalThis.LichessColors.parse(fallback)) continue;
+    const color = settings[key];
+    if (typeof color !== "string" || !/^[#(),.%+\/\-\w\s]+$/.test(color) ||
+      !globalThis.LichessColors.parse(color)) settings[key] = fallback;
+  }
+  if (settings.monochromeBoard) {
+    settings.boardDarkLight = settings.boardLightLight;
+    settings.boardDarkDark = settings.boardLightDark;
+  }
+  const template = await fetch(chrome.runtime.getURL("live-round.css.template")).then(response => response.text());
+  const css = template.replace(/\{\{(\w+)\}\}/g, (_, key) => {
+    if (key === "fieldShape") return liveRoundFieldStyle(settings);
+    if (/^[wb][kqrbnp]$/.test(key)) return `url("${chrome.runtime.getURL(getPieceAsset(settings, key[0], key[1]))}")`;
+    return typeof settings[key] === "boolean" ? Number(settings[key]) : settings[key];
+  });
+  await chrome.scripting.insertCSS({
+    target: { tabId: sender.tab.id, documentIds: [sender.documentId] },
+    css
+  });
+}
+
 let offscreenCreation;
 
 async function ensureOffscreenDocument() {
@@ -29,6 +97,15 @@ async function playSound(url, volume) {
 }
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.type === "lfs-live-round-style") {
+    if (!_sender.tab || !_sender.documentId || _sender.frameId !== 0 ||
+      !/^https:\/\/lichess\.org\//.test(_sender.url ?? "")) return;
+    void applyLiveRoundStyle(_sender).then(() => sendResponse({ ok: true }), error => {
+      console.warn("Partiedesign konnte nicht geladen werden", error);
+      sendResponse({ ok: false });
+    });
+    return true;
+  }
   if (message?.type === "lfs-audio-preload") {
     void preloadSound(message.url).then(() => sendResponse({ ok: true }));
     return true;

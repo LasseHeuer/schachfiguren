@@ -1,3 +1,4 @@
+(globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
   const channel = "lfs-sound-settings";
   const patchedSounds = new WeakSet();
@@ -254,3 +255,4 @@
     }
   });
 })();
+});

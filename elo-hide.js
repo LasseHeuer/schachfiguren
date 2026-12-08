@@ -1,3 +1,4 @@
+(globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
   const containersSelector = ".player, .ruser, .mini-game__player, .user-link, .puzzle__side__user, .advice-summary__player, .game-info, .puzzle__session, .round__app .result-wrap";
   const parenRatingPattern = /^\s*\(\d{3,4}\??\)\s*$/;
@@ -136,3 +137,4 @@
 
   globalThis.LichessEloHide = { update, scrub, restore };
 })();
+});

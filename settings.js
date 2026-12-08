@@ -1,3 +1,4 @@
+(globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
   const roundPieceSets = new Set(["system_rund", "system_rund_2", "system_rund_3", "system_rund_4"]);
   const defaults = Object.freeze({
@@ -114,7 +115,6 @@
     analysisGraphColors: true,
     showPlayTimeInHours: true,
     hideEloRatings: true,
-    autoThankMessageEnabled: true,
     analysisEnabled: true,
     threatColoringEnabled: true,
     threatOwnSeeThrough: 0.8,
@@ -589,7 +589,6 @@
       "pvPreviewDashed",
       "showPlayTimeInHours",
       "hideEloRatings",
-      "autoThankMessageEnabled",
       "analysisEnabled",
       "removeOutlines",
       "removeGlows",
@@ -698,3 +697,4 @@
 
   globalThis.LichessSettings = { defaults, normalize, bindFineInputs, getPieceAsset };
 })();
+});

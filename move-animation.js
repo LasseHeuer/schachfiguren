@@ -1,3 +1,4 @@
+(globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
   // Lichess (chessground) moves pieces frame by frame in JavaScript, so CSS transitions cannot change the curve or duration.
   // Here the moving piece is animated with the Web Animations API from its start to its target square.
@@ -226,3 +227,4 @@
     isInstantMove: piece => Boolean(moves.get(piece)?.instant && moves.get(piece)?.animation)
   };
 })();
+});

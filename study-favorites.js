@@ -1,3 +1,4 @@
+(globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
   const storageKey = "lfsStudyFavorites";
   const favoritePanelId = "lfs-study-favorites-panel";
@@ -607,3 +608,4 @@
   bindGlobalHandlers();
   render();
 })();
+});

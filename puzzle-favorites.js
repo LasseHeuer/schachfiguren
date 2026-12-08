@@ -1,3 +1,4 @@
+(globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
   const storageKey = "lfsPuzzleFavorites";
   const favoritePanelId = "lfs-puzzle-favorites-panel";
@@ -618,3 +619,4 @@
   bindGlobalHandlers();
   render();
 })();
+});

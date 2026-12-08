@@ -1,3 +1,4 @@
+(globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
   let maiaLayout;
   document.addEventListener("lfs-maia-round-layout", () => {
@@ -98,3 +99,4 @@
   window.addEventListener("load", scheduleConnect, { once: true });
   scheduleConnect();
 })();
+});

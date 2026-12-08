@@ -1,3 +1,4 @@
+(globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
   const descriptor = Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, "fillStyle");
   if (!descriptor?.set || !descriptor.get) return;
@@ -109,3 +110,4 @@
     }
   });
 })();
+});

@@ -1,3 +1,4 @@
+(globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
   const storageKey = "lfsPuzzlePlaylist";
   const zenModeStorageKey = "lfsPuzzlePlaylistZenMode";
@@ -1732,3 +1733,4 @@
     if (homePanel) updateHomeTimeline(Date.now());
   });
 })();
+});

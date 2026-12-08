@@ -1,3 +1,4 @@
+(globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
   const boardSelector = "body[data-board] .cg-wrap cg-board, .mini-game cg-board, cg-board#lfs-pv-preview, cg-board#lfs-move-preview";
   const svgNamespace = "http://www.w3.org/2000/svg";
@@ -501,3 +502,4 @@
     }
   };
 })();
+});

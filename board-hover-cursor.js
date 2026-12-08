@@ -1,3 +1,4 @@
+(globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
   const namespace = "http://www.w3.org/2000/svg";
   const boardSelector = "body[data-board] .is2d .cg-wrap cg-board, .mini-game .is2d cg-board";
@@ -630,3 +631,4 @@
 
   globalThis.LichessBoardCursor = { update };
 })();
+});

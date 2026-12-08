@@ -1,3 +1,4 @@
+(globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
   const number = "[+-]?(?:\\d*\\.)?\\d+(?:e[+-]?\\d+)?";
   const oklchPattern = new RegExp(`^oklch\\(\\s*(${number})(%?)\\s+(${number})(%?)\\s+(${number})(?:deg)?(?:\\s*\\/\\s*(${number})(%?))?\\s*\\)$`, "i");
@@ -90,3 +91,4 @@
 
   globalThis.LichessColors = { fromRgb, parse, format, toOklch, toRgb, toHex, toGamut };
 })();
+});

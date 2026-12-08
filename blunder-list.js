@@ -1,3 +1,4 @@
+(globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
   const storageKey = "lfsBlunderList";
   const ratingMaxPositionSetting = "puzzleRatingMaxPosition";
@@ -623,3 +624,4 @@
   window.addEventListener("hashchange", scheduleRender);
   window.addEventListener("popstate", scheduleRender);
 })();
+});

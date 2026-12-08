@@ -1,3 +1,4 @@
+(globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
   const engineArrowLines = '.cg-wrap :is(.cg-shapes, .cg-shapes-below) line[marker-end^="url(#arrowhead-pb"], .cg-wrap :is(.cg-shapes, .cg-shapes-below) line[marker-end^="url(#arrowhead-pg"], .cg-wrap :is(.cg-shapes, .cg-shapes-below) line[marker-end^="url(#arrowhead-pr"]';
   const extensionOverlaySelector = '[data-lfs-board-overlay], [data-lfs-engine-arrow-path], .lfs-selected-piece-wedge, .lfs-threat-arc, .lfs-threat-center-outline, .lfs-move-preview-piece, .lfs-king-movement-group, .lfs-king-preview-fields';
@@ -127,3 +128,4 @@
   });
   syncEngineArrowAppearance();
 })();
+});

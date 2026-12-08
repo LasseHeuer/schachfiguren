@@ -1,3 +1,4 @@
+(globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
   const playlistZenModeStorageKey = "lfsPuzzlePlaylistZenMode";
   const boardSizeCapStorageKey = "lfsPuzzleBoardSizeCap";
@@ -2023,7 +2024,6 @@
       globalThis.LichessMoveAnimation?.update(settings);
       globalThis.LichessSelectedPieceWedge?.update({ ...settings, selectedPieceWedgeEnabled: false });
       globalThis.LichessMovePreview?.update(getMovePreviewSettings());
-      globalThis.LichessAutoThankMessage?.update(settings);
       globalThis.LichessEloHide?.update(settings);
       globalThis.LichessZenNextOpponent?.update(settings);
       root.toggleAttribute("data-lfs-ready", true);
@@ -2071,7 +2071,6 @@
     };
     globalThis.LichessLastMoveLine?.update(settings);
     globalThis.LichessBoardCursor?.update(settings);
-    globalThis.LichessAutoThankMessage?.update(settings);
     globalThis.LichessEloHide?.update(settings);
     globalThis.LichessZenNextOpponent?.update(settings);
     globalThis.LichessThreatCoding?.update(analysisSettings);
@@ -2493,3 +2492,4 @@
     }
   }).observe(document, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class"] });
 })();
+});

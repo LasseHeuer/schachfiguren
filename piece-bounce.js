@@ -1,3 +1,4 @@
+(globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
   const pieceSelector = [
     ".main-board cg-board piece.white:not(.ghost):not(.dragging):not(.anim)",
@@ -323,3 +324,4 @@
 
   globalThis.LichessPieceBounce = { update };
 })();
+});
