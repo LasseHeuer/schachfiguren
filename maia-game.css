@@ -345,6 +345,8 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.7rem; font-s
 .lc0-odds { margin-top: 0.75rem; padding: 0.5rem; border: 1px solid var(--border); }
 #lc0-odds { display: flex; flex-wrap: wrap; gap: 0.35rem; }
 #lc0-odds button {
+  background-color: #3a3d42;
+  border: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -396,4 +398,11 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.7rem; font-s
   color: var(--accent);
   font-size: 0.75rem;
   text-underline-offset: 0.15em;
+}
+
+.lc0-odds-piece {
+  background: var(--lc0-odds-color, currentColor);
+}
+#lc0-odds button[aria-pressed="true"] .lc0-odds-piece {
+  background: var(--lc0-odds-color, var(--accent));
 }

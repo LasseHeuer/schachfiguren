@@ -170,7 +170,8 @@ export function moveDestination(position, move) {
 }
 
 export function boardMoveDestination(position, move, variant) {
-  return variant === "chess960" ? move.to : moveDestination(position, move);
+  const destination = moveDestination(position, move);
+  return variant === "chess960" && destination === move.from ? move.to : destination;
 }
 
 export function capturedPiece(position, move) {

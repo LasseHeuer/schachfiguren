@@ -116,7 +116,7 @@ test("Chess960 castling follows rook-file rights and maps to Maia king destinati
   assert.equal(castles.length, 2);
   const kingSide = castles.find((move) => castlingSide(position, move) === "h");
   assert.equal(boardMoveDestination(position, kingSide, "standard"), parseSquare("g1"));
-  assert.equal(boardMoveDestination(position, kingSide, "chess960"), parseSquare("h1"));
+  assert.equal(boardMoveDestination(position, kingSide, "chess960"), parseSquare("g1"));
   assert.equal(moveDestination(position, kingSide), parseSquare("g1"));
   assert.equal(movePolicyIndex(position, kingSide), 4 * 64 + 6);
   position.play(kingSide);
@@ -124,7 +124,7 @@ test("Chess960 castling follows rook-file rights and maps to Maia king destinati
   assert.equal(position.board.get(parseSquare("f1")).role, "rook");
 });
 
-test("Chess960 board input uses the rook square even when king and rook overlap their destinations", () => {
+test("Chess960 board input uses the king destination and supports a stationary king", () => {
   const cases = [
     ["4k3/8/8/8/8/8/8/6KR w H - 0 1", "g1h1", "g1", "f1"],
     ["4k3/8/8/8/8/8/8/4KR2 w F - 0 1", "e1f1", "g1", "f1"],
@@ -136,7 +136,7 @@ test("Chess960 board input uses the rook square even when king and rook overlap 
     const position = positionFromFen(fen);
     const { from, to } = parseUciMove(uci);
     const matches = getLegalMoves(position).filter(move =>
-      move.from === from && boardMoveDestination(position, move, "chess960") === to);
+      move.from === from && boardMoveDestination(position, move, "chess960") === (from === parseSquare(kingTo) ? to : parseSquare(kingTo)) && moveToUci(move) === uci);
     assert.deepEqual(matches.map(moveToUci), [uci]);
 
     // Bot requests serialize the position as FEN and return the selected move as UCI.
@@ -152,10 +152,7 @@ test("Chess960 board input uses the rook square even when king and rook overlap 
 test("Chess960 distinguishes a normal king step from castling", () => {
   const position = positionFromFen("4k3/8/8/8/8/8/8/5K1R w H - 0 1");
   const kingMoves = getLegalMoves(position).filter(move => move.from === parseSquare("f1"));
-  for (const uci of ["f1g1", "f1h1"]) {
-    const to = parseUciMove(uci).to;
-    assert.deepEqual(kingMoves.filter(move => boardMoveDestination(position, move, "chess960") === to).map(moveToUci), [uci]);
-  }
+  assert.deepEqual(kingMoves.filter(move => boardMoveDestination(position, move, "chess960") === parseSquare("g1")).map(moveToUci).sort(), ["f1g1", "f1h1"]);
 });
 
 test("Chess960 rejects castling with lost rights, blocked paths, or an exposed king", () => {

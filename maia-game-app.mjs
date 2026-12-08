@@ -72,10 +72,15 @@ function renderLc0Setup() {
     const icon = document.createElement("span");
     icon.className = "lc0-odds-piece";
     icon.setAttribute("aria-hidden", "true");
-    const color = ui.side.value === "black" ? "white" : "black";
+    const active = count > 0;
+    const playerColor = ui.side.value;
+    const botColor = playerColor === "black" ? "white" : "black";
+    const color = active && playerColor !== "random" ? playerColor : botColor;
+    button.setAttribute("aria-pressed", String(active));
     icon.style.maskImage = 'url("' + pieceAssetUrl(color, role) + '")';
-    if (ui.side.value !== "random") {
-      icon.style.backgroundColor = pieceSettings[color + "PieceColor"] ?? "currentColor";
+    if (playerColor !== "random") {
+      const pieceColor = pieceSettings[color + "PieceColor"];
+      if (pieceColor) button.style.setProperty("--lc0-odds-color", pieceColor);
     }
     const value = document.createElement("span");
     value.textContent = "−" + count;
