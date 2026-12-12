@@ -1622,7 +1622,15 @@
               || pvHoveredSlider === slider && !isPvSliderPointerWithinHoverRange(slider, event)) clearPvPreview();
           });
           slider.addEventListener("blur", clearPvPreview);
-          slider.addEventListener("pointerdown", event => event.stopPropagation());
+          slider.addEventListener("focus", () => {
+            if (box.classList.contains("lfs-bot-analysis-candidates")) previewPvMove(slider, Number(slider.value));
+          });
+          slider.addEventListener("pointerdown", event => {
+            event.stopPropagation();
+            if (event.pointerType === "touch" && box.classList.contains("lfs-bot-analysis-candidates")) {
+              previewPvMove(slider, Number(slider.value));
+            }
+          });
           slider.addEventListener("input", () => previewPvMove(slider, Number(slider.value)));
           container.append(slider);
         }

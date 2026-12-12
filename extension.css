@@ -3682,7 +3682,23 @@ html[data-lfs-bot-analysis] .analyse__side .jump-960 {
 }
 
 .lfs-bot-analysis-engine {
-  padding: .5rem;
+  display: grid;
+  gap: .65rem;
+  padding: .85rem;
+  border: 1px solid var(--c-border, #8885);
+  border-radius: 6px;
+  background: var(--c-bg-box);
+  min-width: 0;
+  align-self: start;
+}
+
+.lfs-bot-analysis-engine [role="status"]:empty {
+  display: none;
+}
+
+.lfs-bot-analysis-engine [role="status"] {
+  font-size: .9em;
+  overflow-wrap: anywhere;
 }
 
 .lfs-bot-analysis-player-name {
@@ -3694,27 +3710,46 @@ html[data-lfs-bot-analysis] .analyse__side .jump-960 {
 }
 
 .lfs-bot-analysis-engine label {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
+  display: grid;
   gap: .4rem;
 }
 
 .lfs-bot-analysis-engine select {
-  display: inline-block;
-  max-width: 100%;
-}
-
-.lfs-bot-analysis-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .4rem;
-}
-
-.lfs-bot-analysis-actions label {
-  flex: 1 1 13rem;
+  width: 100%;
   min-width: 0;
+  padding: .45rem;
+  font: inherit;
+}
+
+.lfs-bot-analysis-engine button {
+  width: 100%;
+}
+
+.lfs-bot-analysis-suggestions:not([hidden]) {
+  padding: .5rem;
+}
+
+.lfs-bot-analysis-candidates {
+  position: relative;
+  margin-block: .4rem;
+}
+
+.lfs-bot-analysis-candidates .pv-san {
+  display: none;
+}
+
+.lfs-bot-analysis-candidates .button {
+  padding: .25rem .4rem;
+}
+
+.lfs-bot-analysis-formats > summary {
+  padding: .65rem .85rem;
+  background: var(--c-bg-box);
+  cursor: pointer;
+}
+
+.lfs-bot-analysis-formats:not([open]) + .copyables {
+  display: none;
 }
 
 .lfs-bot-analysis-review .analysis-chart {

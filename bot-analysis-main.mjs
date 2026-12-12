@@ -1,5 +1,9 @@
 ﻿import { LC0_MODELS } from "./lc0-game-models.mjs";
 import { makeReview, modelEval, clearReview } from "./bot-analysis-review.mjs";
+import { Chess } from "chessops/chess";
+import { makeFen, parseFen } from "chessops/fen";
+import { makeSanAndPlay } from "chessops/san";
+import { parseUci } from "chessops/util";
 
 const sessionId = new URLSearchParams(location.search).get("lfs-bot-analysis");
 if (location.pathname === "/analysis" && sessionId) {
@@ -145,6 +149,32 @@ function modelArrows(moves) {
   return arrows;
 }
 
+function modelCandidates(fen, moves, play) {
+  const box = document.createElement("div");
+  box.className = "pv_box lfs-bot-analysis-candidates";
+  box.dataset.fen = fen;
+  const position = Chess.fromSetup(parseFen(fen).unwrap()).unwrap();
+  for (const { uci, probability } of moves.slice(0, 3)) {
+    const move = parseUci(uci);
+    if (!move || !position.isLegal(move)) continue;
+    const next = position.clone();
+    const san = makeSanAndPlay(next, move);
+    const row = document.createElement("div");
+    row.className = "pv";
+    const score = document.createElement("strong");
+    const choice = button(`${san} · ${(probability * 100).toFixed(1)} %`);
+    choice.onclick = () => play(uci);
+    score.append(choice);
+    const preview = document.createElement("span");
+    preview.className = "pv-san";
+    preview.textContent = san;
+    preview.dataset.board = `${makeFen(next.toSetup())}|${uci}`;
+    row.append(score, preview);
+    box.append(row);
+  }
+  return box;
+}
+
 async function mount(session) {
   if (session?.id !== sessionId) {
     await nativeAnalysis();
@@ -205,13 +235,18 @@ async function mount(session) {
   const engineLabel = document.createElement("label");
   engineLabel.textContent = "Analyse-Engine ";
   engineLabel.append(engineSelect);
-  const actions = document.createElement("div");
-  actions.className = "lfs-bot-analysis-actions";
-  actions.append(engineLabel);
-  engineRow.append(actions);
+  engineRow.append(engineLabel);
   const suggestions = document.createElement("div");
+  suggestions.className = "lfs-bot-analysis-suggestions";
   suggestions.setAttribute("aria-live", "polite");
-  engineRow.append(suggestions);
+  suggestions.hidden = true;
+
+  const formats = document.createElement("details");
+  formats.className = "lfs-bot-analysis-formats";
+  const formatsLabel = document.createElement("summary");
+  formatsLabel.textContent = "FEN und PGN";
+  formatsLabel.setAttribute("aria-controls", "lfs-bot-analysis-copyables");
+  formats.append(formatsLabel);
 
   document.documentElement.dataset.lfsBotAnalysis = "";
   const playerLabels = ["top", "bottom"].map(side => {
@@ -222,11 +257,11 @@ async function mount(session) {
   const panel = document.createElement("section");
   panel.className = "lfs-bot-analysis-review";
   const run = button("Analyse starten");
-  actions.append(run);
+  engineRow.append(run);
   run.disabled = originalNodes.length < 2;
   const progress = document.createElement("div");
   progress.setAttribute("role", "status");
-  engineRow.insertBefore(progress, suggestions);
+  engineRow.append(progress);
   const chartBox = document.createElement("div");
   chartBox.className = "analysis-chart";
   const canvas = document.createElement("canvas");
@@ -261,9 +296,17 @@ async function mount(session) {
 
   async function updatePosition() {
     const tools = document.querySelector(".analyse__tools");
-    const host = tools ?? document.querySelector(".analyse__underboard") ?? ctrl.element;
-    if (host && engineRow.parentElement !== host) host.prepend(engineRow);
+    const underboard = document.querySelector(".analyse__underboard");
     const side = document.querySelector(".analyse__side");
+    const host = side ?? tools ?? underboard ?? ctrl.element;
+    if (host && engineRow.parentElement !== host) host.prepend(engineRow);
+    if (tools && suggestions.parentElement !== tools) tools.prepend(suggestions);
+    const copyables = underboard?.querySelector(":scope > .copyables");
+    formats.hidden = !copyables;
+    if (copyables) {
+      copyables.id = "lfs-bot-analysis-copyables";
+      if (formats.nextElementSibling !== copyables) copyables.before(formats);
+    }
     const variantMenu = side && Array.from(side.children).find(child =>
       child.querySelector('a[href="/analysis/standard"]') && child.querySelector('a[href="/analysis/chess960"]'));
     variantMenu?.remove();
@@ -279,12 +322,14 @@ async function mount(session) {
         if (label.textContent !== name) label.textContent = name;
       }
     }
-    if (sameGame() && !panel.isConnected) document.querySelector(".analyse__underboard")?.prepend(panel);
+    if (sameGame() && underboard && panel.parentElement !== underboard) underboard.prepend(panel);
     if (!sameGame()) {
       run.disabled = true;
       panel.hidden = true;
       review?.abort();
       positionRequest?.abort();
+      suggestions.hidden = true;
+      if (suggestions.firstChild) suggestions.replaceChildren();
       return;
     }
     const node = ctrl.node;
@@ -301,8 +346,10 @@ async function mount(session) {
     const request = new AbortController();
     positionRequest = request;
     suggestions.replaceChildren();
+    suggestions.hidden = true;
     if (node.outcome()) return;
     if (review && !predictions.has(node)) return;
+    suggestions.hidden = false;
     suggestions.textContent = `${names[engine]} rechnet…`;
     try {
       const prediction = predictions.get(node) ?? await model.evaluate(engine, ctrl.nodeList, request.signal);
@@ -316,16 +363,12 @@ async function mount(session) {
       } else if (Number.isFinite(prediction.value)) {
         suggestions.append(`Erwarteter Punktanteil ${Math.round((1 + prediction.value) * 50)} % `);
       }
-      for (const move of prediction.moves.slice(0, 3)) {
-        const label = `${move.uci} · ${(move.probability * 100).toFixed(1)} %`;
-        const choice = button(label);
-        choice.onclick = () => {
-          if (ctrl.node !== node || selected !== engine) return;
-          ctrl.playUci(move.uci);
-          ctrl.redraw();
-        };
-        suggestions.append(choice);
-      }
+      suggestions.append(modelCandidates(node.fen, prediction.moves, uci => {
+        if (ctrl.node !== node || selected !== engine) return;
+        ctrl.playUci(uci);
+        ctrl.redraw();
+        void updatePosition();
+      }));
       const played = originalNodes[originalNodes.indexOf(node) + 1];
       if (originalNodes.includes(node) && played) {
         const chance = prediction.moves.find(move => move.uci === played.uci)?.probability;
@@ -350,6 +393,7 @@ async function mount(session) {
     // Keep that subscriber's canvas alive across engine changes and reruns.
     panel.hidden = true;
     progress.textContent = "";
+    suggestions.hidden = true;
     suggestions.replaceChildren();
     if (selected === "stockfish") ctrl.startCevalIfEnabled();
     ctrl.setAutoShapes();
