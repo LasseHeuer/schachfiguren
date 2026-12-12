@@ -3494,9 +3494,6 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode] body > .lfs-self-play-zen-remov
   line-height: 1.2;
 }
 
-.lfs-local-game-tiles > .lfs-local-game-self-play {
-  grid-column: 1 / -1;
-}
 
 .lfs-local-game-title {
   font-size: 1rem;
@@ -3754,3 +3751,106 @@ html[data-lfs-bot-analysis] .analyse__side .jump-960 {
   position: relative;
   height: clamp(8rem, 22vw, 14rem);
 }
+
+.lfs-maia-game-page iframe.lfs-deployment-frame { display: none !important; }
+
+html:not([data-lfs-zen-mode]) .lfs-maia-board-stack:has(.lfs-deployment-reserve) {
+  --reserve-board-limit: min(81dvh, calc(86dvh - 5.5rem));
+}
+.lfs-maia-board-stack:has(.lfs-deployment-reserve) {
+  max-width: min(100%, var(--reserve-board-limit, 83dvh)) !important;
+  justify-self: center;
+}
+.lfs-maia-board-stack:has(.lfs-deployment-reserve) .main-board {
+  max-width: var(--reserve-board-limit, 83dvh) !important;
+}
+html:not([data-lfs-disabled]) body .lfs-maia-board-stack .material.lfs-deployment-reserve {
+  --reserve-size: min(6.6dvh, 10vw, 3.8rem);
+  display: flex !important;
+  justify-content: center !important;
+  align-items: center;
+  align-self: center;
+  width: max-content !important;
+  height: var(--reserve-size) !important;
+  gap: .35rem !important;
+  overflow: visible;
+}
+.lfs-deployment-reserve button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--reserve-size);
+  height: 100%;
+  color: var(--c-font, inherit);
+  font: 600 .85rem/1 system-ui;
+  padding: 0;
+  background: transparent;
+  font-variant-numeric: tabular-nums;
+}
+.lfs-deployment-reserve button span {
+  width: 75%;
+  height: 80%;
+  mask: center / contain no-repeat;
+  transition: transform 120ms ease;
+}
+.lfs-deployment-reserve button[aria-pressed="true"] span { transform: scale(1.2); }
+.lfs-deployment-reserve button:enabled:not([aria-pressed="true"]):hover span { transform: scale(1.12); }
+.lfs-deployment-reserve button.empty { opacity: .16; }
+html:not([data-lfs-disabled])[data-lfs-zen-mode] body .material.lfs-deployment-reserve button,
+html:not([data-lfs-disabled])[data-lfs-zen-mode] body .material.lfs-deployment-reserve button span {
+  visibility: visible !important;
+}
+.lfs-drop-layer, .lfs-drop-layer > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2147483645 !important;
+  overflow: visible;
+}
+.lfs-drop-layer > span {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 12.5%;
+  height: 12.5%;
+  mask: center / contain no-repeat;
+  opacity: .52;
+}
+
+html[data-lfs-zen-mode] body .lfs-maia-game-page .lfs-drop-layer,
+html[data-lfs-zen-mode] body .lfs-maia-game-page .lfs-drop-layer * {
+  visibility: visible !important;
+}
+
+.lfs-deployment-review {
+  padding: .5rem;
+  background: var(--c-bg-box, #262421);
+  color: var(--c-font, #ddd);
+}
+.lfs-deployment-graph-slot > .analysis-chart {
+  position: relative;
+  z-index: 4;
+  height: clamp(8rem, 18vh, 12rem);
+}
+.lfs-deployment-review .advice-summary { display: grid; gap: .75em; font-size: .9em; }
+.lfs-deployment-review .advice-summary__player { text-align: center; font-weight: bold; margin-bottom: .5em; }
+.lfs-deployment-review .advice-summary__sections { display: flex; flex-wrap: wrap; align-items: center; }
+.lfs-deployment-review .advice-summary__sections > div { flex: 1 0 auto; }
+.lfs-deployment-review .advice-summary__acpl > div,
+.lfs-deployment-review .advice-summary__phase { display: flex; align-items: center; }
+.lfs-deployment-review .advice-summary strong { flex: 0 0 5ch; text-align: center; }
+.lfs-deployment-review .advice-summary .symbol { cursor: pointer; }
+.lfs-deployment-review .advice-summary .inaccuracy { color: var(--c-inaccuracy, #4da3d5); }
+.lfs-deployment-review .advice-summary .mistake { color: var(--c-mistake, #e69d00); }
+.lfs-deployment-review .advice-summary .blunder { color: var(--c-blunder, #db3031); }
+.lfs-maia-game-page aux8[data-judgment="6"] { color: #b69043; }
+.lfs-maia-game-page aux8[data-judgment="2"] { color: #da8538; }
+.lfs-maia-game-page aux8[data-judgment="4"] { color: #df6262; }
+.lfs-deployment-graph-slot:empty { display: none; }
+.lfs-maia-board-stack:has(.lfs-deployment-graph-slot canvas) .main-board { isolation: isolate; }
+.lfs-deployment-graph-slot { background: var(--c-bg-box, #262421); }
+.lfs-deployment-graph-slot p { margin: .25rem .5rem; font-size: .85em; }
+.lfs-deployment-review h2 { margin: 0 0 .4rem; font-size: 1.1em; }
+.lfs-deployment-review .follow-up { display: grid; gap: .35rem; margin-top: .5rem; }

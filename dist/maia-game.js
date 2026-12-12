@@ -1,57 +1,4 @@
 (() => {
-  // maia-opponent-info.mjs
-  var leela = "https://lczero.org/play/networks/legacy/";
-  var gyal = "https://github.com/dkappe/leela-chess-weights/wiki/Bad-Gyal";
-  var opponentInfo = {
-    maia: {
-      title: "Maia 3",
-      training: "Lernt aus menschlichen Blitzpartien auf Lichess und sagt typische Z\xFCge f\xFCr die Spielst\xE4rke beider Seiten voraus.",
-      technique: "Chessformer mit 23 Millionen Parametern. Die Stilregler beeinflussen, welche legalen Zugvorschl\xE4ge die Erweiterung bevorzugt.",
-      source: "https://github.com/CSSLab/maia3"
-    },
-    nova: {
-      title: "NovaChess",
-      training: "Trainiert auf Lichess-Rapidpartien aus sechs Spielst\xE4rkebereichen. Ziel sind Z\xFCge, die Menschen in der jeweiligen Spielst\xE4rke w\xE4hlen.",
-      technique: "Ein Transformer erzeugt Zugwahrscheinlichkeiten aus der aktuellen Stellung, der Zielst\xE4rke und den Reglern f\xFCr Er\xF6ffnungsstil und Angriffslust.",
-      source: "https://huggingface.co/novachess/novachess-engine"
-    },
-    "11258-96x8-se": {
-      training: "Eine kleinere Version lernt, die Zugbewertungen des gr\xF6\xDFeren Leela-Netzes 11258 aus dem T10-Lauf nachzuahmen.",
-      technique: "Faltungsnetz mit 8 Bl\xF6cken und 96 Filtern. Jeder Block kann seine Merkmalskan\xE4le unterschiedlich stark gewichten.",
-      source: "https://github.com/dkappe/leela-chess-weights/wiki/Distilled-Networks"
-    },
-    "evilgyal-6": {
-      training: "Die Gyal-Reihe verbindet menschliche Lichess-Partien mit Engine-Bewertungen. Diese Variante gewichtet menschliches Blitzspiel st\xE4rker und spielt gern Gambits.",
-      technique: "Kompaktes Leela-Faltungsnetz mit 5 Bl\xF6cken und 48 Filtern.",
-      source: gyal
-    },
-    "mean-girl-8": {
-      training: "Der Autor nennt rund f\xFCnf Millionen Trainingspartien. Das Modell ist f\xFCr ungew\xF6hnliche Angriffe und Opfer bekannt.",
-      technique: "Kleines Leela-Faltungsnetz. Der Autor dokumentiert 4 Bl\xF6cke mit 32 Filtern.",
-      source: "https://github.com/dkappe/leela-chess-weights/wiki/Mean-Girl%3A--the-most-fun-leela-style-net"
-    },
-    "tiny-gyal": {
-      training: "F\xFCr die kleine Gyal-Variante dienten menschliche Lichess-Partien als Trainingsgrundlage. Sie eignet sich mit ihren h\xE4ufigeren Fehlern f\xFCr den Einstieg.",
-      technique: "Leela-Faltungsnetz mit nur 2 Bl\xF6cken und 16 Filtern.",
-      source: gyal
-    },
-    "t70-703810": {
-      training: "Letzter Stand der T70-Reihe von Leela Chess Zero. Die Trainingspartien entstanden durch Selbstspiel.",
-      technique: "Faltungsnetz mit 10 Bl\xF6cken und 128 Filtern. Es gibt unter anderem eine Rangfolge f\xFCr die m\xF6glichen Z\xFCge aus.",
-      source: leela
-    },
-    t42850: {
-      training: "Letzter Stand des T40-Trainingslaufs von Leela Chess Zero. Gelernt wurde aus Partien gegen eigene Netzversionen.",
-      technique: "Gro\xDFes Faltungsnetz mit 20 Bl\xF6cken und 256 Filtern. Der STS-Wert im Men\xFC stammt aus einem Stellungstest.",
-      source: leela
-    },
-    "t71-frc": {
-      training: "Leela Chess Zero trainierte dieses Netz von Grund auf mit Chess960-Selbstspiel aus variierenden Startstellungen.",
-      technique: "Faltungsnetz mit 19 Bl\xF6cken und 256 Filtern. Die Eingabe kodiert die Felder der T\xFCrme, mit denen noch rochiert werden darf.",
-      source: leela
-    }
-  };
-
   // node_modules/@badrap/result/dist/mjs/index.mjs
   var _Result = class {
     unwrap(ok, err) {
@@ -927,6 +874,39 @@
     return makeFen(setup);
   }
 
+  // figure-odds.mjs
+  function renderFigureOdds(container, odds, playerColor, pieceSettings2, pieceAssetUrl2, onChange) {
+    container.replaceChildren();
+    for (const [role, [label, max]] of Object.entries(ODDS_ROLES)) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "button button-metal";
+      const count = Number(odds[role]) || 0;
+      const icon = document.createElement("span");
+      icon.className = "lc0-odds-piece";
+      icon.setAttribute("aria-hidden", "true");
+      const active = count > 0;
+      const botColor = playerColor === "black" ? "white" : "black";
+      const color = active && playerColor !== "random" ? playerColor : botColor;
+      button.setAttribute("aria-pressed", String(active));
+      icon.style.maskImage = 'url("' + pieceAssetUrl2(color, role) + '")';
+      if (playerColor !== "random") {
+        const pieceColor = pieceSettings2[color + "PieceColor"];
+        if (pieceColor) button.style.setProperty("--lc0-odds-color", pieceColor);
+      }
+      const value = document.createElement("span");
+      value.textContent = "\u2212" + count;
+      button.title = label;
+      button.append(icon, value);
+      button.setAttribute("aria-label", label + ": " + count + " fehlen. Zum \xC4ndern dr\xFCcken.");
+      button.addEventListener("click", () => {
+        onChange({ ...odds, [role]: (count + 1) % (max + 1) });
+        container.children[[...Object.keys(ODDS_ROLES)].indexOf(role)]?.focus();
+      });
+      container.append(button);
+    }
+  }
+
   // node_modules/chessops/dist/attacks.js
   var computeRange = (square, deltas) => {
     let range = SquareSet.empty();
@@ -1507,6 +1487,117 @@
     };
   };
 
+  // deployment-chess.mjs
+  var DEPLOYMENT_START_FEN = "8/8/8/8/8/8/8/8[KQRRBBNNPPPPPPPPkqrrbbnnpppppppp] w - - 0 1";
+  var DEPLOYMENT_ROLES = ["king", "queen", "rook", "bishop", "knight", "pawn"];
+  var home = {
+    white: SquareSet.fromRank(0).union(SquareSet.fromRank(1)).union(SquareSet.fromRank(2)).union(SquareSet.fromRank(3)),
+    black: SquareSet.fromRank(4).union(SquareSet.fromRank(5)).union(SquareSet.fromRank(6)).union(SquareSet.fromRank(7))
+  };
+  var Deployment = class _Deployment extends Chess {
+    static fromFen(fen = DEPLOYMENT_START_FEN) {
+      const setup = parseFen(fen).unwrap();
+      const position = new _Deployment();
+      position.setupUnchecked(setup);
+      position.pockets = setup.pockets;
+      position.castles = Castles.empty();
+      position.epSquare = void 0;
+      if (!position.pockets || position.board.pawn.intersects(SquareSet.backranks()) || ["white", "black"].some((color) => position.pockets[color].king + position.board.pieces(color, "king").size() !== 1)) {
+        throw new Error("Ung\xFCltige Platzierschach-Stellung.");
+      }
+      return position;
+    }
+    dests(square, ctx) {
+      if (this.pockets[this.turn].king) return SquareSet.empty();
+      const destinations = super.dests(square, ctx).diff(this.board.king);
+      if (this.board.getRole(square) !== "pawn") return destinations;
+      const twoSteps = square + (this.turn === "white" ? 16 : -16);
+      return twoSteps >= 0 && twoSteps < 64 ? destinations.without(twoSteps) : destinations;
+    }
+    dropTargets(role, ctx = this.ctx()) {
+      if (this.pockets[this.turn][role] <= 0 || this.pockets[this.turn].king > 0 !== (role === "king")) return SquareSet.empty();
+      let targets = home[this.turn].diff(this.board.occupied);
+      if (role === "king") {
+        for (const to of targets) {
+          if (this.kingAttackers(to, opposite(this.turn), this.board.occupied).nonEmpty()) targets = targets.without(to);
+        }
+      } else if (ctx.checkers.nonEmpty()) {
+        const checker = ctx.checkers.singleSquare();
+        targets = checker === void 0 ? SquareSet.empty() : targets.intersect(between(ctx.king, checker));
+      }
+      return role === "pawn" ? targets.diff(SquareSet.backranks()) : targets;
+    }
+    dropDests(ctx) {
+      return DEPLOYMENT_ROLES.reduce((targets, role) => targets.union(this.dropTargets(role, ctx)), SquareSet.empty());
+    }
+    isLegal(move, ctx) {
+      return move.role ? this.dropTargets(move.role, ctx).has(move.to) : super.isLegal(move, ctx);
+    }
+    hasInsufficientMaterial(color) {
+      return this.pockets.size() === 0 && super.hasInsufficientMaterial(color);
+    }
+    play(move) {
+      const pockets = this.pockets;
+      if (!move.role) this.pockets = void 0;
+      super.play(move);
+      this.pockets = pockets;
+      if (move.role) this.halfmoves = 0;
+    }
+  };
+
+  // maia-opponent-info.mjs
+  var leela = "https://lczero.org/play/networks/legacy/";
+  var gyal = "https://github.com/dkappe/leela-chess-weights/wiki/Bad-Gyal";
+  var opponentInfo = {
+    maia: {
+      title: "Maia 3",
+      training: "Lernt aus menschlichen Blitzpartien auf Lichess und sagt typische Z\xFCge f\xFCr die Spielst\xE4rke beider Seiten voraus.",
+      technique: "Chessformer mit 23 Millionen Parametern. Die Stilregler beeinflussen, welche legalen Zugvorschl\xE4ge die Erweiterung bevorzugt.",
+      source: "https://github.com/CSSLab/maia3"
+    },
+    nova: {
+      title: "NovaChess",
+      training: "Trainiert auf Lichess-Rapidpartien aus sechs Spielst\xE4rkebereichen. Ziel sind Z\xFCge, die Menschen in der jeweiligen Spielst\xE4rke w\xE4hlen.",
+      technique: "Ein Transformer erzeugt Zugwahrscheinlichkeiten aus der aktuellen Stellung, der Zielst\xE4rke und den Reglern f\xFCr Er\xF6ffnungsstil und Angriffslust.",
+      source: "https://huggingface.co/novachess/novachess-engine"
+    },
+    "11258-96x8-se": {
+      training: "Eine kleinere Version lernt, die Zugbewertungen des gr\xF6\xDFeren Leela-Netzes 11258 aus dem T10-Lauf nachzuahmen.",
+      technique: "Faltungsnetz mit 8 Bl\xF6cken und 96 Filtern. Jeder Block kann seine Merkmalskan\xE4le unterschiedlich stark gewichten.",
+      source: "https://github.com/dkappe/leela-chess-weights/wiki/Distilled-Networks"
+    },
+    "evilgyal-6": {
+      training: "Die Gyal-Reihe verbindet menschliche Lichess-Partien mit Engine-Bewertungen. Diese Variante gewichtet menschliches Blitzspiel st\xE4rker und spielt gern Gambits.",
+      technique: "Kompaktes Leela-Faltungsnetz mit 5 Bl\xF6cken und 48 Filtern.",
+      source: gyal
+    },
+    "mean-girl-8": {
+      training: "Der Autor nennt rund f\xFCnf Millionen Trainingspartien. Das Modell ist f\xFCr ungew\xF6hnliche Angriffe und Opfer bekannt.",
+      technique: "Kleines Leela-Faltungsnetz. Der Autor dokumentiert 4 Bl\xF6cke mit 32 Filtern.",
+      source: "https://github.com/dkappe/leela-chess-weights/wiki/Mean-Girl%3A--the-most-fun-leela-style-net"
+    },
+    "tiny-gyal": {
+      training: "F\xFCr die kleine Gyal-Variante dienten menschliche Lichess-Partien als Trainingsgrundlage. Sie eignet sich mit ihren h\xE4ufigeren Fehlern f\xFCr den Einstieg.",
+      technique: "Leela-Faltungsnetz mit nur 2 Bl\xF6cken und 16 Filtern.",
+      source: gyal
+    },
+    "t70-703810": {
+      training: "Letzter Stand der T70-Reihe von Leela Chess Zero. Die Trainingspartien entstanden durch Selbstspiel.",
+      technique: "Faltungsnetz mit 10 Bl\xF6cken und 128 Filtern. Es gibt unter anderem eine Rangfolge f\xFCr die m\xF6glichen Z\xFCge aus.",
+      source: leela
+    },
+    t42850: {
+      training: "Letzter Stand des T40-Trainingslaufs von Leela Chess Zero. Gelernt wurde aus Partien gegen eigene Netzversionen.",
+      technique: "Gro\xDFes Faltungsnetz mit 20 Bl\xF6cken und 256 Filtern. Der STS-Wert im Men\xFC stammt aus einem Stellungstest.",
+      source: leela
+    },
+    "t71-frc": {
+      training: "Leela Chess Zero trainierte dieses Netz von Grund auf mit Chess960-Selbstspiel aus variierenden Startstellungen.",
+      technique: "Faltungsnetz mit 19 Bl\xF6cken und 256 Filtern. Die Eingabe kodiert die Felder der T\xFCrme, mit denen noch rochiert werden darf.",
+      source: leela
+    }
+  };
+
   // node_modules/chessops/dist/san.js
   var makeSanWithoutSuffix = (pos, move) => {
     let san = "";
@@ -1699,7 +1790,7 @@
     taskPercent: { label: "Aufgabenanteil in der Abfolge", min: 0, max: 50, step: 1, initial: 10 },
     poolSize: { label: "Partien beim ersten Start", min: 2, max: MAX_SELF_PLAY_GAMES, step: 1, initial: 10 },
     maxGames: { label: "Maximale Spiele", min: 1, max: MAX_SELF_PLAY_GAMES, step: 1, initial: 90 },
-    newGameEvery: { label: "Mindestabstand f\xFCr neue Partien in Z\xFCgen (0 = aus)", min: 0, max: 500, step: 1, initial: 20 },
+    newGameEvery: { label: "Mindestabstand f\xFCr Ersatzpartien in Z\xFCgen (0 = aus)", min: 0, max: 500, step: 1, initial: 20 },
     reviewEvery: { label: "Ein R\xFCcksprung je so vielen Besuchen einer Partie", min: 1, max: 30, step: 1, initial: 3 },
     moveInterval: { label: "Erster Wiederholungsabstand in anderen Z\xFCgen", min: 1, max: 200, step: 1, initial: 6 },
     minuteInterval: { label: "Erster Wiederholungsabstand in Minuten", min: 1, max: 1440, step: 1, initial: 15 },
@@ -1716,17 +1807,18 @@
     return settings;
   }
   function loadSelfPlay(value) {
-    if (value === void 0) return { version: 1, settings: selfPlaySettings(), step: 0, lastNewGameStep: 0, games: [], tasks: [], taskScheduleProgress: 0, nextTaskIndex: 0, sessionStartedAt: null, active: null, lastResult: null };
+    if (value === void 0) return { version: 1, settings: selfPlaySettings(), step: 0, lastNewGameStep: 0, replacements: 0, games: [], tasks: [], taskScheduleProgress: 0, nextTaskIndex: 0, sessionStartedAt: null, active: null, lastResult: null };
     const nonnegative = (n) => Number.isSafeInteger(n) && n >= 0;
     const tasks = value.tasks ?? [];
     const settings = selfPlaySettings(value.settings);
     const validGame = value.active === null || Array.isArray(value.games) && nonnegative(value.active?.gameId) && nonnegative(value.active?.nodeId) && value.games[value.active.gameId - 1]?.nodes[value.active.nodeId]?.terminal === false && value.games[value.active.gameId - 1].nodes[value.active.nodeId].excluded !== true;
     const validTask = Array.isArray(tasks) && value.active?.taskId !== void 0 && nonnegative(value.active.taskId) && value.active.taskId > 0 && nonnegative(value.active.startedAt) && tasks[value.active.taskId - 1]?.id === value.active.taskId && (value.active.finishing === void 0 || typeof value.active.finishing === "boolean");
-    if (value?.version !== 1 || !nonnegative(value.step) || value.lastNewGameStep !== void 0 && (!nonnegative(value.lastNewGameStep) || value.lastNewGameStep > value.step) || !Array.isArray(value.games) || value.tasks !== void 0 && (!Array.isArray(value.tasks) || !tasks.every((task, index) => task?.id === index + 1 && typeof task.text === "string" && task.text.trim().length > 0 && task.text.length <= 500 && Number.isSafeInteger(task.durationMs) && task.durationMs >= 1e3 && task.durationMs <= 864e5)) || value.taskScheduleProgress !== void 0 && !nonnegative(value.taskScheduleProgress) || value.movesSinceTask !== void 0 && !nonnegative(value.movesSinceTask) || value.nextTaskIndex !== void 0 && !nonnegative(value.nextTaskIndex) || value.sessionStartedAt !== void 0 && value.sessionStartedAt !== null && !nonnegative(value.sessionStartedAt) || !value.games.every((game2, index) => game2?.id === index + 1 && nonnegative(game2.turns) && Number.isSafeInteger(game2.lastStep) && Array.isArray(game2.nodes) && game2.nodes.length && game2.nodes.every((node, id) => node && nonnegative(node.reviews) && Number.isSafeInteger(node.lastStep) && nonnegative(node.lastAt) && typeof node.terminal === "boolean" && (id === 0 ? node.parent === null && !node.terminal : nonnegative(node.parent) && node.parent < id && typeof node.uci === "string" && /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(node.uci)))) || !validGame && !validTask) {
+    if (value?.version !== 1 || !nonnegative(value.step) || value.replacements !== void 0 && !nonnegative(value.replacements) || value.lastNewGameStep !== void 0 && (!nonnegative(value.lastNewGameStep) || value.lastNewGameStep > value.step) || !Array.isArray(value.games) || value.tasks !== void 0 && (!Array.isArray(value.tasks) || !tasks.every((task, index) => task?.id === index + 1 && typeof task.text === "string" && task.text.trim().length > 0 && task.text.length <= 500 && Number.isSafeInteger(task.durationMs) && task.durationMs >= 1e3 && task.durationMs <= 864e5)) || value.taskScheduleProgress !== void 0 && !nonnegative(value.taskScheduleProgress) || value.movesSinceTask !== void 0 && !nonnegative(value.movesSinceTask) || value.nextTaskIndex !== void 0 && !nonnegative(value.nextTaskIndex) || value.sessionStartedAt !== void 0 && value.sessionStartedAt !== null && !nonnegative(value.sessionStartedAt) || !value.games.every((game2, index) => game2?.id === index + 1 && (game2.variant === void 0 || game2.variant === "standard" || ["chess960", "deploymentchess"].includes(game2.variant) && typeof game2.fen === "string") && nonnegative(game2.turns) && Number.isSafeInteger(game2.lastStep) && Array.isArray(game2.nodes) && game2.nodes.length && game2.nodes.every((node, id) => node && nonnegative(node.reviews) && Number.isSafeInteger(node.lastStep) && nonnegative(node.lastAt) && typeof node.terminal === "boolean" && (id === 0 ? node.parent === null && !node.terminal : nonnegative(node.parent) && node.parent < id && typeof node.uci === "string" && (/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(node.uci) || game2.variant === "deploymentchess" && /^[KQRBNP]@[a-h][1-8]$/.test(node.uci))))) || !validGame && !validTask) {
       throw new Error("Der Self-Play-Spielstand konnte nicht gelesen werden.");
     }
     return {
       ...value,
+      replacements: value.replacements ?? value.games.filter((game2) => game2.finished).length,
       tasks,
       taskScheduleProgress: value.taskScheduleProgress ?? (value.movesSinceTask ?? 0) * 10,
       nextTaskIndex: value.nextTaskIndex ?? 0,
@@ -1736,7 +1828,7 @@
     };
   }
   function selfPlayGameCount(state) {
-    return state.games.length;
+    return state.games.filter((game2) => !game2.finished).length;
   }
   function createSelfPlayTask(id, text, durationMs, showBoard) {
     const taskText = typeof text === "string" ? text.trim() : "";
@@ -1764,8 +1856,26 @@
   function addSelfPlayGame(state) {
     if (selfPlayGameCount(state) >= state.settings.maxGames) return null;
     const id = state.games.length + 1;
-    state.games.push({ id, turns: 0, lastStep: -1, nodes: [createNode(null, null)] });
+    const counts = { standard: 0, chess960: 0, deploymentchess: 0 };
+    for (const game2 of state.games) {
+      if (!game2.finished) counts[game2.variant ?? "standard"] += 1;
+    }
+    const variants = ["standard", "chess960", "deploymentchess"];
+    const variant = variants.map((_, index) => variants[(index + id - 1) % variants.length]).reduce((first, next) => counts[next] < counts[first] ? next : first);
+    const fen = variant === "chess960" ? createChess960Fen(Math.floor(Math.random() * 960)).fen : variant === "deploymentchess" ? DEPLOYMENT_START_FEN : void 0;
+    state.games.push({ id, variant, ...fen && { fen }, turns: 0, lastStep: -1, nodes: [createNode(null, null)] });
     return id;
+  }
+  function refillSelfPlay(state) {
+    const { newGameEvery, maxGames } = state.settings;
+    const retired = state.games.filter((game2) => game2.finished).length;
+    const replacements = state.replacements ?? 0;
+    if (!newGameEvery || replacements >= retired || selfPlayGameCount(state) >= maxGames) return;
+    if (selfPlayGameCount(state) && state.step - state.lastNewGameStep < newGameEvery) return;
+    if (addSelfPlayGame(state) !== null) {
+      state.replacements = replacements + 1;
+      state.lastNewGameStep = state.step;
+    }
   }
   function createNode(parent, uci, terminal = false) {
     return { parent, uci, terminal, lastStep: -1, lastAt: 0, reviews: 0 };
@@ -1803,7 +1913,7 @@
     const next = candidates[0];
     return next ? { gameId: next.gameId, nodeId: next.nodeId } : null;
   }
-  function startSelfPlay(state, settings, now, addGame = false, resume = false) {
+  function startSelfPlay(state, settings, now, resume = false) {
     const nextSettings = selfPlaySettings(settings);
     if (nextSettings.newGameEvery !== state.settings.newGameEvery || nextSettings.maxGames !== state.settings.maxGames) {
       state.lastNewGameStep = state.step;
@@ -1812,11 +1922,7 @@
     if (!state.games.length) {
       while (state.games.length < Math.min(state.settings.poolSize, state.settings.maxGames)) addSelfPlayGame(state);
     }
-    const gameId = addGame ? addSelfPlayGame(state) : null;
-    if (gameId !== null) {
-      state.lastNewGameStep = state.step;
-      state.active = { gameId, nodeId: 0 };
-    }
+    refillSelfPlay(state);
     if (resume && selfPlayGameCount(state) >= state.settings.maxGames && state.active?.gameId && !state.games[state.active.gameId - 1]?.turns) {
       const started = state.games.filter((game2) => game2.turns > 0);
       state.active = chooseSelfPlayTurn({ ...state, games: started }, now) ?? state.active;
@@ -1828,7 +1934,7 @@
     if (!game2?.nodes[nodeId]) throw new Error("Diese Self-Play-Stellung gibt es nicht mehr.");
     const path = [];
     for (let id = nodeId; id !== 0; id = game2.nodes[id].parent) path.push(id);
-    const position = Chess.default();
+    const position = game2.variant === "deploymentchess" ? Deployment.fromFen(game2.fen) : game2.variant === "chess960" ? positionFromFen(game2.fen) : Chess.default();
     let captures = { white: [], black: [] };
     const history = [{ nodeId: 0, position: position.clone(), lastMove: null, captures }];
     const moves = [];
@@ -1859,7 +1965,6 @@
   }
   function playSelfPlayMove(state, gameId, nodeId, uci, now) {
     if (state.active?.gameId !== gameId) throw new Error("Die aktive Self-Play-Partie hat sich ge\xE4ndert.");
-    const wasAtLimit = selfPlayGameCount(state) >= state.settings.maxGames;
     const game2 = state.games[gameId - 1];
     const node = game2.nodes[nodeId];
     const line = selfPlayLine(game2, nodeId);
@@ -1886,26 +1991,8 @@
     node.lastAt = now;
     game2.turns += 1;
     state.lastResult = outcome.ended ? { gameId, winner: outcome.winner ?? null, reason: outcome.endReason } : null;
-    const { newGameEvery } = state.settings;
-    const openingGames = state.games.filter((game3) => {
-      if (game3.finished || !game3.nodes.some((node2) => !node2.terminal && !node2.excluded)) return false;
-      const depths = [];
-      return !game3.nodes.some((node2, id) => {
-        depths[id] = id === 0 ? 0 : depths[node2.parent] + 1;
-        return !node2.terminal && !node2.excluded && phase(depths[id]) !== 0;
-      });
-    }).length;
-    const delay = newGameEvery * (openingGames >= Math.ceil(state.settings.maxGames / 3) && state.settings.maxGames >= 30 ? 2 : 1);
-    const newGameId = !wasAtLimit && newGameEvery && state.step - state.lastNewGameStep >= delay ? addSelfPlayGame(state) : null;
-    if (wasAtLimit || newGameId !== null) state.lastNewGameStep = state.step;
+    refillSelfPlay(state);
     state.active = chooseSelfPlayTurn(state, now);
-    if (!state.active && newGameEvery) {
-      const id = addSelfPlayGame(state);
-      if (id !== null) {
-        state.lastNewGameStep = state.step;
-        state.active = { gameId: id, nodeId: 0 };
-      }
-    }
     const taskPercent = state.settings.taskPercent;
     if (state.active && state.tasks.length && taskPercent > 0) {
       state.taskScheduleProgress += taskPercent;
@@ -1992,38 +2079,11 @@
     if (!isLc0()) return;
     const key = oddsKey();
     const odds = oddsByModel[key] ?? {};
-    lc0Odds.replaceChildren();
-    for (const [role, [label, max]] of Object.entries(ODDS_ROLES)) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "button button-metal";
-      const count = Number(odds[role]) || 0;
-      const icon = document.createElement("span");
-      icon.className = "lc0-odds-piece";
-      icon.setAttribute("aria-hidden", "true");
-      const active = count > 0;
-      const playerColor = ui.side.value;
-      const botColor = playerColor === "black" ? "white" : "black";
-      const color = active && playerColor !== "random" ? playerColor : botColor;
-      button.setAttribute("aria-pressed", String(active));
-      icon.style.maskImage = 'url("' + pieceAssetUrl(color, role) + '")';
-      if (playerColor !== "random") {
-        const pieceColor = pieceSettings[color + "PieceColor"];
-        if (pieceColor) button.style.setProperty("--lc0-odds-color", pieceColor);
-      }
-      const value = document.createElement("span");
-      value.textContent = "\u2212" + count;
-      button.title = label;
-      button.append(icon, value);
-      button.setAttribute("aria-label", label + ": " + count + " fehlen. Zum \xC4ndern dr\xFCcken.");
-      button.addEventListener("click", () => {
-        oddsByModel[key] = { ...odds, [role]: (count + 1) % (max + 1) };
-        void chrome.storage.local.set({ [key]: oddsByModel[key] }).catch(() => setEngineStatus("Figurenvorgabe konnte nicht gespeichert werden.", true));
-        renderLc0Setup();
-        lc0Odds.children[[...Object.keys(ODDS_ROLES)].indexOf(role)]?.focus();
-      });
-      lc0Odds.append(button);
-    }
+    renderFigureOdds(lc0Odds, odds, ui.side.value, pieceSettings, pieceAssetUrl, (next) => {
+      oddsByModel[key] = next;
+      void chrome.storage.local.set({ [key]: next }).catch(() => setEngineStatus("Figurenvorgabe konnte nicht gespeichert werden.", true));
+      renderLc0Setup();
+    });
   }
   lc0Model.addEventListener("change", () => ui.engine.dispatchEvent(new Event("change")));
   var isNova = () => ui.engine.value === "nova";
@@ -2220,6 +2280,13 @@
         renderBoard();
         publishTable();
       }
+    } else if (event.data?.type === "lfs-maia-reserve-role" && game.variant === "deploymentchess") {
+      selectReserveRole(event.data.role);
+    } else if (event.data?.type === "lfs-maia-drop-square" && game.dropRole && game.variant === "deploymentchess") {
+      const { square } = event.data;
+      if (typeof square === "string" && /^[a-h][1-8]$/.test(square)) {
+        handleBoardSquare(square.charCodeAt(0) - 97 + 8 * (Number(square[1]) - 1));
+      }
     } else if (event.data?.type === "lfs-maia-board-move") {
       const { from, to } = event.data;
       if (![from, to].every((key) => typeof key === "string" && /^[a-h][1-8]$/.test(key))) return;
@@ -2232,6 +2299,7 @@
         return;
       }
       if (selfPlay && game.pendingChoice) return;
+      game.dropRole = null;
       game.selectedFrom = index(from);
       handleBoardSquare(index(to));
       renderBoard();
@@ -2395,6 +2463,13 @@
     ui.gameStatus.textContent = isThinking ? `${engineName()} berechnet den Zug \u2026` : game?.ended ? ui.gameStatus.textContent : "Du bist am Zug";
     renderBoard();
   }
+  var reserveNames = { king: "K\xF6nig", queen: "Dame", rook: "Turm", bishop: "L\xE4ufer", knight: "Springer", pawn: "Bauer" };
+  function selectReserveRole(role) {
+    if (savingSelfPlay || game.pendingChoice || !canRemoveSelfPlayPosition() || !DEPLOYMENT_ROLES.includes(role) || game.position.dropTargets(role).isEmpty()) return;
+    game.dropRole = game.dropRole === role && role !== "king" ? null : role;
+    game.selectedFrom = null;
+    renderBoard();
+  }
   function renderBoard() {
     if (!game) return;
     const snapshot = game.history[game.view];
@@ -2402,6 +2477,14 @@
     const orientation = selfPlay ? position.turn : game.playerColor;
     const lastMove = game.analysis ? null : snapshot ? snapshot.lastMove : game.lastMove;
     const playableTurn = selfPlay ? !savingSelfPlay && canRemoveSelfPlayPosition() : canPlayBotPosition(position);
+    const reserve = game.variant === "deploymentchess" ? Object.fromEntries(["white", "black"].map((color) => [color, DEPLOYMENT_ROLES.map((role) => ({
+      role,
+      label: reserveNames[role],
+      count: position.pockets[color][role],
+      enabled: playableTurn && !game.pendingChoice && color === position.turn && position.dropTargets(role).nonEmpty(),
+      selected: color === position.turn && game.dropRole === role
+    }))])) : null;
+    const dropTargets = playableTurn && game.dropRole ? [...position.dropTargets(game.dropRole)] : [];
     const endgame = game.ended && game.view === null && !game.analysis ? { reason: game.endReason, winner: game.winner ?? "draw" } : null;
     if (document.documentElement.classList.contains("maia-native-board")) {
       const promotion = game.pendingChoice?.type === "promotion" ? game.pendingChoice : null;
@@ -2414,7 +2497,7 @@
         }
       }
       const dests = /* @__PURE__ */ new Map();
-      for (const move of playable ? getLegalMoves(position) : []) {
+      for (const move of playable && !game.dropRole ? getLegalMoves(position) : []) {
         const from = squareName(move.from);
         const to = squareName(boardMoveDestination(position, move, game.variant));
         if (!dests.has(from)) dests.set(from, []);
@@ -2422,7 +2505,7 @@
       }
       window.parent.postMessage({
         type: "lfs-maia-board-state",
-        fen: positionToFen(position),
+        fen: positionToFen(position).replace(/\[.*\]/, ""),
         orientation,
         turn: position.turn,
         check: position.isCheck(),
@@ -2435,9 +2518,25 @@
         promotion: promotion?.labels,
         promotionPieces: promotion?.moves.map((move) => move.promotion),
         promotionSquare: promotion && squareName(promotion.moves[0].to),
-        captures
+        captures,
+        reserve,
+        dropTargets: dropTargets.map(squareName)
       }, "https://lichess.org");
       return;
+    }
+    const reserveElement = document.querySelector("#self-play-reserve");
+    reserveElement.hidden = !reserve;
+    reserveElement.replaceChildren();
+    if (reserve) {
+      for (const { role, label, count, enabled, selected } of reserve[orientation]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = label + " \xD7 " + count;
+        button.disabled = !enabled;
+        button.setAttribute("aria-pressed", selected);
+        button.onclick = () => selectReserveRole(role);
+        reserveElement.append(button);
+      }
     }
     if (selfPlay) {
       const top = orientation === "white" ? "black" : "white";
@@ -2447,7 +2546,7 @@
       ui.opponentMark.className = `maia-player-mark maia-${top}-mark`;
     }
     const legal = playableTurn && game.selectedFrom !== null ? getLegalMoves(position).filter((move) => move.from === game.selectedFrom) : [];
-    const legalTargets = new Set(legal.map((move) => boardMoveDestination(position, move, game.variant)));
+    const legalTargets = /* @__PURE__ */ new Set([...dropTargets, ...legal.map((move) => boardMoveDestination(position, move, game.variant))]);
     const checkedKing = position.isCheck() ? position.board.kingOf(position.turn) : void 0;
     const fragment = document.createDocumentFragment();
     for (let row = 0; row < 8; row += 1) {
@@ -2604,7 +2703,7 @@
     const variations = currentSelfPlayContinuations();
     const previous = selfPlayState.lastResult;
     const result = previous ? ` \xB7 Partie ${previous.gameId}: ${previous.winner ? `${previous.winner === "white" ? "Wei\xDF" : "Schwarz"} gewinnt` : "Remis"}` : "";
-    ui.gameStatus.textContent = `Partie ${game.tree.id} \xB7 ${selfPlayNode().terminal ? "Variante beendet" : `${color} am Zug`}${variations.length ? " \xB7 Wiederholung" : ""}${result}`;
+    ui.gameStatus.textContent = `Partie ${game.tree.id} \xB7 ${game.variant === "deploymentchess" ? "Platzierschach \xB7 " : game.variant === "chess960" ? "Chess960 \xB7 " : ""}${selfPlayNode().terminal ? "Variante beendet" : `${color} am Zug`}${variations.length ? " \xB7 Wiederholung" : ""}${result}`;
     const select = document.querySelector("#self-play-continuations");
     select.replaceChildren(new Option("Fortsetzung ansehen", ""), ...variations.map(({ san, id }) => new Option(san, String(id))));
     select.hidden = !variations.length;
@@ -2637,7 +2736,16 @@
     const tree = selfPlayState.games[gameId - 1];
     const line = selfPlayLine(tree, nodeId);
     const { position, lastMove } = line.history.at(-1);
-    game = { ...line, tree, position, lastMove, view: null, selectedFrom: null };
+    game = {
+      ...line,
+      tree,
+      position,
+      lastMove,
+      variant: tree.variant ?? "standard",
+      view: null,
+      selectedFrom: null,
+      dropRole: position.pockets?.[position.turn].king ? "king" : null
+    };
     renderSelfPlayStatus();
     renderMoves();
     renderBoard();
@@ -3004,7 +3112,7 @@
     void loadSettings().then(async (state) => {
       selfPlayState = state;
       await updateSelfPlay((current) => {
-        startSelfPlay(current, current.settings, Date.now(), false, true);
+        startSelfPlay(current, current.settings, Date.now(), true);
         current.settings.sessionTimer = true;
         current.sessionStartedAt = Date.now();
         return true;
@@ -3243,6 +3351,11 @@
     if (!game) return;
     const position = selfPlay ? selfPlaySnapshot().position : game.history[game.view]?.position ?? game.position;
     if (selfPlay ? savingSelfPlay || game.pendingChoice || !canRemoveSelfPlayPosition() : game.pendingChoice || !canPlayBotPosition(position)) return;
+    if (game.dropRole && position.dropTargets(game.dropRole).has(square)) {
+      void saveSelfPlayMove({ role: game.dropRole, to: square });
+      return;
+    }
+    game.dropRole = null;
     const allMoves = getLegalMoves(position);
     if (game.selectedFrom !== null) {
       const matches = allMoves.filter((move) => move.from === game.selectedFrom && boardMoveDestination(position, move, game.variant) === square);

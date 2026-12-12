@@ -1,9 +1,10 @@
 import { Chessground } from "chessground";
 import { endgameShapes } from "./maia-endgame-glyphs.mjs";
 
-export function createBoard(element, onMove) {
+export function createBoard(element, onMove, onSelect) {
   const board = Chessground(element, {
     coordinates: false,
+    events: { select: onSelect },
     movable: { free: false, rookCastle: false, events: { after: onMove } },
     premovable: { enabled: false },
   });

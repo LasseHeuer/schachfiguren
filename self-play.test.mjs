@@ -1,6 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addSelfPlayTask, chooseSelfPlayTurn, editSelfPlayTask, finishSelfPlayTask, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, selfPlayContinuations, selfPlayGameCount, selfPlayLine, selfPlaySettings, startSelfPlay } from "./self-play.mjs";
+import { addSelfPlayTask, chooseSelfPlayTurn, editSelfPlayTask, finishSelfPlayTask, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, selfPlayContinuations, selfPlayGameCount, selfPlayLine, selfPlaySettings, startSelfPlay as startMixedSelfPlay } from "./self-play.mjs";
+
+// These scheduler fixtures replay historical standard-chess collections.
+function startSelfPlay(state, settings, now, resume) {
+  const fresh = state.games.length === 0;
+  const active = startMixedSelfPlay(state, settings, now, resume);
+  if (fresh) {
+    for (const game of state.games) {
+      delete game.variant;
+      delete game.fen;
+    }
+  }
+  return active;
+}
 
 function play(state, uci, now = 1000, nodeId = state.active.nodeId) {
   return playSelfPlayMove(state, state.active.gameId, nodeId, uci, now);
@@ -66,7 +79,7 @@ test("checkmate retires a game without deleting its moves", () => {
   const game = state.games[0];
   assert.equal(game.nodes[4].terminal, true);
   assert.equal(selfPlayLine(game, 4).winner, "black");
-  assert.equal(selfPlayGameCount(state), 2);
+  assert.equal(selfPlayGameCount(state), 1);
   assert.equal(state.active.gameId, 2);
   assert.equal(selfPlayLine(game, 4).endReason, "mate");
 });
@@ -88,7 +101,7 @@ test("castling replays from storage and alternative encodings do not create dupl
   assert.deepEqual(snapshot.lastMove, { from: 4, to: 6 });
 });
 
-test("settings clamp invalid values and adding a party preserves the existing trees", () => {
+test("settings clamp invalid values and reopening preserves the existing trees", () => {
   const settings = selfPlaySettings({ poolSize: -4, reviewEvery: "bad", minuteInterval: 2000, growth: 1.74, taskPercent: 80, sessionMinutes: 3, sessionTimer: true });
   assert.equal(settings.poolSize, 2);
   assert.equal(settings.reviewEvery, 3);
@@ -109,51 +122,19 @@ test("settings clamp invalid values and adding a party preserves the existing tr
   const state = loadSelfPlay();
   startSelfPlay(state, settings, 1000);
   play(state, "e2e4");
-  assert.deepEqual(startSelfPlay(state, settings, 1000, true), { gameId: 3, nodeId: 0 });
+  assert.deepEqual(startSelfPlay(state, settings, 1000), { gameId: 2, nodeId: 0 });
   assert.equal(state.games[0].nodes[1].uci, "e2e4");
   assert.throws(() => loadSelfPlay({ ...state, version: 2 }), /nicht gelesen/);
   assert.throws(() => loadSelfPlay({ ...state, active: { gameId: 3, nodeId: 2 } }), /nicht gelesen/);
 });
 
-test("adds a new game at each configured interval across reloads, then returns to older games", () => {
+test("elapsed intervals and a reload do not add games without a retirement", () => {
   let state = loadSelfPlay();
-  startSelfPlay(state, { poolSize: 2, newGameEvery: 2 }, 1000);
+  startSelfPlay(state, { poolSize: 2, newGameEvery: 1 }, 1000);
   play(state, "e2e4");
   state = loadSelfPlay(JSON.parse(JSON.stringify(state)));
   play(state, "d2d4");
-  assert.equal(state.games.length, 3);
-  assert.deepEqual(state.active, { gameId: 1, nodeId: 1 });
-  play(state, "e7e5");
-  play(state, "c2c4");
-  assert.equal(state.games.length, 4);
-});
-
-test("adds only one game at a time when the collection already has twenty games", () => {
-  const state = loadSelfPlay();
-  startSelfPlay(state, { poolSize: 20, newGameEvery: 1 }, 1000);
-  play(state, "e2e4");
-  assert.equal(state.games.length, 21);
-
-  startSelfPlay(state, { poolSize: 10, newGameEvery: 1 }, 1000, true);
-  assert.equal(state.games.length, 22);
-  assert.deepEqual(state.active, { gameId: 22, nodeId: 0 });
-});
-
-test("changing the insertion interval starts a fresh delay instead of adding a game immediately", () => {
-  const state = loadSelfPlay();
-  startSelfPlay(state, { poolSize: 2, newGameEvery: 3 }, 1000);
-  play(state, "e2e4");
-  play(state, "d2d4");
-  play(state, "e7e5");
-  assert.equal(state.games.length, 3);
-  assert.equal(state.lastNewGameStep, 3);
-
-  startSelfPlay(state, { ...state.settings, newGameEvery: 2 }, 1000);
-  play(state, "e2e4");
-  assert.equal(state.games.length, 3);
-  play(state, "e7e5");
-  assert.equal(state.games.length, 4);
-  assert.equal(state.lastNewGameStep, 5);
+  assert.equal(state.games.length, 2);
 });
 
 test("resuming never fills a saved collection up to the configured starting size", () => {
@@ -194,17 +175,17 @@ test("removed positions stay out of rotation after reload without deleting conti
   assert.equal(state.games.length, 2);
 });
 
-test("caps both automatic and manual additions at 100 and permits disabling automatic additions", () => {
+test("clamps the pool limit and permits disabling automatic additions", () => {
   const state = loadSelfPlay();
   startSelfPlay(state, { poolSize: 99, maxGames: 100, newGameEvery: 1 }, 1000);
   play(state, "e2e4");
   assert.equal(state.games.length, 99);
   play(state, "d2d4");
-  assert.equal(state.games.length, 100);
+  assert.equal(state.games.length, 99);
   const active = state.active;
   startSelfPlay(state, { poolSize: 120, maxGames: 100, newGameEvery: 1 }, 1000, true);
   assert.equal(state.settings.poolSize, 100);
-  assert.equal(state.games.length, 100);
+  assert.equal(state.games.length, 99);
   assert.equal(state.active, active);
 
   const disabled = loadSelfPlay();
@@ -297,7 +278,7 @@ test("reopening at the limit resumes a played game instead of an unused starting
   startSelfPlay(state, { poolSize: 2, maxGames: 2 }, 1000);
   play(state, "e2e4");
   assert.deepEqual(state.active, { gameId: 2, nodeId: 0 });
-  assert.deepEqual(startSelfPlay(state, state.settings, 2000, false, true), { gameId: 1, nodeId: 1 });
+  assert.deepEqual(startSelfPlay(state, state.settings, 2000, true), { gameId: 1, nodeId: 1 });
   assert.equal(state.games.length, 2);
 });
 
@@ -318,7 +299,7 @@ test("removing a position switches games when another game is playable", () => {
   assert.equal(state.active.gameId, 2);
 });
 
-test("lowering the target preserves games and raising it adds only one per interval", () => {
+test("changing the target preserves all existing games", () => {
   const state = loadSelfPlay();
   startSelfPlay(state, { poolSize: 3, maxGames: 3, newGameEvery: 1 }, 1000);
   const active = state.active;
@@ -329,25 +310,37 @@ test("lowering the target preserves games and raising it adds only one per inter
   startSelfPlay(state, { ...state.settings, maxGames: 5 }, 1000);
   assert.equal(selfPlayGameCount(state), 3);
   play(state, "d2d4");
-  assert.equal(selfPlayGameCount(state), 4);
+  assert.equal(selfPlayGameCount(state), 3);
 });
 
-test("a finished game still occupies a slot for automatic and manual additions", () => {
+test("retirement replaces one game and leaves the archived tree intact", () => {
   const state = loadSelfPlay();
   startSelfPlay(state, { poolSize: 2, maxGames: 2, newGameEvery: 2 }, 1000);
+  const oldGame = state.games[0];
   for (const [nodeId, uci] of ["f2f3", "e7e5", "g2g4", "d8h4"].entries()) {
     state.active = { gameId: 1, nodeId };
     play(state, uci);
   }
-  assert.equal(state.games[0].finished, true);
+  assert.equal(oldGame.finished, true);
   assert.equal(selfPlayGameCount(state), 2);
-  assert.equal(state.games.length, 2);
-  play(state, "e2e4");
-  assert.equal(state.games.length, 2);
-  play(state, "e7e5");
-  assert.equal(selfPlayGameCount(state), 2);
-  startSelfPlay(state, state.settings, 2000, true);
-  assert.equal(state.games.length, 2);
+  assert.equal(state.games.length, 3);
+  assert.equal(state.games[2].variant, "deploymentchess");
+  assert.equal(selfPlayLine(oldGame, 4).winner, "black");
+  state.active = { gameId: 3, nodeId: 0 };
+  play(state, "K@e1");
+  const saved = loadSelfPlay(JSON.parse(JSON.stringify(state)));
+  assert.equal(selfPlayLine(saved.games[2], 1).history.at(-1).position.board.kingOf("white"), 4);
+  assert.equal(saved.games.length, 3);
+});
+
+test("a fresh pool starts with equal variant counts when the size is divisible by three", () => {
+  const state = loadSelfPlay();
+  startMixedSelfPlay(state, { poolSize: 9 }, 1000);
+  for (const variant of ["standard", "chess960", "deploymentchess"]) {
+    assert.equal(state.games.filter(game => game.variant === variant).length, 3);
+  }
+  const chess960 = state.games.find(game => game.variant === "chess960");
+  assert.equal(selfPlayLine(chess960, 0).history[0].position.board.occupied.size(), 32);
 });
 
 test("unplayable but unfinished games still occupy a slot at the limit", () => {

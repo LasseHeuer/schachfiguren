@@ -1941,9 +1941,10 @@ function findKingSquare(fen, color) {
 }
 
 // maia-board.mjs
-function createBoard(element, onMove) {
+function createBoard(element, onMove, onSelect) {
   const board = Chessground(element, {
     coordinates: false,
+    events: { select: onSelect },
     movable: { free: false, rookCastle: false, events: { after: onMove } },
     premovable: { enabled: false }
   });

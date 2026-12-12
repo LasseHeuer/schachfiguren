@@ -46,6 +46,7 @@
     {
       "resources": [
         "maia-game.html",
+        "deployment-game.html",
         "bot-analysis-model.html",
         "dist/maia-board.js",
         "system_pixel/*.svg",

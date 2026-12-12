@@ -1,14 +1,15 @@
 import { Chess, normalizeMove } from "chessops/chess";
 import { makeSan } from "chessops/san";
 import { parseUci } from "chessops/util";
-import { moveDestination, moveToUci, positionToFen } from "./maia-chess.mjs";
+import { Deployment, DEPLOYMENT_START_FEN } from "./deployment-chess.mjs";
+import { createChess960Fen, positionFromFen, moveDestination, moveToUci, positionToFen } from "./maia-chess.mjs";
 
 export const MAX_SELF_PLAY_GAMES = 100;
 export const SELF_PLAY_SETTINGS = {
   taskPercent: { label: "Aufgabenanteil in der Abfolge", min: 0, max: 50, step: 1, initial: 10 },
   poolSize: { label: "Partien beim ersten Start", min: 2, max: MAX_SELF_PLAY_GAMES, step: 1, initial: 10 },
   maxGames: { label: "Maximale Spiele", min: 1, max: MAX_SELF_PLAY_GAMES, step: 1, initial: 90 },
-  newGameEvery: { label: "Mindestabstand für neue Partien in Zügen (0 = aus)", min: 0, max: 500, step: 1, initial: 20 },
+  newGameEvery: { label: "Mindestabstand für Ersatzpartien in Zügen (0 = aus)", min: 0, max: 500, step: 1, initial: 20 },
   reviewEvery: { label: "Ein Rücksprung je so vielen Besuchen einer Partie", min: 1, max: 30, step: 1, initial: 3 },
   moveInterval: { label: "Erster Wiederholungsabstand in anderen Zügen", min: 1, max: 200, step: 1, initial: 6 },
   minuteInterval: { label: "Erster Wiederholungsabstand in Minuten", min: 1, max: 1440, step: 1, initial: 15 },
@@ -27,7 +28,7 @@ export function selfPlaySettings(values = {}) {
 }
 
 export function loadSelfPlay(value) {
-  if (value === undefined) return { version: 1, settings: selfPlaySettings(), step: 0, lastNewGameStep: 0, games: [], tasks: [], taskScheduleProgress: 0, nextTaskIndex: 0, sessionStartedAt: null, active: null, lastResult: null };
+  if (value === undefined) return { version: 1, settings: selfPlaySettings(), step: 0, lastNewGameStep: 0, replacements: 0, games: [], tasks: [], taskScheduleProgress: 0, nextTaskIndex: 0, sessionStartedAt: null, active: null, lastResult: null };
   const nonnegative = n => Number.isSafeInteger(n) && n >= 0;
   const tasks = value.tasks ?? [];
   const settings = selfPlaySettings(value.settings);
@@ -38,6 +39,7 @@ export function loadSelfPlay(value) {
     nonnegative(value.active.startedAt) && tasks[value.active.taskId - 1]?.id === value.active.taskId &&
     (value.active.finishing === undefined || typeof value.active.finishing === "boolean");
   if (value?.version !== 1 || !nonnegative(value.step) ||
+    (value.replacements !== undefined && !nonnegative(value.replacements)) ||
     (value.lastNewGameStep !== undefined && (!nonnegative(value.lastNewGameStep) || value.lastNewGameStep > value.step)) || !Array.isArray(value.games) ||
     (value.tasks !== undefined && (!Array.isArray(value.tasks) || !tasks.every((task, index) => task?.id === index + 1 &&
       typeof task.text === "string" && task.text.trim().length > 0 && task.text.length <= 500 &&
@@ -46,21 +48,24 @@ export function loadSelfPlay(value) {
     (value.movesSinceTask !== undefined && !nonnegative(value.movesSinceTask)) ||
     (value.nextTaskIndex !== undefined && !nonnegative(value.nextTaskIndex)) ||
     (value.sessionStartedAt !== undefined && value.sessionStartedAt !== null && !nonnegative(value.sessionStartedAt)) ||
-    !value.games.every((game, index) => game?.id === index + 1 && nonnegative(game.turns) &&
+    !value.games.every((game, index) => game?.id === index + 1 &&
+      (game.variant === undefined || game.variant === "standard" ||
+        (["chess960", "deploymentchess"].includes(game.variant) && typeof game.fen === "string")) && nonnegative(game.turns) &&
       Number.isSafeInteger(game.lastStep) && Array.isArray(game.nodes) && game.nodes.length &&
       game.nodes.every((node, id) => node && nonnegative(node.reviews) && Number.isSafeInteger(node.lastStep) &&
         nonnegative(node.lastAt) && typeof node.terminal === "boolean" && (id === 0 ? node.parent === null && !node.terminal : nonnegative(node.parent) && node.parent < id &&
-          typeof node.uci === "string" && /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(node.uci)))) ||
+          typeof node.uci === "string" && (/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(node.uci) ||
+            game.variant === "deploymentchess" && /^[KQRBNP]@[a-h][1-8]$/.test(node.uci))))) ||
     (!validGame && !validTask)) {
     throw new Error("Der Self-Play-Spielstand konnte nicht gelesen werden.");
   }
-  return { ...value, tasks, taskScheduleProgress: value.taskScheduleProgress ?? (value.movesSinceTask ?? 0) * 10,
+  return { ...value, replacements: value.replacements ?? value.games.filter(game => game.finished).length, tasks, taskScheduleProgress: value.taskScheduleProgress ?? (value.movesSinceTask ?? 0) * 10,
     nextTaskIndex: value.nextTaskIndex ?? 0, sessionStartedAt: value.sessionStartedAt ?? null,
     lastNewGameStep: value.lastNewGameStep ?? value.step, settings };
 }
 
 export function selfPlayGameCount(state) {
-  return state.games.length;
+  return state.games.filter(game => !game.finished).length;
 }
 
 function createSelfPlayTask(id, text, durationMs, showBoard) {
@@ -92,8 +97,29 @@ export function editSelfPlayTask(state, { taskId, startedAt }, text, durationMs,
 function addSelfPlayGame(state) {
   if (selfPlayGameCount(state) >= state.settings.maxGames) return null;
   const id = state.games.length + 1;
-  state.games.push({ id, turns: 0, lastStep: -1, nodes: [createNode(null, null)] });
+  const counts = { standard: 0, chess960: 0, deploymentchess: 0 };
+  for (const game of state.games) {
+    if (!game.finished) counts[game.variant ?? "standard"] += 1;
+  }
+  const variants = ["standard", "chess960", "deploymentchess"];
+  const variant = variants.map((_, index) => variants[(index + id - 1) % variants.length])
+    .reduce((first, next) => counts[next] < counts[first] ? next : first);
+  const fen = variant === "chess960" ? createChess960Fen(Math.floor(Math.random() * 960)).fen :
+    variant === "deploymentchess" ? DEPLOYMENT_START_FEN : undefined;
+  state.games.push({ id, variant, ...(fen && { fen }), turns: 0, lastStep: -1, nodes: [createNode(null, null)] });
   return id;
+}
+
+function refillSelfPlay(state) {
+  const { newGameEvery, maxGames } = state.settings;
+  const retired = state.games.filter(game => game.finished).length;
+  const replacements = state.replacements ?? 0;
+  if (!newGameEvery || replacements >= retired || selfPlayGameCount(state) >= maxGames) return;
+  if (selfPlayGameCount(state) && state.step - state.lastNewGameStep < newGameEvery) return;
+  if (addSelfPlayGame(state) !== null) {
+    state.replacements = replacements + 1;
+    state.lastNewGameStep = state.step;
+  }
 }
 
 function createNode(parent, uci, terminal = false) {
@@ -138,7 +164,7 @@ export function chooseSelfPlayTurn(state, now) {
   return next ? { gameId: next.gameId, nodeId: next.nodeId } : null;
 }
 
-export function startSelfPlay(state, settings, now, addGame = false, resume = false) {
+export function startSelfPlay(state, settings, now, resume = false) {
   const nextSettings = selfPlaySettings(settings);
   if (nextSettings.newGameEvery !== state.settings.newGameEvery || nextSettings.maxGames !== state.settings.maxGames) {
     state.lastNewGameStep = state.step;
@@ -147,11 +173,7 @@ export function startSelfPlay(state, settings, now, addGame = false, resume = fa
   if (!state.games.length) {
     while (state.games.length < Math.min(state.settings.poolSize, state.settings.maxGames)) addSelfPlayGame(state);
   }
-  const gameId = addGame ? addSelfPlayGame(state) : null;
-  if (gameId !== null) {
-    state.lastNewGameStep = state.step;
-    state.active = { gameId, nodeId: 0 };
-  }
+  refillSelfPlay(state);
   if (resume && selfPlayGameCount(state) >= state.settings.maxGames && state.active?.gameId && !state.games[state.active.gameId - 1]?.turns) {
     const started = state.games.filter(game => game.turns > 0);
     state.active = chooseSelfPlayTurn({ ...state, games: started }, now) ?? state.active;
@@ -164,7 +186,8 @@ export function selfPlayLine(game, nodeId) {
   if (!game?.nodes[nodeId]) throw new Error("Diese Self-Play-Stellung gibt es nicht mehr.");
   const path = [];
   for (let id = nodeId; id !== 0; id = game.nodes[id].parent) path.push(id);
-  const position = Chess.default();
+  const position = game.variant === "deploymentchess" ? Deployment.fromFen(game.fen) :
+    game.variant === "chess960" ? positionFromFen(game.fen) : Chess.default();
   let captures = { white: [], black: [] };
   const history = [{ nodeId: 0, position: position.clone(), lastMove: null, captures }];
   const moves = [];
@@ -199,7 +222,6 @@ function selfPlayOutcome(position, repetition) {
 
 export function playSelfPlayMove(state, gameId, nodeId, uci, now) {
   if (state.active?.gameId !== gameId) throw new Error("Die aktive Self-Play-Partie hat sich geändert.");
-  const wasAtLimit = selfPlayGameCount(state) >= state.settings.maxGames;
   const game = state.games[gameId - 1];
   const node = game.nodes[nodeId];
   const line = selfPlayLine(game, nodeId);
@@ -227,27 +249,8 @@ export function playSelfPlayMove(state, gameId, nodeId, uci, now) {
   node.lastAt = now;
   game.turns += 1;
   state.lastResult = outcome.ended ? { gameId, winner: outcome.winner ?? null, reason: outcome.endReason } : null;
-  const { newGameEvery } = state.settings;
-  const openingGames = state.games.filter(game => {
-    if (game.finished || !game.nodes.some(node => !node.terminal && !node.excluded)) return false;
-    const depths = [];
-    return !game.nodes.some((node, id) => {
-      depths[id] = id === 0 ? 0 : depths[node.parent] + 1;
-      return !node.terminal && !node.excluded && phase(depths[id]) !== 0;
-    });
-  }).length;
-  const delay = newGameEvery * (openingGames >= Math.ceil(state.settings.maxGames / 3) && state.settings.maxGames >= 30 ? 2 : 1);
-  const newGameId = !wasAtLimit && newGameEvery && state.step - state.lastNewGameStep >= delay ? addSelfPlayGame(state) : null;
-  if (wasAtLimit || newGameId !== null) state.lastNewGameStep = state.step;
+  refillSelfPlay(state);
   state.active = chooseSelfPlayTurn(state, now);
-  // With no playable game left, there is no next move to drive the refill.
-  if (!state.active && newGameEvery) {
-    const id = addSelfPlayGame(state);
-    if (id !== null) {
-      state.lastNewGameStep = state.step;
-      state.active = { gameId: id, nodeId: 0 };
-    }
-  }
   const taskPercent = state.settings.taskPercent;
   if (state.active && state.tasks.length && taskPercent > 0) {
     state.taskScheduleProgress += taskPercent;

@@ -611,12 +611,13 @@ test("Maia home button opens a local game dialog in the current Lichess tab", ()
   const document = {
     body,
     dispatchEvent() {},
-    documentElement: { classList: { contains: () => false } },
+    documentElement: { classList: { contains: () => false }, hasAttribute: () => false },
     querySelector: selector => selector === "main.lobby" ? lobby : null,
     createElement(tag) {
       const element = {
         tag, attributes: {}, listeners: {}, children: [], open: false,
         setAttribute(name, value) { this.attributes[name] = value; },
+        toggleAttribute(name, enabled) { if (enabled) this.attributes[name] = ""; else delete this.attributes[name]; },
         addEventListener(name, handler) { this.listeners[name] = handler; },
         append(child) {
           if (child.parentElement?.children) child.parentElement.children.splice(child.parentElement.children.indexOf(child), 1);
@@ -650,6 +651,8 @@ test("Maia home button opens a local game dialog in the current Lichess tab", ()
     document,
     computerButton,
     Event,
+    URL,
+    clearInterval,
     window: {
       addEventListener: (name, handler) => { windowListeners[name] = handler; },
       getComputedStyle: () => ({
@@ -667,6 +670,12 @@ test("Maia home button opens a local game dialog in the current Lichess tab", ()
   const selfPlayButton = button.nextSibling;
   assert.equal(selfPlayButton.textContent, "Self Play");
   assert.equal(api.sync().nextSibling, selfPlayButton);
+  const placementButton = selfPlayButton.nextSibling;
+  assert.equal(placementButton.textContent, "Platzierschach");
+  placementButton.onclick();
+  const setupFrame = created.find(element => element.tag === "iframe");
+  assert.match(setupFrame.src, /deployment-game\.html/);
+  created.length = 0;
   button.listeners.click();
   const dialog = created.find(element => element.tag === "dialog");
   const frame = created.find(element => element.tag === "iframe");

@@ -22,6 +22,8 @@
   let homeSide;
   let maiaHomeButton;
   let selfPlayHomeButton;
+  let deploymentHomeButton;
+  let maiaDropTargets = [];
   let localGameTiles;
   let hideUserGames = settings.defaults.hideUserGames;
   let localGameMode;
@@ -634,6 +636,8 @@
       maiaHomeButton = null;
       selfPlayHomeButton?.remove();
       selfPlayHomeButton = null;
+      deploymentHomeButton?.remove();
+      deploymentHomeButton = null;
       return;
     }
     if (!maiaHomeButton) {
@@ -659,6 +663,20 @@
     if (selfPlayHomeButton.parentElement !== computerButton.parentElement || selfPlayHomeButton.previousElementSibling !== maiaHomeButton) {
       computerButton.parentElement.insertBefore(selfPlayHomeButton, maiaHomeButton.nextSibling);
     }
+    if (!deploymentHomeButton) {
+      deploymentHomeButton = document.createElement("button");
+      deploymentHomeButton.type = "button";
+      deploymentHomeButton.className = maiaHomeButton.className;
+      deploymentHomeButton.textContent = "Platzierschach";
+      deploymentHomeButton.onclick = openDeploymentGame;
+    }
+    if (deploymentHomeButton.parentElement !== computerButton.parentElement || deploymentHomeButton.previousElementSibling !== selfPlayHomeButton) {
+      computerButton.parentElement.insertBefore(deploymentHomeButton, selfPlayHomeButton.nextSibling);
+    }
+  }
+
+  function openDeploymentGame() {
+    openMaiaGame("deploymentchess");
   }
 
   function syncLocalGameTiles(lobby) {
@@ -676,6 +694,7 @@
         ["lc0", "odds", "standard", "Schach"],
         ["lc0", "Fischer random odds", "chess960", "Chess960"],
         ["self-play", "Self Play"],
+        ["deploymentchess", "Platzierschach", "deploymentchess", "Gegen Fairy-Stockfish"],
       ]) {
         const button = document.createElement("button");
         button.type = "button";
@@ -692,7 +711,7 @@
         } else {
           button.classList.add("lfs-local-game-self-play");
         }
-        button.addEventListener("click", () => openMaiaGame(mode, variant));
+        button.addEventListener("click", () => mode === "deploymentchess" ? openDeploymentGame() : openMaiaGame(mode, variant));
         localGameTiles.append(button);
       }
     }
@@ -701,7 +720,7 @@
 
   function openMaiaGame(mode, variant) {
     const selfPlay = mode === "self-play";
-    const gameUrl = new URL(chrome.runtime.getURL("maia-game.html"));
+    const gameUrl = new URL(chrome.runtime.getURL(mode === "deploymentchess" ? "deployment-game.html" : "maia-game.html"));
     if (selfPlay) gameUrl.searchParams.set("mode", mode);
     else if (mode) gameUrl.searchParams.set("engine", mode);
     if (variant) gameUrl.searchParams.set("variant", variant);
@@ -726,6 +745,7 @@
       closeButton.addEventListener("click", closeMaiaGame);
       maiaFrame = document.createElement("iframe");
       maiaFrame.className = "lfs-maia-game-frame";
+      if (mode === "deploymentchess") maiaFrame.classList.add("lfs-deployment-frame");
       maiaFrame.title = title;
       maiaFrame.src = gameUrl.href;
       maiaFrame.addEventListener("load", () => {
@@ -780,7 +800,10 @@
       const app = maiaPage?.querySelector(".round__app");
       if (app && typeof event.data.fen === "string") app.dataset.fen = event.data.fen;
       maiaBoard?.update(event.data);
-      renderMaiaMaterial(event.data.captures, event.data.orientation);
+      renderDeploymentTargets(event.data);
+      maiaDropTargets = event.data.dropTargets ?? [];
+      if (event.data.reserve) renderMaiaReserve(event.data.reserve, event.data.orientation);
+      else renderMaiaMaterial(event.data.captures, event.data.orientation);
       renderMaiaPromotionMenu(event.data.promotion, event.data.promotionPieces, event.data.promotionSquare, event.data.orientation);
     }
     else if (event.data?.type === "lfs-maia-style-state") {
@@ -842,7 +865,12 @@
         }
         const move = document.createElement("aux8");
         move.classList.toggle("bfCf", ply === index + 1);
-        move.textContent = san.startsWith("P") ? san.slice(1) : san;
+        const glyph = event.data.reviewData?.report?.symbols[index + 1];
+        move.textContent = (san.startsWith("P") ? san.slice(1) : san) + (glyph?.symbol ?? "");
+        if (glyph) {
+          move.dataset.judgment = glyph.id;
+          move.title = glyph.name;
+        }
         move.tabIndex = 0;
         move.setAttribute("role", "button");
         move.setAttribute("aria-label", `Zug ${index + 1}: ${move.textContent}`);
@@ -932,6 +960,16 @@
         actions.append(icons);
       } else if (undo) controls.append(button("Rücknahme", "undo"));
       choices.forEach((label, index) => controls.append(button(label, "move", index)));
+      if (event.data.deploymentReview) {
+        const review = button(event.data.deploymentReview === "active" ? "Analyse schlie\u00dfen" : "Analyse", "deployment-review");
+        review.classList.add("lfs-bot-postgame-analysis");
+        controls.classList.add("lfs-bot-postgame-actions");
+        controls.append(review);
+        if (event.data.reviewData?.report && !event.data.reviewData.deep) {
+          controls.append(button("Tiefer analysieren", "deployment-review-deep"));
+        }
+      }
+      if (event.data.retry) controls.append(button("Erneut versuchen", "retry"));
       if (selfPlay) {
         const remove = button("Stellung entfernen", "remove-position");
         remove.disabled = !canRemovePosition;
@@ -968,7 +1006,23 @@
       list.append(result);
       if (controls.children.length) actions.append(controls);
       const sessionClock = maiaSessionTimerConfig.enabled ? createMaiaSessionTimer() : null;
-      maiaTable.replaceChildren(...(sessionClock ? [sessionClock, replay, actions] : [replay, actions]));
+      if (localGameMode === "deploymentchess") {
+        const graphSlot = maiaPage.querySelector(".lfs-deployment-graph-slot");
+        if (!event.data.reviewData?.report) graphSlot.replaceChildren();
+        const panel = document.createElement("section");
+        panel.className = "lfs-deployment-review";
+        const title = document.createElement("h2");
+        title.textContent = "Fairy-Stockfish";
+        panel.append(title, info);
+        if (event.data.reviewData) {
+          renderDeploymentReview(event.data.reviewData, panel, graphSlot, ply, moves, index => {
+            maiaFrame.contentWindow.postMessage({ type: "lfs-maia-table-action", action: "view", index }, extensionOrigin());
+          });
+          panel.append(controls);
+        }
+        maiaStyleSide.replaceChildren(panel);
+      }
+      maiaTable.replaceChildren(...[sessionClock, replay, actions].filter(Boolean));
       updateMaiaSessionTimer();
       if (hadFocus) maiaTable.focus({ preventScroll: true });
       const active = list.querySelector(".bfCf");
@@ -1071,6 +1125,11 @@
       page.setAttribute("data-lfs-maia-layout-pending", "");
       document.dispatchEvent(new Event("lfs-maia-round-layout"));
       page.prepend(side, app);
+      if (localGameMode === "deploymentchess") {
+        const graphSlot = document.createElement("div");
+        graphSlot.className = "lfs-deployment-graph-slot";
+        boardStack.append(graphSlot);
+      }
       app.append(boardStack, maiaTable);
       if (localGameMode !== "self-play") {
         maiaBoardResize = new ResizeObserver(([entry]) => {
@@ -1085,6 +1144,8 @@
       window.scrollTo({ top: 0, behavior: "instant" });
       maiaBoard = createBoard(ground, (from, to) => {
         frame.contentWindow.postMessage({ type: "lfs-maia-board-move", from, to }, extensionOrigin());
+      }, square => {
+        if (maiaDropTargets.includes(square)) frame.contentWindow.postMessage({ type: "lfs-maia-drop-square", square }, extensionOrigin());
       });
       renderMaiaTaskBoard();
       frame.contentWindow.postMessage({ type: "lfs-maia-board-ready" }, extensionOrigin());
@@ -1129,7 +1190,165 @@
     maiaPromotionMenu.hidden = false;
   }
 
+  const deploymentLetters = { king: "k", queen: "q", rook: "r", bishop: "b", knight: "n", pawn: "p" };
+
+  function deploymentAsset(color, role) {
+    return chrome.runtime.getURL(settings.getPieceAsset(pieceSettings, color[0], deploymentLetters[role]));
+  }
+
+  function renderDeploymentReview({ completed, total, report, error, deep }, panel, graphSlot, ply, moves, selectPly) {
+    if (!report) {
+      const progress = document.createElement("p");
+      progress.textContent = error || (deep ? "Vertiefte Analyse" : "Schnellanalyse") + " \u00b7 " + completed + " / " + total + " Stellungen";
+      panel.append(progress);
+      return;
+    }
+    let canvas = graphSlot.querySelector("canvas");
+    const data = JSON.stringify(report.scores.map((cp, index) => ({
+      ply: index, san: moves[index - 1], eval: report.mates?.[index] == null ? { cp } : { mate: report.mates[index] },
+      glyphs: report.symbols[index] ? [report.symbols[index]] : undefined,
+    })));
+    if (canvas?.dataset.nodes !== data) {
+      graphSlot.replaceChildren();
+      const container = document.createElement("div");
+      container.id = "acpl-chart-container";
+      container.className = "analysis-chart";
+      canvas = document.createElement("canvas");
+      canvas.id = "acpl-chart";
+      canvas.dataset.nodes = data;
+      canvas.addEventListener("lfs-deployment-chart-select", event => selectPly(event.detail));
+      container.append(canvas);
+      graphSlot.append(container);
+      if (report.baseline) {
+        const caption = document.createElement("p");
+        caption.textContent = "Bewertung relativ zur Startvorgabe";
+        graphSlot.append(caption);
+      }
+    }
+
+    const summary = maiaStyleSide.querySelector(".advice-summary") ?? document.createElement("div");
+    if (summary.dataset.report !== data) {
+      summary.className = "advice-summary";
+      summary.dataset.report = data;
+      summary.replaceChildren();
+      for (const [color, label] of [["white", "Wei\u00df"], ["black", "Schwarz"]]) {
+        const side = report[color];
+        const element = document.createElement("div");
+        element.className = "advice-summary__side";
+        const title = document.createElement("div");
+        title.className = "advice-summary__player";
+        const icon = document.createElement("icon");
+        icon.className = "is color-icon text " + color;
+        title.append(icon, label);
+        const sections = document.createElement("div");
+        sections.className = "advice-summary__sections";
+        const losses = document.createElement("div");
+        losses.className = "advice-summary__acpl";
+        for (const [kind, symbol, singular, plural] of [
+          ["inaccuracy", "?!", "Ungenauigkeit", "Ungenauigkeiten"],
+          ["mistake", "?", "Fehler", "Fehler"], ["blunder", "??", "Patzer", "Patzer"],
+        ]) {
+          const count = side[kind];
+          const row = reviewStat(losses, "advice-summary__error", count, count === 1 ? singular : plural);
+          row.classList.add(...(count ? ["symbol", kind] : ["no-error"]));
+          if (count) {
+            row.dataset.symbol = symbol;
+            row.dataset.color = color;
+            row.onclick = () => {
+              const candidates = report.symbols.flatMap((glyph, index) =>
+                glyph?.symbol === symbol && index % 2 === Number(color === "white") ? [index] : []);
+              selectPly(candidates.find(index => index > maiaTableState.ply) ?? candidates[0]);
+            };
+          }
+        }
+        reviewStat(losses, "", side.acpl, "\u00d8 Zentibauernverlust");
+        const accuracy = document.createElement("div");
+        accuracy.className = "advice-summary__accuracy";
+        reviewStat(accuracy, "advice-summary__phase", side.accuracy == null ? "?" : side.accuracy + "%", "Genauigkeit");
+        sections.append(losses, accuracy);
+        element.append(title, sections);
+        summary.append(element);
+      }
+    }
+    panel.append(summary);
+    canvas.dataset.ply = String(ply);
+    // The native chart binds its advice highlights to the mounted summary.
+    queueMicrotask(() => { if (canvas.isConnected) canvas.dispatchEvent(new Event("lfs-deployment-chart", { bubbles: true })); });
+  }
+
+  function reviewStat(container, className, value, label) {
+    const row = document.createElement("div");
+    row.className = className;
+    const number = document.createElement("strong");
+    number.textContent = value;
+    const text = document.createElement("span");
+    text.textContent = label;
+    row.append(number, text);
+    container.append(row);
+    return row;
+  }
+
+  function renderDeploymentTargets({ reserve, orientation, turn, dropTargets }) {
+    const board = maiaPage?.querySelector(".main-board cg-board");
+    if (!board) return;
+    board.querySelector(".lfs-drop-layer")?.remove();
+    board.onpointermove = board.onpointerleave = null;
+    const selected = reserve?.[turn]?.find(piece => piece.selected);
+    if (!selected || !dropTargets?.length) return;
+
+    const cells = dropTargets.map(square => {
+      const file = square.charCodeAt(0) - 97;
+      const rank = Number(square[1]) - 1;
+      return orientation === "white" ? { row: 7 - rank, col: file } : { row: rank, col: 7 - file };
+    });
+    const allowed = new Set(cells.map(({ row, col }) => row * 8 + col));
+    const layer = document.createElement("div");
+    layer.className = "lfs-drop-layer";
+    layer.setAttribute("aria-hidden", "true");
+    const outline = globalThis.LichessSelectedPieceWedge?.createDropOutline?.(cells, turn[0]);
+    if (outline) layer.append(outline);
+    const ghost = document.createElement("span");
+    ghost.style.maskImage = 'url("' + deploymentAsset(turn, selected.role) + '")';
+    ghost.style.backgroundColor = "var(--lfs-" + turn + "-piece-color)";
+    ghost.hidden = true;
+    layer.append(ghost);
+    board.append(layer);
+    board.onpointermove = event => {
+      const rect = board.getBoundingClientRect();
+      const col = Math.floor(8 * (event.clientX - rect.left) / rect.width);
+      const row = Math.floor(8 * (event.clientY - rect.top) / rect.height);
+      ghost.hidden = col < 0 || col > 7 || !allowed.has(row * 8 + col);
+      if (!ghost.hidden) ghost.style.transform = "translate(" + col * 100 + "%," + row * 100 + "%)";
+    };
+    board.onpointerleave = () => { ghost.hidden = true; };
+  }
+
+  function renderMaiaReserve(reserve, orientation) {
+    for (const [element, color] of [[maiaMaterialBottom, orientation], [maiaMaterialTop, orientation === 'white' ? 'black' : 'white']]) {
+      if (!element) continue;
+      const buttons = reserve[color].map(piece => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        const icon = document.createElement("span");
+        icon.style.maskImage = 'url("' + deploymentAsset(color, piece.role) + '")';
+        icon.style.backgroundColor = "var(--lfs-" + color + "-piece-color)";
+        button.classList.toggle("empty", !piece.count);
+        button.title = piece.label + " × " + piece.count;
+        button.setAttribute("aria-label", button.title);
+        button.append(icon, String(piece.count));
+        button.disabled = !piece.enabled;
+        button.setAttribute('aria-pressed', piece.selected);
+        button.onclick = () => maiaFrame.contentWindow.postMessage({ type: 'lfs-maia-reserve-role', role: piece.role }, extensionOrigin());
+        return button;
+      });
+      element.classList.add("lfs-deployment-reserve");
+      element.replaceChildren(...buttons);
+    }
+  }
+
   function renderMaiaMaterial(captures, orientation) {
+    maiaMaterialTop?.classList.remove("lfs-deployment-reserve");
+    maiaMaterialBottom?.classList.remove("lfs-deployment-reserve");
     if (!maiaMaterialTop || !maiaMaterialBottom) return;
     const value = { pawn: 1, knight: 3, bishop: 3, rook: 5, queen: 9 };
     const roles = ["pawn", "knight", "bishop", "rook", "queen"];
@@ -1244,6 +1463,7 @@
     selfPlayZenRemove = null;
     maiaBoard?.destroy();
     maiaBoard = null;
+    maiaDropTargets = [];
     maiaPromotionMenu = null;
     maiaMaterialTop = null;
     maiaMaterialBottom = null;
@@ -1608,6 +1828,8 @@
   }
 
   function teardown() {
+    deploymentHomeButton?.remove();
+    deploymentHomeButton = null;
     localGameTiles?.remove();
     puzzleObserver?.disconnect();
     observedPuzzle = null;

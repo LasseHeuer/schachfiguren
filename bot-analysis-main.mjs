@@ -479,3 +479,59 @@ async function mount(session) {
   notify("ready", { variant: ctrl.variantKey });
   void updatePosition();
 }
+
+const deploymentCharts = new WeakMap();
+let deploymentChartStyles;
+
+document.addEventListener("lfs-deployment-chart", async event => {
+  const canvas = event.target;
+  if (!canvas.matches?.(".lfs-deployment-graph-slot canvas#acpl-chart")) return;
+
+  let pending = deploymentCharts.get(canvas);
+  if (!pending) {
+    pending = mountDeploymentChart(canvas);
+    deploymentCharts.set(canvas, pending);
+  }
+  try {
+    const chart = await pending;
+    if (canvas.isConnected) chart?.selectPly(Number(canvas.dataset.ply), true);
+  } catch (error) {
+    if (!canvas.isConnected) return;
+    const message = document.createElement("p");
+    message.setAttribute("role", "status");
+    message.textContent = "Lichess-Bewertungsgraph konnte nicht geladen werden.";
+    canvas.replaceWith(message);
+    console.warn("Platzierschach-Analyse", error);
+  }
+});
+
+async function mountDeploymentChart(canvas) {
+  const host = typeof site === "undefined" ? window.site : site;
+  if (!host?.asset?.loadEsm) throw new Error("Lichess chart loader unavailable");
+  deploymentChartStyles ??= Promise.resolve().then(() => host.asset.loadCss?.("analyse.free")).catch(() => {});
+  const { acpl } = await host.asset.loadEsm("chart.game");
+  if (!canvas.isConnected) return;
+  const nodes = JSON.parse(canvas.dataset.nodes);
+  const chart = await acpl(canvas, {
+    game: { variant: { key: "deploymentchess" }, division: {} },
+    player: { color: "white" }, opponent: { color: "black" },
+    analysis: { partial: false },
+  }, nodes);
+  chart.options.onClick = (_event, elements) => {
+    const point = elements.find(element => element.datasetIndex === 0);
+    if (point) canvas.dispatchEvent(new CustomEvent("lfs-deployment-chart-select", { detail: nodes[point.index + 1].ply }));
+  };
+  const observer = new MutationObserver(() => {
+    if (canvas.isConnected) return;
+    observer.disconnect();
+    host.pubsub?.off?.("ply", chart.selectPly);
+    chart.destroy();
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  if (!canvas.isConnected) {
+    observer.disconnect();
+    host.pubsub?.off?.("ply", chart.selectPly);
+    chart.destroy();
+  }
+  return chart;
+}

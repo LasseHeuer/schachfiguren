@@ -16,8 +16,8 @@ export function modelEval(node, value) {
   return { cp: node.ply % 2 ? -cp : cp };
 }
 
-function variation(parent, moves) {
-  const pos = Chess.fromSetup(parseFen(parent.fen).unwrap()).unwrap();
+function variation(parent, moves, positionFromFen) {
+  const pos = positionFromFen(parent.fen);
   let first;
   let previous;
   for (const [index, uci] of moves.slice(0, 12).entries()) {
@@ -35,8 +35,9 @@ function variation(parent, moves) {
   return first;
 }
 
-export function makeReview(nodes, evaluations, name, modelBased, id) {
-  const division = gameDivision(nodes);
+export function makeReview(nodes, evaluations, name, modelBased, id, options = {}) {
+  const division = options.division ?? gameDivision(nodes);
+  const positionFromFen = options.positionFromFen ?? (fen => Chess.fromSetup(parseFen(fen).unwrap()).unwrap());
   const tree = nodes.map(({ id, ply, fen, san, uci }, index) => {
     const { cp, mate } = evaluations[index];
     return { id, ply, fen, san, uci, eval: { cp, mate }, children: [] };
@@ -47,7 +48,7 @@ export function makeReview(nodes, evaluations, name, modelBased, id) {
     { id: 2, name: "Fehler", symbol: "?" },
     { id: 4, name: "Patzer", symbol: "??" },
   ];
-  const score = ({ cp, mate }) => clamp(cp ?? Math.sign(mate || 0) * 1000, -1000, 1000);
+  const score = ({ cp, mate }) => clamp(cp === undefined ? Math.sign(mate || 0) * 1000 : cp - (options.baseline ?? 0), -1000, 1000);
   tree.slice(1).forEach((node, index) => {
     const previous = tree[index];
     previous.children.push(node);
@@ -59,7 +60,7 @@ export function makeReview(nodes, evaluations, name, modelBased, id) {
     const judgment = loss >= 30 ? 2 : loss >= 20 ? 1 : loss >= 10 ? 0 : -1;
     if (judgment >= 0 && (modelBased || (moves.length && moves[0] !== node.uci))) {
       node.glyphs = [{ ...labels[judgment], comp: true }];
-      const line = variation(previous, moves);
+      const line = variation(previous, moves, positionFromFen);
       if (line && line.id !== node.id) {
         node.eval.best = line.uci;
         previous.children.push(line);
@@ -92,7 +93,7 @@ export function makeReview(nodes, evaluations, name, modelBased, id) {
   }
   function summary(values) {
     const phases = {};
-    for (const phase of ["opening", "middlegame", "endgame"]) {
+    for (const phase of options.division ? [] : ["opening", "middlegame", "endgame"]) {
       const phaseMoves = values.filter(entry => entry.phase === phase);
       if (!phaseMoves.length) continue;
       const first = tree.findIndex((node, index) => index > 0 && gamePhase(node.ply, division) === phase);

@@ -74,8 +74,8 @@ async function ensureOffscreenDocument() {
   if (!offscreenCreation) {
     offscreenCreation = chrome.offscreen.createDocument({
       url: "offscreen.html",
-      reasons: ["AUDIO_PLAYBACK"],
-      justification: "Play pairing sounds to completion when Lichess navigates to a game."
+      reasons: ["AUDIO_PLAYBACK", "WORKERS"],
+      justification: "Play pairing sounds and run the local Fairy-Stockfish workers."
     }).finally(() => {
       offscreenCreation = undefined;
     });
@@ -102,6 +102,11 @@ chrome.tabs.onRemoved.addListener(tabId => {
 });
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.type === "deployment-search" && _sender.url?.startsWith(chrome.runtime.getURL("deployment-game.html"))) {
+    ensureOffscreenDocument().then(() => chrome.runtime.sendMessage({ ...message, type: "deployment-host" }))
+      .then(sendResponse, error => sendResponse({ error: error.message }));
+    return true;
+  }
   if (["lfs-bot-analysis-save", "lfs-bot-analysis-load"].includes(message?.type)) {
     if (!_sender.tab || _sender.frameId !== 0 || _sender.origin !== "https://lichess.org") return;
     const key = `botAnalysis:${_sender.tab.id}`;

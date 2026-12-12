@@ -1,0 +1,20 @@
+﻿import { createDeploymentEngine } from "./deployment-engine.mjs";
+
+let engine;
+let queue = Promise.resolve();
+
+async function search({ fen, history, elo, analyze, deep }) {
+  if (!engine) {
+    const config = await fetch("deploymentchess.ini");
+    const next = createDeploymentEngine(await Stockfish(), await config.text());
+    await next.initialize();
+    engine = next;
+  }
+  return analyze ? { analysis: await engine.analyze(fen, history, deep === true) } : { move: await engine.bestMove(fen, history, elo) };
+}
+
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (message?.type !== "deployment-host" || sender.url !== chrome.runtime.getURL("background.js")) return;
+  queue = queue.then(() => search(message)).then(respond, error => respond({ error: error.message }));
+  return true;
+});

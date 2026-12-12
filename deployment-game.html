@@ -1,0 +1,45 @@
+﻿<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Platzierschach · Lichess Figurensets</title>
+  <link rel="stylesheet" href="maia-game.css">
+  <script defer src="colors.js"></script>
+  <script defer src="settings.js"></script>
+  <script defer src="dist/deployment-game.js"></script>
+</head>
+<body>
+  <main class="maia-shell">
+    <header class="maia-header">
+      <h1>Platzierschach</h1>
+      <button id="close" class="button button-empty maia-back-link" type="button">Zurück zu Lichess</button>
+    </header>
+    <form id="setup-screen" class="maia-setup">
+      <div class="maia-form-grid">
+        <label><span>Spielfarbe</span>
+          <select name="color"><option value="white">Weiß</option><option value="black">Schwarz</option><option value="random">Zufällig</option></select>
+        </label>
+        <label><span>Vorgabe von</span>
+          <select name="side"><option value="bot">Bot</option><option value="player">Mir</option></select>
+        </label>
+      </div>
+      <div class="maia-style-control">
+        <label class="maia-style-control-heading" for="deployment-elo">Spielstärke</label>
+        <output for="deployment-elo"></output>
+        <input class="maia-style-control-range" id="deployment-elo" name="elo" type="range">
+      </div>
+      <fieldset class="lc0-odds">
+        <legend>Figurenvorgabe · Diese Figuren fehlen dem Bot</legend>
+        <div id="lc0-odds"></div>
+      </fieldset>
+      <button id="start-game" class="button button-metal lobby__start__button lobby__start__button--ai maia-button maia-button-primary" type="submit">Spiel starten</button>
+      <details>
+          <summary>Spielregeln</summary>
+          <p>Beide Seiten beginnen mit leerem Brett und setzen zuerst ihren König auf ein sicheres Feld. Danach kannst du pro Zug eine Reservefigur auf deiner Bretthälfte platzieren oder mit einer Figur auf dem Brett ziehen.</p>
+          <p>Bauern dürfen auf der eigenen Grundreihe nicht eingesetzt werden. Platzierungen dürfen Schach geben oder abwehren. Es gibt keine Rochade, keinen Bauerndoppelschritt und kein En passant.</p>
+        </details>
+    </form>
+  </main>
+</body>
+</html>

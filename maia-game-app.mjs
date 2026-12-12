@@ -1,5 +1,7 @@
+import { renderFigureOdds } from "./figure-odds.mjs";
+import { DEPLOYMENT_ROLES } from "./deployment-chess.mjs";
 import { opponentInfo } from "./maia-opponent-info.mjs";
-import { LC0_MODELS, ODDS_ROLES, applyFigureOdds } from "./lc0-game.mjs";
+import { LC0_MODELS, applyFigureOdds } from "./lc0-game.mjs";
 import { castlingSide } from "chessops/chess";
 import { makeSan } from "chessops/san";
 import { boardMoveDestination, createChess960Fen, DEFAULT_MAIA_STYLE, estimateMaiaElo, getLegalMoves, moveDestination, moveToUci, normalizeMaiaStyle, positionFromFen, positionToFen, squareName } from "./maia-chess.mjs";
@@ -63,38 +65,11 @@ function renderLc0Setup() {
   if (!isLc0()) return;
   const key = oddsKey();
   const odds = oddsByModel[key] ?? {};
-  lc0Odds.replaceChildren();
-  for (const [role, [label, max]] of Object.entries(ODDS_ROLES)) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "button button-metal";
-    const count = Number(odds[role]) || 0;
-    const icon = document.createElement("span");
-    icon.className = "lc0-odds-piece";
-    icon.setAttribute("aria-hidden", "true");
-    const active = count > 0;
-    const playerColor = ui.side.value;
-    const botColor = playerColor === "black" ? "white" : "black";
-    const color = active && playerColor !== "random" ? playerColor : botColor;
-    button.setAttribute("aria-pressed", String(active));
-    icon.style.maskImage = 'url("' + pieceAssetUrl(color, role) + '")';
-    if (playerColor !== "random") {
-      const pieceColor = pieceSettings[color + "PieceColor"];
-      if (pieceColor) button.style.setProperty("--lc0-odds-color", pieceColor);
-    }
-    const value = document.createElement("span");
-    value.textContent = "−" + count;
-    button.title = label;
-    button.append(icon, value);
-    button.setAttribute("aria-label", label + ": " + count + " fehlen. Zum Ändern drücken.");
-    button.addEventListener("click", () => {
-      oddsByModel[key] = { ...odds, [role]: (count + 1) % (max + 1) };
-      void chrome.storage.local.set({ [key]: oddsByModel[key] }).catch(() => setEngineStatus("Figurenvorgabe konnte nicht gespeichert werden.", true));
-      renderLc0Setup();
-      lc0Odds.children[[...Object.keys(ODDS_ROLES)].indexOf(role)]?.focus();
-    });
-    lc0Odds.append(button);
-  }
+  renderFigureOdds(lc0Odds, odds, ui.side.value, pieceSettings, pieceAssetUrl, next => {
+    oddsByModel[key] = next;
+    void chrome.storage.local.set({ [key]: next }).catch(() => setEngineStatus("Figurenvorgabe konnte nicht gespeichert werden.", true));
+    renderLc0Setup();
+  });
 }
 lc0Model.addEventListener("change", () => ui.engine.dispatchEvent(new Event("change")));
 const isNova = () => ui.engine.value === "nova";
@@ -267,6 +242,13 @@ window.addEventListener("message", event => {
       renderBoard();
       publishTable();
     }
+  } else if (event.data?.type === "lfs-maia-reserve-role" && game.variant === "deploymentchess") {
+    selectReserveRole(event.data.role);
+  } else if (event.data?.type === "lfs-maia-drop-square" && game.dropRole && game.variant === "deploymentchess") {
+    const { square } = event.data;
+    if (typeof square === "string" && /^[a-h][1-8]$/.test(square)) {
+      handleBoardSquare(square.charCodeAt(0) - 97 + 8 * (Number(square[1]) - 1));
+    }
   } else if (event.data?.type === "lfs-maia-board-move") {
     const { from, to } = event.data;
     if (![from, to].every(key => typeof key === "string" && /^[a-h][1-8]$/.test(key))) return;
@@ -279,6 +261,7 @@ window.addEventListener("message", event => {
       return;
     }
     if (selfPlay && game.pendingChoice) return;
+    game.dropRole = null;
     game.selectedFrom = index(from);
     handleBoardSquare(index(to));
     renderBoard();
@@ -451,6 +434,16 @@ function setThinking(isThinking) {
   renderBoard();
 }
 
+const reserveNames = { king: "König", queen: "Dame", rook: "Turm", bishop: "Läufer", knight: "Springer", pawn: "Bauer" };
+
+function selectReserveRole(role) {
+  if (savingSelfPlay || game.pendingChoice || !canRemoveSelfPlayPosition() ||
+      !DEPLOYMENT_ROLES.includes(role) || game.position.dropTargets(role).isEmpty()) return;
+  game.dropRole = game.dropRole === role && role !== "king" ? null : role;
+  game.selectedFrom = null;
+  renderBoard();
+}
+
 function renderBoard() {
   if (!game) return;
   const snapshot = game.history[game.view];
@@ -458,6 +451,11 @@ function renderBoard() {
   const orientation = selfPlay ? position.turn : game.playerColor;
   const lastMove = game.analysis ? null : snapshot ? snapshot.lastMove : game.lastMove;
   const playableTurn = selfPlay ? !savingSelfPlay && canRemoveSelfPlayPosition() : canPlayBotPosition(position);
+  const reserve = game.variant === "deploymentchess" ? Object.fromEntries(["white", "black"].map(color =>
+    [color, DEPLOYMENT_ROLES.map(role => ({ role, label: reserveNames[role], count: position.pockets[color][role],
+      enabled: playableTurn && !game.pendingChoice && color === position.turn && position.dropTargets(role).nonEmpty(),
+      selected: color === position.turn && game.dropRole === role }))])) : null;
+  const dropTargets = playableTurn && game.dropRole ? [...position.dropTargets(game.dropRole)] : [];
   const endgame = game.ended && game.view === null && !game.analysis
     ? { reason: game.endReason, winner: game.winner ?? "draw" }
     : null;
@@ -472,20 +470,34 @@ function renderBoard() {
       }
     }
     const dests = new Map();
-    for (const move of playable ? getLegalMoves(position) : []) {
+    for (const move of playable && !game.dropRole ? getLegalMoves(position) : []) {
       const from = squareName(move.from);
       const to = squareName(boardMoveDestination(position, move, game.variant));
       if (!dests.has(from)) dests.set(from, []);
       if (!dests.get(from).includes(to)) dests.get(from).push(to);
     }
-    window.parent.postMessage({ type: "lfs-maia-board-state", fen: positionToFen(position),
+    window.parent.postMessage({ type: "lfs-maia-board-state", fen: positionToFen(position).replace(/\[.*\]/, ""),
       orientation, turn: position.turn, check: position.isCheck(),
       lastMove: lastMove && [squareName(lastMove.from), squareName(lastMove.to)],
       color: playable ? position.turn : undefined, dests: [...dests], variant: game.variant, endgame,
       pendingPromotion: game.pendingChoice?.type === "promotion",
       promotion: promotion?.labels, promotionPieces: promotion?.moves.map(move => move.promotion),
-      promotionSquare: promotion && squareName(promotion.moves[0].to), captures }, "https://lichess.org");
+      promotionSquare: promotion && squareName(promotion.moves[0].to), captures, reserve, dropTargets: dropTargets.map(squareName) }, "https://lichess.org");
     return;
+  }
+  const reserveElement = document.querySelector("#self-play-reserve");
+  reserveElement.hidden = !reserve;
+  reserveElement.replaceChildren();
+  if (reserve) {
+    for (const { role, label, count, enabled, selected } of reserve[orientation]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label + " × " + count;
+      button.disabled = !enabled;
+      button.setAttribute("aria-pressed", selected);
+      button.onclick = () => selectReserveRole(role);
+      reserveElement.append(button);
+    }
   }
   if (selfPlay) {
     const top = orientation === "white" ? "black" : "white";
@@ -497,7 +509,7 @@ function renderBoard() {
   const legal = playableTurn && game.selectedFrom !== null
     ? getLegalMoves(position).filter((move) => move.from === game.selectedFrom)
     : [];
-  const legalTargets = new Set(legal.map((move) => boardMoveDestination(position, move, game.variant)));
+  const legalTargets = new Set([...dropTargets, ...legal.map((move) => boardMoveDestination(position, move, game.variant))]);
   const checkedKing = position.isCheck() ? position.board.kingOf(position.turn) : undefined;
   const fragment = document.createDocumentFragment();
 
@@ -664,7 +676,7 @@ function renderSelfPlayStatus() {
   const variations = currentSelfPlayContinuations();
   const previous = selfPlayState.lastResult;
   const result = previous ? ` · Partie ${previous.gameId}: ${previous.winner ? `${previous.winner === "white" ? "Weiß" : "Schwarz"} gewinnt` : "Remis"}` : "";
-  ui.gameStatus.textContent = `Partie ${game.tree.id} · ${selfPlayNode().terminal ? "Variante beendet" : `${color} am Zug`}${variations.length ? " · Wiederholung" : ""}${result}`;
+  ui.gameStatus.textContent = `Partie ${game.tree.id} · ${game.variant === "deploymentchess" ? "Platzierschach · " : game.variant === "chess960" ? "Chess960 · " : ""}${selfPlayNode().terminal ? "Variante beendet" : `${color} am Zug`}${variations.length ? " · Wiederholung" : ""}${result}`;
   const select = document.querySelector("#self-play-continuations");
   select.replaceChildren(new Option("Fortsetzung ansehen", ""), ...variations.map(({ san, id }) => new Option(san, String(id))));
   select.hidden = !variations.length;
@@ -700,7 +712,8 @@ function showSelfPlayPosition({ gameId, nodeId }) {
   const tree = selfPlayState.games[gameId - 1];
   const line = selfPlayLine(tree, nodeId);
   const { position, lastMove } = line.history.at(-1);
-  game = { ...line, tree, position, lastMove, view: null, selectedFrom: null };
+  game = { ...line, tree, position, lastMove, variant: tree.variant ?? "standard", view: null, selectedFrom: null,
+    dropRole: position.pockets?.[position.turn].king ? "king" : null };
   renderSelfPlayStatus();
   renderMoves();
   renderBoard();
@@ -1080,7 +1093,7 @@ function initializeSelfPlay() {
   void loadSettings().then(async state => {
     selfPlayState = state;
     await updateSelfPlay(current => {
-      startSelfPlay(current, current.settings, Date.now(), false, true);
+      startSelfPlay(current, current.settings, Date.now(), true);
       current.settings.sessionTimer = true;
       current.sessionStartedAt = Date.now();
       return true;
@@ -1321,6 +1334,11 @@ function handleBoardSquare(square) {
   if (!game) return;
   const position = selfPlay ? selfPlaySnapshot().position : game.history[game.view]?.position ?? game.position;
   if (selfPlay ? savingSelfPlay || game.pendingChoice || !canRemoveSelfPlayPosition() : game.pendingChoice || !canPlayBotPosition(position)) return;
+  if (game.dropRole && position.dropTargets(game.dropRole).has(square)) {
+    void saveSelfPlayMove({ role: game.dropRole, to: square });
+    return;
+  }
+  game.dropRole = null;
   const allMoves = getLegalMoves(position);
   if (game.selectedFrom !== null) {
     const matches = allMoves.filter((move) => move.from === game.selectedFrom && boardMoveDestination(position, move, game.variant) === square);

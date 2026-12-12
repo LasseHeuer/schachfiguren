@@ -841,7 +841,12 @@
       .filter(rect => rect.width > 0 && rect.height > 0);
     const viewport = window.visualViewport ?? { width: window.innerWidth, height: window.innerHeight, offsetLeft: 0, offsetTop: 0 };
     const deltaX = viewport.offsetLeft + viewport.width / 2 - boardRect.left - boardRect.width / 2;
-    const deltaY = viewport.offsetTop + viewport.height * (0.5 - settings.zenBoardUpPercent / 100) - boardRect.top - boardRect.height / 2;
+    let centerY = viewport.offsetTop + viewport.height * (0.5 - settings.zenBoardUpPercent / 100);
+    if (zenSideElements.some(element => element.classList.contains("lfs-deployment-reserve"))) {
+      const margin = boardRect.height / 2 + Math.max(0, ...sideRects.map(rect => rect.height)) + 10;
+      centerY = Math.max(viewport.offsetTop + margin, Math.min(centerY, viewport.offsetTop + viewport.height - margin));
+    }
+    const deltaY = centerY - boardRect.top - boardRect.height / 2;
     if (Math.abs(deltaX) >= 0.01 || Math.abs(deltaY) >= 0.01) {
       zenBoard.style.setProperty("--lfs-zen-offset-x", `${offsetX + deltaX}px`);
       zenBoard.style.setProperty("--lfs-zen-offset-y", `${offsetY + deltaY}px`);
@@ -1420,8 +1425,9 @@
     };
     const placeMaterial = (element, rect, top) => {
       if (!element || !rect) return;
-      const left = besideBoard ? materialLeft : boardRect.left;
-      const y = besideBoard ? (top ? boardRect.top : boardRect.bottom - rect.height)
+      const reserve = element.classList.contains("lfs-deployment-reserve");
+      const left = reserve ? boardRect.left + (boardRect.width - rect.width) / 2 : besideBoard ? materialLeft : boardRect.left;
+      const y = !reserve && besideBoard ? (top ? boardRect.top : boardRect.bottom - rect.height)
         : (top ? boardRect.top - rect.height - padding : boardRect.bottom + padding);
       place(element, Math.max(viewport.offsetLeft + padding, Math.min(left, viewport.offsetLeft + viewport.width - rect.width - padding)),
         Math.max(viewport.offsetTop + padding, Math.min(y, viewport.offsetTop + viewport.height - rect.height - padding)));

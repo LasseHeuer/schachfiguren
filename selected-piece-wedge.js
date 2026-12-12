@@ -5002,6 +5002,30 @@
   scanBoards();
 
   globalThis.LichessSelectedPieceWedge = {
+    createDropOutline(cells, color) {
+      const options = settings ?? globalThis.LichessSettings.defaults;
+      const stroke = options.moveDotsPlayerColor
+        ? (color === "w" ? options.whitePieceColor : options.blackPieceColor)
+        : options.moveOutlineColor;
+      const svg = document.createElementNS(svgNamespace, "svg");
+      svg.setAttribute("viewBox", "0 0 8 8");
+      svg.setAttribute("fill", "none");
+      svg.setAttribute("stroke", stroke);
+      svg.setAttribute("stroke-width", Math.max(1, options.moveOutlineWidthPx));
+      for (const { row, col } of cells) {
+        const square = document.createElementNS(svgNamespace, "rect");
+        square.setAttribute("x", col + 0.045);
+        square.setAttribute("y", row + 0.045);
+        square.setAttribute("width", "0.91");
+        square.setAttribute("height", "0.91");
+        if (options.boardBevelEnabled && options.boardFieldShape === "round") {
+          square.setAttribute("rx", Math.min(0.455, options.boardRoundPercent / 200));
+        }
+        square.setAttribute("vector-effect", "non-scaling-stroke");
+        svg.append(square);
+      }
+      return svg;
+    },
     createLastMovePreview,
     renderLastMoveOutline,
     renderMoveOutline,

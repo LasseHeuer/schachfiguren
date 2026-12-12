@@ -1571,8 +1571,8 @@
     const cp = Math.round(Math.log(odds / (1 - odds)) / factor);
     return { cp: node.ply % 2 ? -cp : cp };
   }
-  function variation(parent, moves) {
-    const pos = Chess.fromSetup(parseFen(parent.fen).unwrap()).unwrap();
+  function variation(parent, moves, positionFromFen) {
+    const pos = positionFromFen(parent.fen);
     let first;
     let previous;
     for (const [index, uci] of moves.slice(0, 12).entries()) {
@@ -1594,8 +1594,9 @@
     }
     return first;
   }
-  function makeReview(nodes, evaluations, name, modelBased, id) {
-    const division = gameDivision(nodes);
+  function makeReview(nodes, evaluations, name, modelBased, id, options = {}) {
+    const division = options.division ?? gameDivision(nodes);
+    const positionFromFen = options.positionFromFen ?? ((fen) => Chess.fromSetup(parseFen(fen).unwrap()).unwrap());
     const tree = nodes.map(({ id: id2, ply, fen, san, uci }, index) => {
       const { cp, mate } = evaluations[index];
       return { id: id2, ply, fen, san, uci, eval: { cp, mate }, children: [] };
@@ -1606,7 +1607,7 @@
       { id: 2, name: "Fehler", symbol: "?" },
       { id: 4, name: "Patzer", symbol: "??" }
     ];
-    const score = ({ cp, mate }) => clamp(cp ?? Math.sign(mate || 0) * 1e3, -1e3, 1e3);
+    const score = ({ cp, mate }) => clamp(cp === void 0 ? Math.sign(mate || 0) * 1e3 : cp - (options.baseline ?? 0), -1e3, 1e3);
     tree.slice(1).forEach((node, index) => {
       const previous = tree[index];
       previous.children.push(node);
@@ -1618,7 +1619,7 @@
       const judgment = loss >= 30 ? 2 : loss >= 20 ? 1 : loss >= 10 ? 0 : -1;
       if (judgment >= 0 && (modelBased || moves.length && moves[0] !== node.uci)) {
         node.glyphs = [{ ...labels[judgment], comp: true }];
-        const line = variation(previous, moves);
+        const line = variation(previous, moves, positionFromFen);
         if (line && line.id !== node.id) {
           node.eval.best = line.uci;
           previous.children.push(line);
@@ -1652,7 +1653,7 @@
     }
     function summary(values) {
       const phases = {};
-      for (const phase of ["opening", "middlegame", "endgame"]) {
+      for (const phase of options.division ? [] : ["opening", "middlegame", "endgame"]) {
         const phaseMoves = values.filter((entry) => entry.phase === phase);
         if (!phaseMoves.length) continue;
         const first = tree.findIndex((node, index) => index > 0 && gamePhase(node.ply, division) === phase);
@@ -2153,5 +2154,59 @@
     }, { once: true });
     notify("ready", { variant: ctrl.variantKey });
     void updatePosition();
+  }
+  var deploymentCharts = /* @__PURE__ */ new WeakMap();
+  var deploymentChartStyles;
+  document.addEventListener("lfs-deployment-chart", async (event) => {
+    const canvas = event.target;
+    if (!canvas.matches?.(".lfs-deployment-graph-slot canvas#acpl-chart")) return;
+    let pending = deploymentCharts.get(canvas);
+    if (!pending) {
+      pending = mountDeploymentChart(canvas);
+      deploymentCharts.set(canvas, pending);
+    }
+    try {
+      const chart = await pending;
+      if (canvas.isConnected) chart?.selectPly(Number(canvas.dataset.ply), true);
+    } catch (error) {
+      if (!canvas.isConnected) return;
+      const message = document.createElement("p");
+      message.setAttribute("role", "status");
+      message.textContent = "Lichess-Bewertungsgraph konnte nicht geladen werden.";
+      canvas.replaceWith(message);
+      console.warn("Platzierschach-Analyse", error);
+    }
+  });
+  async function mountDeploymentChart(canvas) {
+    const host = typeof site === "undefined" ? window.site : site;
+    if (!host?.asset?.loadEsm) throw new Error("Lichess chart loader unavailable");
+    deploymentChartStyles ??= Promise.resolve().then(() => host.asset.loadCss?.("analyse.free")).catch(() => {
+    });
+    const { acpl } = await host.asset.loadEsm("chart.game");
+    if (!canvas.isConnected) return;
+    const nodes = JSON.parse(canvas.dataset.nodes);
+    const chart = await acpl(canvas, {
+      game: { variant: { key: "deploymentchess" }, division: {} },
+      player: { color: "white" },
+      opponent: { color: "black" },
+      analysis: { partial: false }
+    }, nodes);
+    chart.options.onClick = (_event, elements) => {
+      const point = elements.find((element) => element.datasetIndex === 0);
+      if (point) canvas.dispatchEvent(new CustomEvent("lfs-deployment-chart-select", { detail: nodes[point.index + 1].ply }));
+    };
+    const observer = new MutationObserver(() => {
+      if (canvas.isConnected) return;
+      observer.disconnect();
+      host.pubsub?.off?.("ply", chart.selectPly);
+      chart.destroy();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    if (!canvas.isConnected) {
+      observer.disconnect();
+      host.pubsub?.off?.("ply", chart.selectPly);
+      chart.destroy();
+    }
+    return chart;
   }
 })();

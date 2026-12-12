@@ -1,2 +1,3 @@
 models/nova_v3b.onnx.data
 /models/lc0/
+/node_modules/fairy-stockfish-nnue.wasm/
