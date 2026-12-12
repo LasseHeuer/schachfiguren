@@ -1310,7 +1310,11 @@ html:not([data-lfs-zen-mode]) #lfs-zen-clock-overlay .lfs-zen-clock-time {
   93.75% { opacity: 0.038; }
 }
 
-html:not([data-lfs-disabled]) .pv_box[data-lfs-pv-sliders] .pv > span {
+html:not([data-lfs-disabled]) .analyse__tools .pv_box[data-lfs-pv-sliders] {
+  position: relative;
+}
+
+html:not([data-lfs-disabled]) .pv_box[data-lfs-pv-sliders] .pv > :is(span, number, san[data-board]) {
   display: none !important;
 }
 
@@ -1356,7 +1360,19 @@ html:not([data-lfs-disabled]) .pv_box[data-lfs-pv-sliders] input[type="range"] {
   border: 0 !important;
   border-radius: 6px !important;
   appearance: none !important;
-  background: oklch(0.000000000000000 0.000000000000000 0.000000000000 / 0) !important;
+  background-image:
+    linear-gradient(to right,
+      color-mix(in srgb, var(--c-primary, oklch(0.632491577234571 0.101452648604777 144.260038393760)) 48%, transparent) 0 var(--lfs-pv-progress, 0%),
+      transparent var(--lfs-pv-progress, 0%) 100%),
+    repeating-linear-gradient(to right,
+      var(--lfs-board-light-active) 0 calc(12.5% - 1px),
+      var(--lfs-board-gap-active) calc(12.5% - 1px) 12.5%,
+      var(--lfs-board-dark-active) 12.5% calc(25% - 1px),
+      var(--lfs-board-gap-active) calc(25% - 1px) 25%) !important;
+  background-color: transparent !important;
+  background-position: center !important;
+  background-size: 100% 8px !important;
+  background-repeat: no-repeat !important;
   cursor: ew-resize !important;
   pointer-events: auto !important;
   z-index: 1 !important;
@@ -1366,15 +1382,7 @@ html:not([data-lfs-disabled]) .pv_box[data-lfs-pv-sliders] input[type="range"]::
   height: 8px;
   border: 1px solid color-mix(in srgb, var(--lfs-board-gap-active) 70%, transparent);
   border-radius: 5px;
-  background:
-    linear-gradient(to right,
-      color-mix(in srgb, var(--c-primary, oklch(0.632491577234571 0.101452648604777 144.260038393760)) 48%, transparent) 0 var(--lfs-pv-progress, 0%),
-      transparent var(--lfs-pv-progress, 0%) 100%),
-    repeating-linear-gradient(to right,
-      var(--lfs-board-light-active) 0 calc(12.5% - 1px),
-      var(--lfs-board-gap-active) calc(12.5% - 1px) 12.5%,
-      var(--lfs-board-dark-active) 12.5% calc(25% - 1px),
-      var(--lfs-board-gap-active) calc(25% - 1px) 25%);
+  background: transparent;
 }
 
 html:not([data-lfs-disabled]) .pv_box[data-lfs-pv-sliders] input[type="range"]::-webkit-slider-thumb {
@@ -1399,17 +1407,7 @@ html:not([data-lfs-disabled]) .pv_box[data-lfs-pv-sliders] input[type="range"]::
   height: 8px;
   border: 1px solid color-mix(in srgb, var(--lfs-board-gap-active) 70%, transparent);
   border-radius: 5px;
-  background: repeating-linear-gradient(to right,
-    var(--lfs-board-light-active) 0 calc(12.5% - 1px),
-    var(--lfs-board-gap-active) calc(12.5% - 1px) 12.5%,
-    var(--lfs-board-dark-active) 12.5% calc(25% - 1px),
-    var(--lfs-board-gap-active) calc(25% - 1px) 25%);
-}
-
-html:not([data-lfs-disabled]) .pv_box[data-lfs-pv-sliders] input[type="range"]::-moz-range-progress {
-  height: 8px;
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--c-primary, oklch(0.632491577234571 0.101452648604777 144.260038393760)) 48%, transparent);
+  background: transparent;
 }
 
 html:not([data-lfs-disabled]) .pv_box[data-lfs-pv-sliders] input[type="range"]::-moz-range-thumb {

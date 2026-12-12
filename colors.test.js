@@ -5022,7 +5022,7 @@ ${contentMarker}`));
             rowHeights: rows.map(row => row.getBoundingClientRect().height),
             sliderHeights: sliders.map(slider => slider.getBoundingClientRect().height),
             centerOffsets,
-            boardTrack: getComputedStyle(sliders[0], '::-webkit-slider-runnable-track').backgroundImage
+            boardTrack: getComputedStyle(sliders[0]).backgroundImage
           };
           box.remove();
           return result;
@@ -5045,7 +5045,7 @@ ${contentMarker}`));
           wrapper.style.width = wrapper.style.height = '${size}px';
           const box = document.createElement('div');
           box.className = 'pv_box'; box.dataset.fen = 'base';
-          box.innerHTML = '<div class="pv"><span class="pv-san" data-board="q6k/8/8/8/8/8/8/R6K w - - 0 1|a2a1">Ra1</span><span class="pv-san" data-board="q6k/8/8/8/8/8/8/4R2K b - - 1 1|a1e1">Re1</span></div>';
+          box.innerHTML = '<div class="pv"><number>1.</number><san data-board="q6k/8/8/8/8/8/8/R6K|a2a1">Ra1</san><san data-board="q6k/8/8/8/8/8/8/4R2K|a1e1">Re1</san></div><div class="pv-board"></div>';
           document.body.append(box);
           globalThis.LichessLastMoveLine = { createPreviewLine() { return null; } };
           const options = LichessSettings.normalize({ enabled: true, disableAnimations: true, pieceSet: 'cage',
@@ -5058,6 +5058,11 @@ ${contentMarker}`));
           LichessKingMovementFields.update(options);
           pvTesting.syncPvLineSliders();
           const slider = box.querySelector('input');
+          if (slider.hidden || slider.max !== '1' || getComputedStyle(box.querySelector('san')).display !== 'none'
+              || getComputedStyle(box.querySelector('number')).display !== 'none'
+              || getComputedStyle(box.querySelector('.pv-board')).display !== 'none') {
+            throw new Error('Candidate slider should replace the native move text and mini-board');
+          }
           pvTesting.previewPvMove(slider, 0);
           await new Promise(resolve => requestAnimationFrame(resolve));
           const preview = document.querySelector('#lfs-pv-preview');

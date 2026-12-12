@@ -1,5 +1,6 @@
 (() => {
   const path = location.pathname;
+  if (/^\/analysis(?:\/|$)/.test(path)) return;
   const isRoundRoute = /^\/(?:game\/)?\w{8}(?:\w{4}|[wb])?(?:\/(?:white|black))?\/?$/.test(path);
 
   // Lichess marks its active player page with body.playing.
@@ -28,7 +29,8 @@
         console.error("Lichess Figurensets konnte eine Funktion nicht starten", error);
       }
     }
-  });
+  };
+  const observer = new MutationObserver(update);
   observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
   update();
 })();

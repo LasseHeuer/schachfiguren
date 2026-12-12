@@ -1433,8 +1433,11 @@
   }
 
   function schedulePvPreviewSync() {
-    cancelAnimationFrame(pvPreviewFrame);
-    pvPreviewFrame = requestAnimationFrame(syncPvPreview);
+    if (pvPreviewFrame) return;
+    pvPreviewFrame = requestAnimationFrame(() => {
+      pvPreviewFrame = 0;
+      syncPvPreview();
+    });
   }
 
   function hasPvAnimationInProgress(board) {
@@ -1501,7 +1504,9 @@
     pvAnimationInProgress = false;
   }
 
-  function previewPvMove(slider, index, moves = [...(slider._lfsPvRow?.querySelectorAll(":scope > .pv-san") ?? [])]) {
+  const pvMoveSelector = ":scope > :is(.pv-san, san[data-board])";
+
+  function previewPvMove(slider, index, moves = [...(slider._lfsPvRow?.querySelectorAll(pvMoveSelector) ?? [])]) {
     if (isAnalysisAutoDisabled()) {
       clearPvPreview();
       return;
@@ -1542,7 +1547,7 @@
   }
 
   function previewPvMoveAtPointer(slider, clientX) {
-    const moves = slider._lfsPvRow ? [...slider._lfsPvRow.querySelectorAll(":scope > .pv-san")] : [];
+    const moves = slider._lfsPvRow ? [...slider._lfsPvRow.querySelectorAll(pvMoveSelector)] : [];
     if (!moves.length) return;
     const rect = slider.getBoundingClientRect();
     const progress = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
@@ -1635,7 +1640,7 @@
           container.append(slider);
         }
 
-        const moves = [...row.querySelectorAll(":scope > .pv-san")];
+        const moves = [...row.querySelectorAll(pvMoveSelector)];
         slider._lfsPvRow = row;
         slider.max = String(Math.max(0, moves.length - 1));
         slider.disabled = !moves.length;
@@ -1788,7 +1793,7 @@
 
     syncPvLineSliders();
     const row = pvPreviewSlider?._lfsPvRow;
-    const move = row?.querySelectorAll(":scope > .pv-san")[Number(pvPreviewSlider.value)];
+    const move = row?.querySelectorAll(pvMoveSelector)[Number(pvPreviewSlider.value)];
     if (!pvPreviewSlider?.isConnected || !row?.isConnected || !move?.dataset.board
       || row.closest(".pv_box")?.dataset.fen !== pvPreviewFen) {
       clearPvPreview();
@@ -1842,7 +1847,7 @@
 
     // Use Lichess's per-move FEN, not the mini-board's pixel-sized DOM.
     const [fen, uci] = move.dataset.board.split("|");
-    const previewMoves = [...row.querySelectorAll(":scope > .pv-san")];
+    const previewMoves = [...row.querySelectorAll(pvMoveSelector)];
     const previewIndex = Number(pvPreviewSlider.value);
     const boardRect = board.getBoundingClientRect();
     const baseDuration = pvPreviewStepDuration ?? (settings.moveAnimationLichessSpeed ? 250 : settings.moveAnimationDuration);
@@ -2514,6 +2519,6 @@
         }
       }
     }
-  }).observe(document, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "data-live", "href"] });
+  }).observe(document, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "data-live", "href", "data-board", "data-fen"] });
 })();
 });
