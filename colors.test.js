@@ -3908,13 +3908,13 @@ test("hover anticipation waits for sustained motion and zero restores field anim
   });
   const source = readFileSync(join(__dirname, "selected-piece-wedge.js"), "utf8");
   vm.runInContext(source.replace("  documentObserver = new MutationObserver", `
-    globalThis.testing = { observedBoards, getMovePreviewState, setMovePreviewTarget,
+    globalThis.testing = { observedBoards, updatePointerPosition, getMovePreviewState, setMovePreviewTarget,
       configure(value) { settings = value; } };
     return;
     documentObserver = new MutationObserver`), context);
   const api = context.testing;
   const board = {
-    contains: () => true, querySelector: () => null, querySelectorAll: () => [],
+    closest: () => board, contains: () => true, querySelector: () => null, querySelectorAll: () => [],
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 800 })
   };
   function runMotion(percent, interval = 16) {
@@ -3925,7 +3925,7 @@ test("hover anticipation waits for sustained motion and zero restores field anim
     for (let index = 0; index <= 30; index++) {
       now = index * interval;
       targetCol = index ? 2 : 1;
-      listeners.pointermove({ target: board, clientX: 75 + now * 0.5, clientY: 50 });
+      api.updatePointerPosition({ target: board, clientX: 75 + now * 0.5, clientY: 50 });
       if (entry.previewPointerMotion.smooth && firstSmooth === null) firstSmooth = now;
     }
     return { entry, firstSmooth };
@@ -3938,7 +3938,7 @@ test("hover anticipation waits for sustained motion and zero restores field anim
 
   const { entry } = runMotion(50);
   now += 16;
-  listeners.pointermove({ target: board, clientX: 50, clientY: 50 });
+  api.updatePointerPosition({ target: board, clientX: 50, clientY: 50 });
   assert.equal(entry.previewPointerMotion.smooth, false);
 
   entry.previewTranslation = { x: 1, y: 0 };
@@ -3950,7 +3950,7 @@ test("hover anticipation waits for sustained motion and zero restores field anim
   entry.previewPointerMotion = { smooth: true, time: now, x: 1.9, y: 0.5, vx: 0.01, vy: 0 };
   api.configure(settings.normalize({ movePreviewAnticipationPercent: 100 }));
   const original = api.getMovePreviewState(entry, now);
-  assert.ok(Math.abs(original.x - (2 - 1.56 * Math.exp(-0.56))) < 1e-12);
+  assert.ok(original.x > 1.15 && original.x < 2, "moves promptly toward the next field without overshooting");
   api.configure(settings.normalize({ movePreviewAnticipationPercent: 50 }));
   assert.ok(api.getMovePreviewState(entry, now).x < original.x);
 

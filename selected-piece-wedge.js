@@ -46,12 +46,19 @@
   let outlineBoardId = 0;
 
 
-  function scheduleRender(board) {
+  function scheduleRender(board, hoverOnly = false) {
     const entry = observedBoards.get(board);
-    if (!entry || entry.frame || (entry.isMiniGame && !entry.isVisible)) return;
+    if (!entry || (entry.isMiniGame && !entry.isVisible)) return;
+    // A board change must supersede a hover queued in the same frame.
+    if (!hoverOnly) entry.hoverPosition = null;
+    if (entry.frame) return;
     entry.frame = requestAnimationFrame(() => {
       entry.frame = 0;
       if (entry.isMiniGame && !entry.isVisible) return;
+      if (entry.hoverPosition) {
+        updateDefenseHighlight(board, entry, entry.hoverPosition, null);
+        return;
+      }
       renderBoard(board, entry);
     });
   }
@@ -189,7 +196,7 @@
         : null;
       if (entry.hoveredSquare?.row !== nextHoveredSquare?.row || entry.hoveredSquare?.col !== nextHoveredSquare?.col) {
         entry.hoveredSquare = nextHoveredSquare;
-        scheduleRender(board);
+        scheduleRender(board, true);
       }
       if (!insideBoard && !entry.previewPieceSvg && !hasDraggingPiece) continue;
       if (!entry.previewPieceSvg && !hasDraggingPiece && !board.querySelector(":scope > square.selected")) continue;
@@ -3368,7 +3375,7 @@
           if (!entry.defenseHoverTimer) {
             entry.defenseHoverTimer = setTimeout(() => {
               entry.defenseHoverTimer = 0;
-              scheduleRender(board);
+              scheduleRender(board, true);
             }, remaining);
           }
         } else {
@@ -3591,7 +3598,8 @@
       }
       // A critically damped response preserves velocity across field changes.
       const elapsed = Math.max(0, now - animation.lastTime);
-      const response = 0.035 / (1 + (1 - anticipation) * 2);
+      // Keep tracking responsive even at low lookahead settings.
+      const response = 0.04 + anticipation * 0.015;
       const decay = Math.exp(-response * elapsed);
       const state = { opacity: 1 - (1 - entry.previewOpacity) * decay };
       for (const axis of ["x", "y"]) {
@@ -3611,7 +3619,7 @@
     };
   }
 
-  function setMovePreviewTarget(board, entry, preview, sourceSquare, targetSquare) {
+  function setMovePreviewTarget(board, entry, preview, sourceSquare, targetSquare, destinations) {
     const targetKey = `${preview.source.row},${preview.source.col}:${preview.target.row},${preview.target.col}`;
     const sourceKey = `${sourceSquare.row},${sourceSquare.col}`;
     const to = { x: targetSquare.col - sourceSquare.col, y: targetSquare.row - sourceSquare.row };
@@ -3629,7 +3637,7 @@
       entry.previewPieceGroup.setAttribute("transform", "translate(0 0)");
       entry.previewPieceGroup.setAttribute("opacity", "0");
     }
-    const destinations = tracking || entry.previewAnimation?.tracking
+    destinations ??= tracking || entry.previewAnimation?.tracking
       ? [...board.querySelectorAll(":scope > square.move-dest, :scope > square.premove-dest")]
         .map(square => getScreenSquare(square, board)).filter(Boolean)
         .map(square => ({ x: square.col - sourceSquare.col, y: square.row - sourceSquare.row }))
@@ -3779,8 +3787,11 @@
     const sourceSquare = logicalToScreen(preview.source, blackOrientation);
     const targetSquare = logicalToScreen(preview.target, blackOrientation);
     entry.previewPieceSvg.setAttribute("data-lfs-preview-target", `${preview.target.row},${preview.target.col}`);
+    const destinations = [];
+    const boardRect = board.getBoundingClientRect();
     for (const square of board.querySelectorAll(":scope > square.move-dest, :scope > square.premove-dest")) {
-      const screen = getScreenSquare(square, board);
+      const screen = getScreenSquare(square, board, boardRect);
+      if (screen) destinations.push({ x: screen.col - sourceSquare.col, y: screen.row - sourceSquare.row });
       if (screen?.row === targetSquare.row && screen.col === targetSquare.col) {
         square.setAttribute("data-lfs-preview-move-dest", "");
       }
@@ -3848,7 +3859,7 @@
       group.append(previewThreat);
       entry.previewPieceGroup.append(group);
     }
-    setMovePreviewTarget(board, entry, preview, sourceSquare, targetSquare);
+    setMovePreviewTarget(board, entry, preview, sourceSquare, targetSquare, destinations);
     globalThis.LichessBoardOverlay.place(board, entry.previewPieceSvg, "above-pieces");
     const lineOverlay = [...board.children].find(child => child === entry.arcSvg || child === entry.centerSvg);
     if (lineOverlay) board.insertBefore(entry.previewPieceSvg, lineOverlay);
@@ -4339,6 +4350,8 @@
     const movePreview = globalThis.LichessThreatCoding?.getInteractionPreview(board);
     const dragPreview = movePreview;
     const parsed = movePreview ? readDragPreview(movePreview) : readPosition(board);
+    entry.hoverPosition = !movePreview && !parsed?.selected && settings?.enabled
+      && !board.querySelector(":scope > piece.dragging, :scope > piece.anim") ? parsed : null;
     if (shouldSkipCandidateAnimationRender(board, entry, parsed)) return;
     clearMoveDestinationMarkers(board);
     updateDefenseHighlight(board, entry, parsed, movePreview);
@@ -4923,7 +4936,7 @@
       const relevantChange = mutations.some(mutation => !isOverlayOnlyChange(mutation)
         && !(mutation.type === "attributes" && mutation.attributeName === "style" && mutation.target.matches?.("piece.anim"))
         && !(mutation.type === "attributes" && mutation.attributeName === "style" && mutation.target.matches?.("piece[data-lfs-defense-highlight]"))
-        && (mutation.target === board || mutation.target.matches?.("piece, square")));
+        && (mutation.target === board ? mutation.attributeName !== "style" : mutation.target.matches?.("piece, square")));
       if (!relevantChange) return;
       scheduleRender(board);
     });

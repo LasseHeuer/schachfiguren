@@ -42,6 +42,14 @@
   const lastRenderedThreatKeys = new WeakMap();
   const opacityCache = new Map();
   const hoveredMoveTargets = new WeakMap();
+  const directPreviews = new WeakMap();
+
+  function directPreviewAt(board, x, y) {
+    const preview = directPreviews.get(board);
+    if (!preview || pieceInteractionActive) return null;
+    const square = getLogicalSquareAtPoint(board, x, y, preview.blackOrientation);
+    return square?.row === preview.target.row && square.col === preview.target.col ? preview : null;
+  }
   const knightHoverGaps = new WeakMap();
   const dirtyBoards = new Set();
   const waitingBoards = new Set();
@@ -815,20 +823,26 @@
 
   function readInteractionPreview(board, x, y, readPosition) {
     if (board.id === "lfs-move-preview") return globalThis.LichessMovePreview?.getDragPreviewState(board) ?? null;
+    const cached = directPreviewAt(board, x, y);
+    if (cached) return cached;
+    directPreviews.delete(board);
     const dragPreview = getDragPreviewState(board);
     if (dragPreview) {
       clearKnightHoverGap(board);
       hoveredMoveTargets.delete(board);
       return dragPreview;
     }
-    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !board.querySelector(":scope > square.selected")) {
       clearKnightHoverGap(board);
       hoveredMoveTargets.delete(board);
       return null;
     }
     const parsed = readPosition();
     const preview = parsed ? getSelectedMovePreview(board, parsed.position, parsed.blackOrientation, x, y) : null;
-    if (preview) hoveredMoveTargets.set(board, { source: preview.source, target: preview.target });
+    if (preview) {
+      hoveredMoveTargets.set(board, { source: preview.source, target: preview.target });
+      if (!knightHoverGaps.has(board) && observedBoards.has(board)) directPreviews.set(board, preview);
+    }
     else {
       clearKnightHoverGap(board);
       hoveredMoveTargets.delete(board);
@@ -901,7 +915,7 @@
       const target = mutation.target;
       if (target.matches("cg-board, .cg-wrap")) return mutation.attributeName === "class";
       // Moving-piece transforms are rewritten on every Chessground animation frame.
-      if (mutation.attributeName === "style" && target.matches("piece.anim")) return false;
+      if (mutation.attributeName === "style" && target.matches("piece.anim, piece[data-lfs-defense-highlight]")) return false;
       return target.matches("piece, square");
     }
     return [...mutation.addedNodes, ...mutation.removedNodes].some(node =>
@@ -917,6 +931,7 @@
     for (const [board, observers] of observedBoards) {
       if (currentBoards.has(board)) continue;
       observers.board.disconnect();
+      directPreviews.delete(board);
       observers.orientation?.disconnect();
       clearKnightHoverGap(board);
       clearThreatBackground(board);
@@ -930,6 +945,7 @@
           mutation.target === board && [...mutation.removedNodes].some(node => node.localName === "lfs-threat-lens")
         )) scheduleMouseMask();
         if (!mutations.some(isRelevantBoardMutation)) return;
+        directPreviews.delete(board);
         scheduleRender(board);
       });
       boardObserver.observe(board, {
@@ -942,7 +958,10 @@
       const wrapper = board.closest(".cg-wrap");
       let orientationObserver = null;
       if (wrapper) {
-        orientationObserver = new MutationObserver(() => scheduleRender(board));
+        orientationObserver = new MutationObserver(() => {
+          directPreviews.delete(board);
+          scheduleRender(board);
+        });
         orientationObserver.observe(wrapper, { attributes: true, attributeFilter: ["class"] });
       }
       observedBoards.set(board, { board: boardObserver, orientation: orientationObserver });
@@ -992,7 +1011,9 @@
           const selected = previewBoard
             ? previewBoard.querySelector(":scope > square.selected")
             : document.querySelector(selectedSquareSelector);
-          if (selected) document.dispatchEvent(new CustomEvent("lfs-hover-preview-change", { detail: selected.parentElement }));
+          if (selected && !directPreviewAt(selected.parentElement, event.clientX, event.clientY)) {
+            document.dispatchEvent(new CustomEvent("lfs-hover-preview-change", { detail: selected.parentElement }));
+          }
         }
       };
       window.addEventListener("scroll", scheduleMouseMask, true);
@@ -1038,6 +1059,7 @@
   }
 
   function update(nextSettings) {
+    for (const board of observedBoards.keys()) directPreviews.delete(board);
     settings = nextSettings;
     initialize();
   }
