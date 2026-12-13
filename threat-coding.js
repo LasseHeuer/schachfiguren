@@ -438,9 +438,11 @@
     const rect = board.getBoundingClientRect();
     const x = (lastPointerPosition?.x - rect.left) / rect.width * 100;
     const y = (lastPointerPosition?.y - rect.top) / rect.height * 100;
-    layer.hidden = !(x >= 0 && x <= 100 && y >= 0 && y <= 100);
-    if (layer.hidden) return;
     const radius = settings.threatMouseRadiusPercent;
+    const dx = Math.max(0, -x, x - 100);
+    const dy = Math.max(0, -y, y - 100);
+    layer.hidden = !(Math.hypot(dx, dy) < radius);
+    if (layer.hidden) return;
     const solid = Math.max(0, 1 - settings.threatMouseFalloffPercent / radius) * 100;
     layer.style.maskImage = `radial-gradient(ellipse ${radius}% ${radius}% at ${x}% ${y}%, black ${solid}%, transparent 100%)`;
   }

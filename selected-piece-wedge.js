@@ -3077,6 +3077,7 @@
 
   function startHighlightCascades(board, entry, position, root, blackOrientation, preview = null) {
     const cascades = [];
+    if (settings.hoverPieceOnly) cascades.push({ layers: [[root]], isAttack: false });
     if (settings.highlightCascadesEnabled && settings.defenseHighlightEnabled) {
       cascades.push({ layers: getDefenseCascadeLayers(position, root, blackOrientation, settings.defenseHighlightDepth), isAttack: false });
     }
@@ -3292,13 +3293,14 @@
   }
 
   function updateDefenseHighlight(board, entry, parsed, preview) {
-    if (!settings?.enabled || !settings.highlightCascadesEnabled
-      || (!settings.defenseHighlightEnabled && !settings.attackHighlightEnabled)
+    if (!settings?.enabled || (!settings.hoverPieceOnly && (!settings.highlightCascadesEnabled
+      || (!settings.defenseHighlightEnabled && !settings.attackHighlightEnabled)))
       || settings.disableAnimations || !parsed) {
       clearDefenseHighlights(entry);
       return;
     }
     const highlightSettingsKey = [
+      settings.hoverPieceOnly,
       settings.highlightCascadesEnabled,
       settings.defenseHighlightEnabled,
       settings.attackHighlightEnabled,
@@ -3312,7 +3314,8 @@
     entry.defenseHighlightSettingsKey = highlightSettingsKey;
 
     const selectedPosition = parsed.position;
-    const selectedRoot = parsed.selected;
+    if (settings.hoverPieceOnly) preview = null;
+    const selectedRoot = settings.hoverPieceOnly ? null : parsed.selected;
     const selectedPiece = selectedRoot && selectedPosition[selectedRoot.row]?.[selectedRoot.col];
     const selectedKey = selectedPiece
       ? `selected:${selectedRoot.row},${selectedRoot.col}:${selectedPiece.color}${selectedPiece.type}`
@@ -3377,6 +3380,7 @@
       }
     }
 
+    if (settings.hoverPieceOnly) return;
     if (!preview?.isHoverPreview || !preview.legal) {
       clearDefensePreviewTimer(entry);
       entry.defensePreviewSourceKey = null;

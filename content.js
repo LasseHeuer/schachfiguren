@@ -2086,6 +2086,7 @@
     root.toggleAttribute("data-lfs-rund-comic", settings.pieceSet === "rund_comic");
     const analysisSettings = settings.analysisEnabled && !lastAnalysisAutoDisabled ? settings : {
       ...settings,
+      hoverPieceOnly: true,
       threatColoringEnabled: false,
       selectedPieceWedgeEnabled: false,
       threatenedPieceOutlineEnabled: false,
