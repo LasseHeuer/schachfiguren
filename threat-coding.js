@@ -422,7 +422,42 @@
     return pieceCount ? { position, blackOrientation } : null;
   }
 
+  let mouseFrame = 0;
+  function refreshMouseMask(board) {
+    let layer = board.querySelector(":scope > lfs-threat-lens");
+    if (!settings?.threatMouseEnabled || !settings.enabled || !settings.threatColoringEnabled) {
+      layer?.remove();
+      board.removeAttribute("data-lfs-threat-mouse");
+      return;
+    }
+    if (!layer) {
+      layer = document.createElement("lfs-threat-lens");
+      board.prepend(layer);
+      board.setAttribute("data-lfs-threat-mouse", "");
+    }
+    const rect = board.getBoundingClientRect();
+    const x = (lastPointerPosition?.x - rect.left) / rect.width * 100;
+    const y = (lastPointerPosition?.y - rect.top) / rect.height * 100;
+    layer.hidden = !(x >= 0 && x <= 100 && y >= 0 && y <= 100);
+    if (layer.hidden) return;
+    const radius = settings.threatMouseRadiusPercent;
+    const solid = Math.max(0, 1 - settings.threatMouseFalloffPercent / radius) * 100;
+    layer.style.maskImage = `radial-gradient(ellipse ${radius}% ${radius}% at ${x}% ${y}%, black ${solid}%, transparent 100%)`;
+  }
+
+  function scheduleMouseMask() {
+    if (!settings?.threatMouseEnabled || mouseFrame) return;
+    mouseFrame = requestAnimationFrame(() => {
+      mouseFrame = 0;
+      for (const board of observedBoards.keys()) {
+        if (board.hasAttribute("data-lfs-threat-board")) refreshMouseMask(board);
+      }
+    });
+  }
+
   function clearThreatBackground(board) {
+    board.querySelector(":scope > lfs-threat-lens")?.remove();
+    board.removeAttribute("data-lfs-threat-mouse");
     if (!board) return;
     displayedThreatKeys.delete(board);
     pendingThreatKeys.delete(board);
@@ -573,6 +608,7 @@
   }
 
   function renderPosition(board, position, blackOrientation) {
+    refreshMouseMask(board);
     const renderKey = `${position.flat().join(",")}|${blackOrientation}|${settings.threatMoveDepth}|${settings.threatDepthFactor}|${settings.threatOwnSeeThrough}|${settings.threatOpponentSeeThrough}|${settings.threatPieceValueInfluencePercent}|${settings.threatMaxMixPercent}|${settings.threatBlendMode}|${settings.whitePieceColor}|${settings.blackPieceColor}|${settings.monochromeBoard}|${settings.boardLightLight}|${settings.boardLightDark}|${settings.boardDarkLight}|${settings.boardDarkDark}|${settings.boardGapLight}|${settings.boardGapDark}|${settings.boardFieldShape}|${settings.boardRoundPercent}|${settings.boardBevelPercent}|${settings.boardBevelEnabled}|${settings.threatGradientPercent}|${document.documentElement.classList.contains("light")}`;
     if (lastRenderedThreatKeys.get(board) === renderKey && (displayedThreatKeys.has(board) || pendingThreatKeys.has(board))) return;
     lastRenderedThreatKeys.set(board, renderKey);
@@ -888,6 +924,9 @@
     for (const board of boards) {
       if (observedBoards.has(board)) continue;
       const boardObserver = new MutationObserver(mutations => {
+        if (settings?.threatMouseEnabled && mutations.some(mutation =>
+          mutation.target === board && [...mutation.removedNodes].some(node => node.localName === "lfs-threat-lens")
+        )) scheduleMouseMask();
         if (!mutations.some(isRelevantBoardMutation)) return;
         scheduleRender(board);
       });
@@ -913,6 +952,7 @@
       document.addEventListener("lfs-hover-preview-change", event => scheduleRender(event.detail));
       document.addEventListener("lfs-move-preview-pointermove", event => scheduleRender(event.detail?.board));
       document.addEventListener("pointerdown", event => {
+        scheduleMouseMask();
         lastPointerPosition = { x: event.clientX, y: event.clientY };
         if (![0, 2].includes(event.button) || typeof event.target?.closest !== "function") return;
         const board = event.target.closest("cg-board");
@@ -933,6 +973,7 @@
         scheduleRender(board);
       }, true);
       const updatePointerPosition = event => {
+        scheduleMouseMask();
         lastPointerPosition = { x: event.clientX, y: event.clientY };
         if (pieceInteractionActive && activePieceDrag) {
           activePieceDrag.clientX = event.clientX;
@@ -952,9 +993,12 @@
           if (selected) document.dispatchEvent(new CustomEvent("lfs-hover-preview-change", { detail: selected.parentElement }));
         }
       };
+      window.addEventListener("scroll", scheduleMouseMask, true);
+      window.addEventListener("resize", scheduleMouseMask);
       document.addEventListener("pointermove", updatePointerPosition, true);
       document.addEventListener("pointerover", updatePointerPosition, true);
       const finishPieceInteraction = event => {
+        scheduleMouseMask();
         pieceInteractionActive = false;
         activePieceDrag = null;
         if (event.type === "blur" || event.type === "pointercancel" || event.type === "pointerout") lastPointerPosition = null;

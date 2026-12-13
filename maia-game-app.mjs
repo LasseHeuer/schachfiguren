@@ -1094,8 +1094,7 @@ function initializeSelfPlay() {
     selfPlayState = state;
     await updateSelfPlay(current => {
       startSelfPlay(current, current.settings, Date.now(), true);
-      current.settings.sessionTimer = true;
-      current.sessionStartedAt = Date.now();
+      current.sessionStartedAt = current.settings.sessionTimer ? Date.now() : null;
       return true;
     });
     for (const [key, value] of Object.entries(selfPlayState.settings)) {

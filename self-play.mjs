@@ -10,7 +10,7 @@ export const SELF_PLAY_SETTINGS = {
   poolSize: { label: "Partien beim ersten Start", min: 2, max: MAX_SELF_PLAY_GAMES, step: 1, initial: 10 },
   maxGames: { label: "Maximale Spiele", min: 1, max: MAX_SELF_PLAY_GAMES, step: 1, initial: 90 },
   newGameEvery: { label: "Mindestabstand für Ersatzpartien in Zügen (0 = aus)", min: 0, max: 500, step: 1, initial: 20 },
-  reviewEvery: { label: "Ein Rücksprung je so vielen Besuchen einer Partie", min: 1, max: 30, step: 1, initial: 3 },
+  reviewEvery: { label: "Ein Rücksprung je so vielen abgeschlossenen Partien", min: 1, max: 30, step: 1, initial: 3 },
   moveInterval: { label: "Erster Wiederholungsabstand in anderen Zügen", min: 1, max: 200, step: 1, initial: 6 },
   minuteInterval: { label: "Erster Wiederholungsabstand in Minuten", min: 1, max: 1440, step: 1, initial: 15 },
   growth: { label: "Faktor je Wiederholung", min: 1, max: 4, step: 0.1, initial: 1.7 },
@@ -126,40 +126,55 @@ function createNode(parent, uci, terminal = false) {
   return { parent, uci, terminal, lastStep: -1, lastAt: 0, reviews: 0 };
 }
 
-const phase = depth => depth < 20 ? 0 : depth < 60 ? 1 : 2;
+// Follow one line per game. Old saves can contain many short side branches.
+function frontier(game) {
+  const depths = [];
+  const placements = [];
+  const parents = new Set();
+  for (const [id, node] of game.nodes.entries()) {
+    depths.push(id ? depths[node.parent] + 1 : 0);
+    placements.push(id ? placements[node.parent] + Number(node.uci?.includes("@") ?? false) : 0);
+    parents.add(node.parent);
+  }
+  let tip = null;
+  for (const [id, node] of game.nodes.entries()) {
+    if (node.terminal || node.excluded || parents.has(id)) continue;
+    if (!tip || depths[id] >= tip.depth) tip = { gameId: game.id, nodeId: id, depth: depths[id], placements: placements[id] };
+  }
+  return tip;
+}
 
 export function chooseSelfPlayTurn(state, now) {
   const { settings, step } = state;
-  const previousGameId = state.active?.gameId;
-  const eligible = node => !node.terminal && !node.excluded;
-  const candidates = state.games.flatMap(game => {
-    if (game.finished || !game.nodes.some(eligible)) return [];
-    const parents = new Set(game.nodes.slice(1).map(node => node.parent));
-    const playable = game.nodes.map((node, id) => ({ node, id })).filter(({ node }) => eligible(node));
-    const oldestFirst = (a, b) => a.node.lastStep - b.node.lastStep || a.id - b.id;
-    const tips = playable.filter(({ id }) => !parents.has(id)).sort(oldestFirst);
-    const earlier = playable.filter(({ id }) => parents.has(id)).sort(oldestFirst);
-    const due = earlier.find(({ node }) => {
-      const factor = Math.min(settings.maxFactor, settings.growth ** node.reviews);
-      return step - node.lastStep >= settings.moveInterval * factor || now - node.lastAt >= settings.minuteInterval * 60_000 * factor;
-    });
-    const next = (game.turns % settings.reviewEvery === 0 ? due : null) ?? tips[0] ?? due ?? earlier[0];
-    let depth = 0;
-    for (let id = next.id; id !== 0; id = game.nodes[id].parent) depth += 1;
-    return [{ gameId: game.id, nodeId: next.id, lastStep: game.lastStep, depth }];
-  });
-  const priority = candidate => state.lastDepth === undefined ? 0 :
-    Number(phase(candidate.depth) !== (phase(state.lastDepth) + 1) % 3) * 4 +
-    Number(candidate.depth % 2 === state.lastDepth % 2) * 2 + Number(phase(candidate.depth) === phase(state.lastDepth));
-  const counts = [0, 0, 0];
-  for (const candidate of candidates) counts[phase(candidate.depth)] += 1;
-  const quota = Math.ceil(settings.maxGames / 3);
-  const advance = ({ depth }) => {
-    const current = phase(depth);
-    return current < 2 && counts[current] > quota && counts[current + 1] < quota ? depth : 0;
-  };
-  candidates.sort((a, b) => Number(a.gameId === previousGameId) - Number(b.gameId === previousGameId) ||
-    priority(a) - priority(b) || advance(b) - advance(a) || a.lastStep - b.lastStep);
+  const candidates = [];
+  for (const game of state.games) {
+    if (game.finished) continue;
+    const tip = frontier(game);
+    if (!tip) continue;
+    const age = step - game.lastStep;
+    const depth = tip.depth - tip.placements;
+    const endgame = game.nodes[tip.nodeId].capturesCount >= 20;
+    // Four focused turns, then a catch-up turn for the longest waiting board.
+    const progress = Math.min(depth, 100) / 5 + (endgame || depth >= 60 ? 12 : depth >= 20 ? 5 : 0);
+    const color = tip.depth % 2 !== state.lastDepth % 2 ? 2 : 0;
+    const score = step % 5 === 4 ? age : Math.min(age, 8) + progress + color;
+    candidates.push({ ...tip, game, score });
+  }
+  candidates.sort((a, b) => Number(a.gameId === state.active?.gameId) - Number(b.gameId === state.active?.gameId) ||
+    b.score - a.score || a.game.lastStep - b.game.lastStep);
+  if (state.reviewPending) {
+    // Stay within the last three full moves and leave the opening behind.
+    for (const { game, nodeId, depth, placements } of candidates) {
+      let id = nodeId;
+      for (let back = 1; back <= 6 && depth - placements - back >= 20; back++) {
+        id = game.nodes[id].parent;
+        const node = game.nodes[id];
+        const factor = Math.min(settings.maxFactor, settings.growth ** node.reviews);
+        if (!node.excluded && !node.terminal && (step - node.lastStep >= settings.moveInterval * factor ||
+          now - node.lastAt >= settings.minuteInterval * 60_000 * factor)) return { gameId: game.id, nodeId: id };
+      }
+    }
+  }
   const next = candidates[0];
   return next ? { gameId: next.gameId, nodeId: next.nodeId } : null;
 }
@@ -174,6 +189,12 @@ export function startSelfPlay(state, settings, now, resume = false) {
     while (state.games.length < Math.min(state.settings.poolSize, state.settings.maxGames)) addSelfPlayGame(state);
   }
   refillSelfPlay(state);
+  if (resume && state.active?.gameId && !state.reviewPending) {
+    const current = state.games[state.active.gameId - 1];
+    const tip = !current.finished && frontier(current);
+    if (!tip) state.active = null;
+    else if (tip.nodeId !== state.active.nodeId) state.active = { gameId: current.id, nodeId: tip.nodeId };
+  }
   if (resume && selfPlayGameCount(state) >= state.settings.maxGames && state.active?.gameId && !state.games[state.active.gameId - 1]?.turns) {
     const started = state.games.filter(game => game.turns > 0);
     state.active = chooseSelfPlayTurn({ ...state, games: started }, now) ?? state.active;
@@ -231,16 +252,27 @@ export function playSelfPlayMove(state, gameId, nodeId, uci, now) {
   const move = normalizeMove(position, parsed);
   const canonical = moveToUci(move);
   const san = makeSan(position, move);
+  const piecesBefore = position.board.occupied.size();
   position.play(move);
   const key = positionKey(position);
   line.repetition.set(key, (line.repetition.get(key) ?? 0) + 1);
   const outcome = selfPlayOutcome(position, line.repetition);
   const continuations = game.nodes.filter(child => child.parent === nodeId);
   if (continuations.length) node.reviews += 1;
-  if (!continuations.some(child => child.uci === canonical)) game.nodes.push(createNode(nodeId, canonical, outcome.ended));
+  let child = continuations.find(item => item.uci === canonical);
+  if (!child) {
+    child = createNode(nodeId, canonical, outcome.ended);
+    game.nodes.push(child);
+  }
+  // Counting captures also works while deployment pieces are still in hand.
+  const captures = line.history.at(-1).captures;
+  child.capturesCount = captures.white.length + captures.black.length +
+    Number(position.board.occupied.size() < piecesBefore);
+  state.reviewPending = false;
   if (outcome.ended) {
-    const parents = new Set(game.nodes.slice(1).map(child => child.parent));
-    game.finished = !game.nodes.some((tip, id) => !parents.has(id) && !tip.terminal && !tip.excluded);
+    game.finished = true;
+    const completed = state.games.filter(item => item.finished).length;
+    state.reviewPending = completed % state.settings.reviewEvery === 0;
   }
   state.lastDepth = line.moves.length;
 
@@ -275,6 +307,7 @@ export function removeSelfPlayPosition(state, gameId, nodeId, now) {
   const node = state.games[gameId - 1].nodes[nodeId];
   if (!node || node.terminal || node.excluded) throw new Error("Diese Stellung ist nicht mehr im Fundus.");
   node.excluded = true;
+  state.reviewPending = false;
   state.active = chooseSelfPlayTurn(state, now);
   return true;
 }

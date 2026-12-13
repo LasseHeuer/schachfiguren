@@ -1794,8 +1794,21 @@ html:not([data-lfs-disabled])[data-lfs-monochrome-board] body[data-board] .is2d 
   background-image: none !important;
 }
 
+cg-board > lfs-threat-lens,
+cg-board > lfs-threat-lens::before {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+cg-board > lfs-threat-lens::before { content: ""; }
+cg-board > lfs-threat-lens[hidden] { display: none !important; }
+html[data-lfs-board-bevel] cg-board > lfs-threat-lens::before {
+  mask: var(--lfs-board-bevel-mask) 0 0 / 12.5% 12.5% repeat;
+}
+
 /* Keep Chessground's square markers above the threat colors. */
-html:not([data-lfs-disabled]) body[data-board] .is2d .cg-wrap cg-board[data-lfs-threat-board]::before {
+html:not([data-lfs-disabled]) body[data-board] .is2d .cg-wrap cg-board[data-lfs-threat-board]:not([data-lfs-threat-mouse])::before,
+html:not([data-lfs-disabled]) body[data-board] .is2d .cg-wrap cg-board[data-lfs-threat-board] > lfs-threat-lens::before {
   background-image: var(--lfs-threat-background) !important;
   background-position: var(--lfs-threat-background-position, center) !important;
   background-size: var(--lfs-threat-background-size, 100% 100%) !important;
@@ -1825,7 +1838,7 @@ html:not([data-lfs-disabled]) .cg-wrap > cg-container > .cg-custom-svgs svg {
   overflow: visible !important;
 }
 
-html:not([data-lfs-disabled])[data-lfs-board-bevel] body[data-board] .is2d .cg-wrap cg-board[data-lfs-threat-board] {
+html:not([data-lfs-disabled])[data-lfs-board-bevel] body[data-board] .is2d .cg-wrap cg-board[data-lfs-threat-board]:not([data-lfs-threat-mouse]) {
   background-image: var(--lfs-threat-gap-background, none) !important;
   background-size: 100% 100% !important;
   background-repeat: no-repeat !important;

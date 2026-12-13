@@ -33,14 +33,14 @@ test("starts with ten games and prefers alternating colors once available", () =
   assert.deepEqual(state.active, { gameId: 3, nodeId: 0 });
 });
 
-test("revisits an earlier position without replacing its existing line", () => {
+test("allows manual branching without replacing its existing line", () => {
   const state = loadSelfPlay();
   startSelfPlay(state, { poolSize: 3 }, 1000);
   for (const uci of ["e2e4", "e7e5", "g1f3"]) {
     state.active = { gameId: 1, nodeId: state.games[0].nodes.length - 1 };
     play(state, uci);
   }
-  assert.equal(chooseSelfPlayTurn({ ...state, games: [state.games[0]], step: 10 }, 1000).nodeId, 0);
+  assert.equal(chooseSelfPlayTurn({ ...state, games: [state.games[0]], step: 10 }, 1000).nodeId, 3);
   state.active = { gameId: 1, nodeId: 0 };
   play(state, "d2d4");
   const game = state.games[0];
@@ -51,21 +51,30 @@ test("revisits an earlier position without replacing its existing line", () => {
   assert.deepEqual(selfPlayLine(game, 4).moves.map(move => move.san), ["d4"]);
   assert.equal(startSelfPlay(reloaded, reloaded.settings, 2000), reloaded.active);
   assert.deepEqual(reloaded.games[0], game);
+  reloaded.active = { gameId: 1, nodeId: 0 };
+  assert.deepEqual(startSelfPlay(reloaded, reloaded.settings, 2000, true), { gameId: 1, nodeId: 3 });
 });
 
-test("review intervals grow on replay, can become due by time, and reuse the recorded branch", () => {
+test("only a finish unlocks a single recent review, even across reload", () => {
   const state = loadSelfPlay();
-  startSelfPlay(state, { poolSize: 2, reviewEvery: 1, moveInterval: 200, minuteInterval: 1, growth: 3 }, 1000);
-  play(state, "e2e4");
-  assert.equal(chooseSelfPlayTurn({ ...state, games: [state.games[0]] }, 60_999).nodeId, 1);
-  play(state, "d2d4", 61_000);
-  assert.deepEqual(state.active, { gameId: 1, nodeId: 0 });
-  play(state, "e2e4", 61_000);
-  const game = state.games[0];
-  assert.equal(game.nodes.length, 2);
-  assert.equal(game.nodes[0].reviews, 1);
-  assert.equal(chooseSelfPlayTurn({ ...state, games: [game] }, 240_999).nodeId, 1);
-  assert.equal(chooseSelfPlayTurn({ ...state, games: [game] }, 241_000).nodeId, 0);
+  startSelfPlay(state, { poolSize: 2, reviewEvery: 1, moveInterval: 200, minuteInterval: 1, newGameEvery: 0 }, 1000);
+  const moves = "e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5a4 g8f6 e1g1 f8e7 f1e1 b7b5 a4b3 d7d6 c2c3 e8g8 h2h3 c6b8 d2d4 b8d7 b1d2".split(" ");
+  for (const [nodeId, move] of moves.entries()) {
+    state.active = { gameId: 1, nodeId };
+    play(state, move);
+  }
+  assert.equal(chooseSelfPlayTurn(state, 61000).nodeId, 21);
+  for (const [nodeId, move] of ["f2f3", "e7e5", "g2g4", "d8h4"].entries()) {
+    state.active = { gameId: 2, nodeId };
+    play(state, move, 61000);
+  }
+  const saved = loadSelfPlay(JSON.parse(JSON.stringify(state)));
+  assert.equal(chooseSelfPlayTurn(saved, 60999).nodeId, 21);
+  assert.deepEqual(startSelfPlay(saved, saved.settings, 61000, true), { gameId: 1, nodeId: 20 });
+  play(saved, moves.at(-1), 61000);
+  assert.equal(saved.games[0].nodes.length, 22);
+  assert.equal(saved.games[0].nodes[20].reviews, 1);
+  assert.equal(chooseSelfPlayTurn(saved, 999999).nodeId, 21);
 });
 
 test("checkmate retires a game without deleting its moves", () => {
@@ -266,6 +275,7 @@ test("capture history belongs to the displayed line, including en passant and eq
     play(state, uci);
   }
   const [first, second] = state.games;
+  assert.equal(first.nodes[6].capturesCount, 2);
   const { history } = selfPlayLine(first, 6);
   assert.deepEqual(history[4].captures, { white: [], black: [] });
   assert.deepEqual(history[5].captures, { white: ["pawn"], black: [] });
@@ -356,15 +366,43 @@ test("unplayable but unfinished games still occupy a slot at the limit", () => {
   assert.equal(state.games.length, 2);
 });
 
-test("cycles through opening, middlegame and endgame and prefers the opposite color", () => {
+test("late boards stay familiar while every fifth turn catches up", () => {
   const state = loadSelfPlay();
-  startSelfPlay(state, { poolSize: 4, moveInterval: 200 }, 1000);
-  for (const [game, depth] of state.games.map((game, index) => [game, [0, 20, 21, 60][index]])) {
-    for (let id = 1; id <= depth; id += 1) game.nodes.push({ ...game.nodes[0], parent: id - 1 });
+  startSelfPlay(state, { poolSize: 4 }, 1000);
+  for (const [index, game] of state.games.entries()) {
+    for (let id = 1; id <= [8, 24, 61, 60][index]; id++) game.nodes.push({ ...game.nodes[0], parent: id - 1 });
   }
-  for (const [lastDepth, gameId, nodeId] of [[0, 3, 21], [21, 4, 60], [60, 1, 0]]) {
-    state.lastDepth = lastDepth;
+  state.lastDepth = 60;
+  const sequence = [];
+  for (state.step = 100; state.step < 110; state.step++) {
     state.active = chooseSelfPlayTurn(state, 1000);
-    assert.deepEqual(state.active, { gameId, nodeId });
+    sequence.push(state.active.gameId);
+    state.games[state.active.gameId - 1].lastStep = state.step;
   }
+  assert.deepEqual(sequence, [3, 4, 3, 4, 1, 3, 4, 3, 4, 2]);
+});
+
+test("mate archives the entire game even with a surviving side line", () => {
+  const state = loadSelfPlay();
+  startSelfPlay(state, { poolSize: 2, newGameEvery: 0 }, 1000);
+  play(state, "e2e4");
+  for (const [nodeId, move] of [[0, "f2f3"], [2, "e7e5"], [3, "g2g4"], [4, "d8h4"]]) {
+    state.active = { gameId: 1, nodeId };
+    play(state, move);
+  }
+  assert.equal(state.games[0].finished, true);
+  assert.equal(selfPlayLine(state.games[0], 1).moves[0].san, "e4");
+  assert.equal(state.active.gameId, 2);
+});
+
+test("a material endgame can outrank a longer middlegame", () => {
+  const state = loadSelfPlay();
+  startSelfPlay(state, { poolSize: 2 }, 1000);
+  state.active = null;
+  for (const game of state.games) {
+    for (let id = 1; id <= game.id * 24; id++) game.nodes.push({ ...game.nodes[0], parent: id - 1 });
+  }
+  assert.equal(chooseSelfPlayTurn(state, 1000).gameId, 2);
+  state.games[0].nodes.at(-1).capturesCount = 20;
+  assert.equal(chooseSelfPlayTurn(state, 1000).gameId, 1);
 });
