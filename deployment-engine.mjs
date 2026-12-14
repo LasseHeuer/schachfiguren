@@ -2,6 +2,14 @@
 
 export function createDeploymentEngine(engine, config) {
   engine.FS.writeFile("/deploymentchess.ini", config);
+  let activeVariant;
+
+  function variantCommands(noCheckDrops) {
+    const variant = noCheckDrops ? "deploymentnocheck" : "deploymentchess";
+    if (variant === activeVariant) return [];
+    activeVariant = variant;
+    return ["setoption name UCI_Variant value " + variant];
+  }
 
   function request(commands, match, timeout = 10000) {
     return new Promise((resolve, reject) => {
@@ -32,23 +40,28 @@ export function createDeploymentEngine(engine, config) {
         "setoption name Hash value 32",
         "isready",
       ], line => line === "readyok");
+      activeVariant = "deploymentchess";
     },
-    async bestMove(fen, history, elo) {
+    async bestMove(fen, history, elo, noCheckDrops = false) {
       const { min, max, initial } = DEPLOYMENT_ELO;
       const target = Number.isFinite(elo) ? Math.min(max, Math.max(min, Math.round(elo))) : initial;
+      // Keep turns responsive while giving stronger levels modestly more search time.
+      const moveTime = noCheckDrops ? Math.round((750 + 750 * (target - min) / (max - min)) / 250) * 250 : 1000;
       const result = await request([
         "setoption name UCI_Elo value " + target,
         "setoption name UCI_LimitStrength value true",
+        ...variantCommands(noCheckDrops),
         "position fen " + fen + (history.length ? " moves " + history.join(" ") : ""),
-        "go movetime 1000",
+        "go movetime " + moveTime,
       ], line => line.startsWith("bestmove "));
       return result.split(" ")[1];
     },
-    async analyze(fen, history, deep = false) {
+    async analyze(fen, history, deep = false, noCheckDrops = false) {
       let evaluation;
       const best = await request([
         "setoption name UCI_LimitStrength value false",
         "setoption name Skill Level value 20",
+        ...variantCommands(noCheckDrops),
         "position fen " + fen + (history.length ? " moves " + history.join(" ") : ""),
         "go movetime " + (deep ? 2500 : 100),
       ], line => {

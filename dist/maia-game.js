@@ -963,6 +963,22 @@
   };
   var rookAttacks = (square, occupied) => hyperbola(square, FILE_RANGE[square], occupied).xor(rankAttacks(square, occupied));
   var queenAttacks = (square, occupied) => bishopAttacks(square, occupied).xor(rookAttacks(square, occupied));
+  var attacks = (piece, square, occupied) => {
+    switch (piece.role) {
+      case "pawn":
+        return pawnAttacks(piece.color, square);
+      case "knight":
+        return knightAttacks(square);
+      case "bishop":
+        return bishopAttacks(square, occupied);
+      case "rook":
+        return rookAttacks(square, occupied);
+      case "queen":
+        return queenAttacks(square, occupied);
+      case "king":
+        return kingAttacks(square);
+    }
+  };
   var ray = (a, b) => {
     const other = SquareSet.fromSquare(b);
     if (RANK_RANGE[a].intersects(other))
@@ -1495,16 +1511,22 @@
     black: SquareSet.fromRank(4).union(SquareSet.fromRank(5)).union(SquareSet.fromRank(6)).union(SquareSet.fromRank(7))
   };
   var Deployment = class _Deployment extends Chess {
-    static fromFen(fen = DEPLOYMENT_START_FEN) {
+    static fromFen(fen = DEPLOYMENT_START_FEN, noCheckDrops = false) {
       const setup = parseFen(fen).unwrap();
       const position = new _Deployment();
       position.setupUnchecked(setup);
+      position.noCheckDrops = noCheckDrops;
       position.pockets = setup.pockets;
       position.castles = Castles.empty();
       position.epSquare = void 0;
       if (!position.pockets || position.board.pawn.intersects(SquareSet.backranks()) || ["white", "black"].some((color) => position.pockets[color].king + position.board.pieces(color, "king").size() !== 1)) {
         throw new Error("Ung\xFCltige Platzierschach-Stellung.");
       }
+      return position;
+    }
+    clone() {
+      const position = super.clone();
+      position.noCheckDrops = this.noCheckDrops;
       return position;
     }
     dests(square, ctx) {
@@ -1525,7 +1547,14 @@
         const checker = ctx.checkers.singleSquare();
         targets = checker === void 0 ? SquareSet.empty() : targets.intersect(between(ctx.king, checker));
       }
-      return role === "pawn" ? targets.diff(SquareSet.backranks()) : targets;
+      if (role === "pawn") targets = targets.diff(SquareSet.backranks());
+      const enemyKing = this.board.kingOf(opposite(this.turn));
+      if (this.noCheckDrops && enemyKing !== void 0) {
+        for (const to of targets) {
+          if (attacks({ role, color: this.turn }, to, this.board.occupied.with(to)).has(enemyKing)) targets = targets.without(to);
+        }
+      }
+      return targets;
     }
     dropDests(ctx) {
       return DEPLOYMENT_ROLES.reduce((targets, role) => targets.union(this.dropTargets(role, ctx)), SquareSet.empty());

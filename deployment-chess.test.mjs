@@ -62,6 +62,42 @@ test("checking drops, interposition, captures and reserves", () => {
   assert.equal(positionToFen(pos.clone()), positionToFen(pos));
 });
 
+test("optional rule excludes only direct checking drops and survives cloning", () => {
+  const fen = "4k3/8/8/8/8/8/8/4K3[R] w - - 0 1";
+  const pos = Deployment.fromFen(fen, true);
+  assert.ok(!pos.isLegal(parseUci("R@e2")));
+  assert.ok(pos.isLegal(parseUci("R@a2")));
+  assert.ok(!pos.clone().isLegal(parseUci("R@e2")));
+  assert.ok(Deployment.fromFen(fen).isLegal(parseUci("R@e2")));
+});
+
+test("engine reuses its variant and keeps search times short", async () => {
+  const commands = [];
+  const listeners = new Set();
+  const raw = {
+    FS: { writeFile() {} },
+    addMessageListener: listener => listeners.add(listener),
+    removeMessageListener: listener => listeners.delete(listener),
+    postMessage(command) {
+      commands.push(command);
+      const answer = command === "uci" ? "uciok" : command === "isready" ? "readyok" :
+        command.startsWith("go ") ? "bestmove K@e4" : null;
+      if (answer) queueMicrotask(() => { for (const listener of listeners) listener(answer); });
+    },
+  };
+  const engine = createDeploymentEngine(raw, "");
+  await engine.initialize();
+  commands.length = 0;
+  await engine.bestMove(DEPLOYMENT_START_FEN, [], 1350, true);
+  await engine.bestMove(DEPLOYMENT_START_FEN, [], 2850, true);
+  assert.deepEqual(commands.filter(command => command.startsWith("go ")), ["go movetime 1000", "go movetime 1500"]);
+  assert.deepEqual(commands.filter(command => command.startsWith("setoption name UCI_Variant")),
+    ["setoption name UCI_Variant value deploymentnocheck"]);
+  commands.length = 0;
+  await engine.bestMove(DEPLOYMENT_START_FEN, [], 1350, false);
+  assert.ok(commands.includes("setoption name UCI_Variant value deploymentchess"));
+});
+
 test("mate, stalemate, promotion and pocket-aware material", () => {
   assert.ok(Deployment.fromFen("7k/6Q1/6K1/8/8/8/8/8[n] b - - 0 1").isCheckmate());
   assert.ok(Deployment.fromFen("7k/5Q2/6K1/8/8/8/8/8[] b - - 0 1").isStalemate());
@@ -99,6 +135,14 @@ test("Fairy-Stockfish UCI search and perft agree with the plugin", { timeout: 30
   }
   try {
     await engine.initialize();
+    const restrictedFen = "4k3/8/8/8/8/8/8/4K3[RQBNP] w - - 0 1";
+    const restricted = Deployment.fromFen(restrictedFen, true);
+    const restrictedOutput = await command(["setoption name UCI_Variant value deploymentnocheck", "position fen " + restrictedFen, "go perft 1"], line => line.includes("Nodes searched"));
+    const restrictedMoves = restrictedOutput.flatMap(line => [...line.matchAll(/^([A-Za-z0-9@]+): 1$/gm)].map(match => match[1])).sort();
+    assert.deepEqual(restrictedMoves, legal(restricted).map(makeUci).sort());
+    const restrictedBest = await engine.bestMove(restrictedFen, [], 900, true);
+    assert.ok(restricted.isLegal(parseUci(restrictedBest)));
+    await command(["setoption name UCI_Variant value deploymentchess", "isready"], line => line === "readyok");
     for (const sequence of [[], ["K@e4"], ["K@e4", "K@a8"], ["K@e4", "K@a8", "R@a1"]]) {
       const pos = play(Deployment.fromFen(), ...sequence);
       const output = await command(["position fen " + positionToFen(pos), "go perft 1"], line => line.includes("Nodes searched"));

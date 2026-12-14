@@ -3,14 +3,14 @@
 let engine;
 let queue = Promise.resolve();
 
-async function search({ fen, history, elo, analyze, deep }) {
+async function search({ fen, history, elo, analyze, deep, noCheckDrops }) {
   if (!engine) {
     const config = await fetch("deploymentchess.ini");
     const next = createDeploymentEngine(await Stockfish(), await config.text());
     await next.initialize();
     engine = next;
   }
-  return analyze ? { analysis: await engine.analyze(fen, history, deep === true) } : { move: await engine.bestMove(fen, history, elo) };
+  return analyze ? { analysis: await engine.analyze(fen, history, deep === true, noCheckDrops === true) } : { move: await engine.bestMove(fen, history, elo, noCheckDrops === true) };
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {

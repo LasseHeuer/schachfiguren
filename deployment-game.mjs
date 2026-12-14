@@ -59,6 +59,7 @@ const setupLoaded = chrome.storage.local.get([...Object.keys(pieceSettings), set
       const count = saved.odds?.[role];
       if (Number.isInteger(count) && count >= 0 && count <= limit) odds[role] = count;
     }
+    setup.elements.noCheckDrops.checked = saved.noCheckDrops === true;
     showElo();
   }
   renderOdds();
@@ -69,9 +70,9 @@ setup.onsubmit = async event => {
   await setupLoaded;
   const data = new FormData(setup);
   void chrome.storage.local.set({ [setupStorageKey]: { color: data.get("color"), side: data.get("side"),
-    elo: Number(data.get("elo")), odds: { ...odds } } });
+    elo: Number(data.get("elo")), noCheckDrops: data.has("noCheckDrops"), odds: { ...odds } } });
   const player = data.get("color") === "random" ? (Math.random() < 0.5 ? "white" : "black") : data.get("color");
-  const position = Deployment.fromFen();
+  const position = Deployment.fromFen(undefined, data.has("noCheckDrops"));
   const side = data.get("side");
   const giver = side === "player" ? player : opposite(player);
   for (const [role, count] of Object.entries(odds)) position.pockets[giver][role] -= count;
@@ -104,7 +105,7 @@ async function search(current) {
   current.error = null;
   render();
   try {
-    const result = await chrome.runtime.sendMessage({ type: "deployment-search", elo: current.elo,
+    const result = await chrome.runtime.sendMessage({ type: "deployment-search", elo: current.elo, noCheckDrops: current.line[0].position.noCheckDrops,
       fen: positionToFen(current.line[0].position), history: current.line.slice(1).map(entry => makeUci(entry.move)) });
     if (game !== current || current.search !== token || current.end) return;
     if (!result?.move) throw new Error(result?.error || "Engine nicht erreichbar");
@@ -263,7 +264,7 @@ async function runReview(current) {
           ? { mate: outcome.winner === "white" ? 1 : -1 } : { cp: 0 };
         review.results.set(index, "Partieende");
       } else {
-        const response = await chrome.runtime.sendMessage({ type: "deployment-search", analyze: true, deep: review.deep,
+        const response = await chrome.runtime.sendMessage({ type: "deployment-search", analyze: true, deep: review.deep, noCheckDrops: line[0].position.noCheckDrops,
           fen: nodes[0].fen, history: nodes.slice(1, index + 1).map(node => node.uci) });
         if (!active()) return;
         const { pv, score, unit, depth } = response?.analysis ?? {};
@@ -289,7 +290,7 @@ async function runReview(current) {
     const hasOdds = DEPLOYMENT_ROLES.some(role => pockets.white[role] !== pockets.black[role]);
     const baseline = hasOdds ? evaluations[0].cp ?? 0 : 0;
     const { tree, analysis } = makeReview(nodes, evaluations, "Fairy-Stockfish", false, undefined, {
-      baseline, positionFromFen: fen => Deployment.fromFen(fen), division: { plies: nodes.length - 1 },
+      baseline, positionFromFen: fen => Deployment.fromFen(fen, line[0].position.noCheckDrops), division: { plies: nodes.length - 1 },
     });
     const symbols = [];
     for (let node = tree; node; node = node.children.find(child => !child.comp)) {

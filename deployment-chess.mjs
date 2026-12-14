@@ -1,6 +1,6 @@
 ﻿import { Chess, Castles } from "chessops/chess";
 import { parseFen } from "chessops/fen";
-import { between } from "chessops/attacks";
+import { attacks, between } from "chessops/attacks";
 import { SquareSet } from "chessops/squareSet";
 import { opposite } from "chessops/util";
 
@@ -13,10 +13,11 @@ const home = {
 };
 
 export class Deployment extends Chess {
-  static fromFen(fen = DEPLOYMENT_START_FEN) {
+  static fromFen(fen = DEPLOYMENT_START_FEN, noCheckDrops = false) {
     const setup = parseFen(fen).unwrap();
     const position = new Deployment();
     position.setupUnchecked(setup);
+    position.noCheckDrops = noCheckDrops;
     position.pockets = setup.pockets;
     position.castles = Castles.empty();
     position.epSquare = undefined;
@@ -24,6 +25,12 @@ export class Deployment extends Chess {
         ["white", "black"].some(color => position.pockets[color].king + position.board.pieces(color, "king").size() !== 1)) {
       throw new Error("Ungültige Platzierschach-Stellung.");
     }
+    return position;
+  }
+
+  clone() {
+    const position = super.clone();
+    position.noCheckDrops = this.noCheckDrops;
     return position;
   }
 
@@ -46,7 +53,14 @@ export class Deployment extends Chess {
       const checker = ctx.checkers.singleSquare();
       targets = checker === undefined ? SquareSet.empty() : targets.intersect(between(ctx.king, checker));
     }
-    return role === "pawn" ? targets.diff(SquareSet.backranks()) : targets;
+    if (role === "pawn") targets = targets.diff(SquareSet.backranks());
+    const enemyKing = this.board.kingOf(opposite(this.turn));
+    if (this.noCheckDrops && enemyKing !== undefined) {
+      for (const to of targets) {
+        if (attacks({ role, color: this.turn }, to, this.board.occupied.with(to)).has(enemyKing)) targets = targets.without(to);
+      }
+    }
+    return targets;
   }
 
   dropDests(ctx) {

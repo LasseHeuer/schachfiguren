@@ -903,6 +903,22 @@
   };
   var rookAttacks = (square, occupied) => hyperbola(square, FILE_RANGE[square], occupied).xor(rankAttacks(square, occupied));
   var queenAttacks = (square, occupied) => bishopAttacks(square, occupied).xor(rookAttacks(square, occupied));
+  var attacks = (piece, square, occupied) => {
+    switch (piece.role) {
+      case "pawn":
+        return pawnAttacks(piece.color, square);
+      case "knight":
+        return knightAttacks(square);
+      case "bishop":
+        return bishopAttacks(square, occupied);
+      case "rook":
+        return rookAttacks(square, occupied);
+      case "queen":
+        return queenAttacks(square, occupied);
+      case "king":
+        return kingAttacks(square);
+    }
+  };
   var ray = (a, b) => {
     const other = SquareSet.fromSquare(b);
     if (RANK_RANGE[a].intersects(other))
@@ -1714,16 +1730,22 @@
     black: SquareSet.fromRank(4).union(SquareSet.fromRank(5)).union(SquareSet.fromRank(6)).union(SquareSet.fromRank(7))
   };
   var Deployment = class _Deployment extends Chess {
-    static fromFen(fen = DEPLOYMENT_START_FEN) {
+    static fromFen(fen = DEPLOYMENT_START_FEN, noCheckDrops = false) {
       const setup2 = parseFen(fen).unwrap();
       const position = new _Deployment();
       position.setupUnchecked(setup2);
+      position.noCheckDrops = noCheckDrops;
       position.pockets = setup2.pockets;
       position.castles = Castles.empty();
       position.epSquare = void 0;
       if (!position.pockets || position.board.pawn.intersects(SquareSet.backranks()) || ["white", "black"].some((color) => position.pockets[color].king + position.board.pieces(color, "king").size() !== 1)) {
         throw new Error("Ung\xFCltige Platzierschach-Stellung.");
       }
+      return position;
+    }
+    clone() {
+      const position = super.clone();
+      position.noCheckDrops = this.noCheckDrops;
       return position;
     }
     dests(square, ctx) {
@@ -1744,7 +1766,14 @@
         const checker = ctx.checkers.singleSquare();
         targets = checker === void 0 ? SquareSet.empty() : targets.intersect(between(ctx.king, checker));
       }
-      return role === "pawn" ? targets.diff(SquareSet.backranks()) : targets;
+      if (role === "pawn") targets = targets.diff(SquareSet.backranks());
+      const enemyKing = this.board.kingOf(opposite(this.turn));
+      if (this.noCheckDrops && enemyKing !== void 0) {
+        for (const to of targets) {
+          if (attacks({ role, color: this.turn }, to, this.board.occupied.with(to)).has(enemyKing)) targets = targets.without(to);
+        }
+      }
+      return targets;
     }
     dropDests(ctx) {
       return DEPLOYMENT_ROLES.reduce((targets, role) => targets.union(this.dropTargets(role, ctx)), SquareSet.empty());
@@ -1855,6 +1884,7 @@
         const count = saved.odds?.[role];
         if (Number.isInteger(count) && count >= 0 && count <= limit) odds[role] = count;
       }
+      setup.elements.noCheckDrops.checked = saved.noCheckDrops === true;
       showElo();
     }
     renderOdds();
@@ -1869,10 +1899,11 @@
       color: data.get("color"),
       side: data.get("side"),
       elo: Number(data.get("elo")),
+      noCheckDrops: data.has("noCheckDrops"),
       odds: { ...odds }
     } });
     const player = data.get("color") === "random" ? Math.random() < 0.5 ? "white" : "black" : data.get("color");
-    const position = Deployment.fromFen();
+    const position = Deployment.fromFen(void 0, data.has("noCheckDrops"));
     const side = data.get("side");
     const giver = side === "player" ? player : opposite(player);
     for (const [role, count] of Object.entries(odds)) position.pockets[giver][role] -= count;
@@ -1908,6 +1939,7 @@
       const result = await chrome.runtime.sendMessage({
         type: "deployment-search",
         elo: current.elo,
+        noCheckDrops: current.line[0].position.noCheckDrops,
         fen: positionToFen(current.line[0].position),
         history: current.line.slice(1).map((entry) => makeUci(entry.move))
       });
@@ -2085,6 +2117,7 @@
             type: "deployment-search",
             analyze: true,
             deep: review.deep,
+            noCheckDrops: line[0].position.noCheckDrops,
             fen: nodes[0].fen,
             history: nodes.slice(1, index + 1).map((node) => node.uci)
           });
@@ -2112,7 +2145,7 @@
       const baseline = hasOdds ? evaluations[0].cp ?? 0 : 0;
       const { tree, analysis } = makeReview(nodes, evaluations, "Fairy-Stockfish", false, void 0, {
         baseline,
-        positionFromFen: (fen) => Deployment.fromFen(fen),
+        positionFromFen: (fen) => Deployment.fromFen(fen, line[0].position.noCheckDrops),
         division: { plies: nodes.length - 1 }
       });
       const symbols = [];
