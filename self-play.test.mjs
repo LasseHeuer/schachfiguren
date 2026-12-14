@@ -19,18 +19,20 @@ function play(state, uci, now = 1000, nodeId = state.active.nodeId) {
   return playSelfPlayMove(state, state.active.gameId, nodeId, uci, now);
 }
 
-test("starts with ten games and prefers alternating colors once available", () => {
+test("starts with ten games and spaces out recently played games", () => {
   const state = loadSelfPlay();
   assert.equal(state.settings.poolSize, 10);
   startSelfPlay(state, {}, 1000);
   assert.equal(state.games.length, 10);
   assert.equal(state.settings.maxGames, 90);
-  play(state, "e2e4");
-  assert.deepEqual(state.active, { gameId: 2, nodeId: 0 });
-  play(state, "d2d4");
-  assert.deepEqual(state.active, { gameId: 1, nodeId: 1 });
-  play(state, "e7e5");
-  assert.deepEqual(state.active, { gameId: 3, nodeId: 0 });
+  const recent = [];
+  for (let i = 0; i < 20; i++) {
+    const id = state.active.gameId;
+    assert.ok(!recent.slice(-4).includes(id));
+    recent.push(id);
+    const game = state.games[id - 1];
+    play(state, ["e2e4", "e7e5", "g1f3", "b8c6"][game.nodes.length - 1]);
+  }
 });
 
 test("allows manual branching without replacing its existing line", () => {
@@ -379,7 +381,10 @@ test("late boards stay familiar while every fifth turn catches up", () => {
     sequence.push(state.active.gameId);
     state.games[state.active.gameId - 1].lastStep = state.step;
   }
-  assert.deepEqual(sequence, [3, 4, 3, 4, 1, 3, 4, 3, 4, 2]);
+  for (let i = 0; i < sequence.length; i++) {
+    assert.ok(!sequence.slice(Math.max(0, i - 2), i).includes(sequence[i]));
+  }
+  assert.deepEqual(new Set(sequence), new Set([1, 2, 3, 4]));
 });
 
 test("mate archives the entire game even with a surviving side line", () => {
@@ -409,7 +414,7 @@ test("a material endgame can outrank a longer middlegame", () => {
 
 test("resignation finishes only the active game and awards the opponent of the displayed turn", () => {
   const state = loadSelfPlay();
-  startSelfPlay(state, {}, 1000);
+  startSelfPlay(state, { poolSize: 2 }, 1000);
   play(state, "e2e4");
   play(state, "d2d4");
   assert.throws(() => resignSelfPlayGame(state, 2, 1, 1500));

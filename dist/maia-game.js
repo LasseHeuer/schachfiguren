@@ -1938,8 +1938,17 @@
       const progress = Math.min(depth, 100) / 5 + (endgame || depth >= 60 ? 12 : depth >= 20 ? 5 : 0);
       const color = tip.depth % 2 !== state.lastDepth % 2 ? 2 : 0;
       const score = step % 5 === 4 ? age : Math.min(age, 8) + progress + color;
-      candidates.push({ ...tip, game: game2, score });
+      candidates.push({ ...tip, game: game2, age, score });
     }
+    if (step > 0 && candidates.length > 2) {
+      for (const candidate of candidates) candidate.score += Math.random() * 2;
+    }
+    const spacing = Math.min(5, candidates.length - 1);
+    const alternatives = candidates.filter((candidate) => candidate.gameId !== state.active?.gameId);
+    const pool = alternatives.length ? alternatives : candidates;
+    const spaced = pool.filter((candidate) => candidate.age >= spacing);
+    if (spaced.length) candidates.splice(0, candidates.length, ...spaced);
+    else if (alternatives.length) candidates.splice(0, candidates.length, ...alternatives);
     candidates.sort((a, b) => Number(a.gameId === state.active?.gameId) - Number(b.gameId === state.active?.gameId) || b.score - a.score || a.game.lastStep - b.game.lastStep);
     if (state.reviewPending) {
       for (const { game: game2, nodeId, depth, placements } of candidates) {
