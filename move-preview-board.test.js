@@ -4,6 +4,19 @@ require("./move-preview-board.js");
 
 const chess = globalThis.LichessMovePreviewBoard;
 
+test("material cancels matching pieces by role and counts extra promoted pieces", () => {
+  assert.deepEqual(chess.materialDifference("4k3/pp3n2/8/8/8/8/PP3B2/4K3 w - - 0 1"), {
+    white: [{ role: "bishop", count: 1 }],
+    black: [{ role: "knight", count: 1 }],
+    score: 0
+  });
+  assert.deepEqual(chess.materialDifference("q3k3/pp6/8/8/8/8/8/QQ2K3 b - - 0 1"), {
+    white: [{ role: "queen", count: 1 }],
+    black: [{ role: "pawn", count: 2 }],
+    score: 7
+  });
+});
+
 test("preview board applies ordinary moves without mutating its source", () => {
   const state = chess.parseFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
   const next = chess.applyMove(state, chess.parseSquare("e2"), "e4");

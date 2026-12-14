@@ -172,6 +172,9 @@
   let dueRefreshAt;
   let homeTickTimer = null;
   let pieceSettings = settings.normalize({});
+  const flipKeys = Object.keys(settings.defaults).filter(key => key.startsWith("boardFlip") || key === "disableAnimations");
+  flipKeys.push("boardFlipEasePercent");
+  let flipSettings = settings.defaults;
   const timelinePieceElements = new Map();
   const timelineStartPx = 40;
   let timelineWindowHours = 6;
@@ -793,18 +796,23 @@
       index: Math.max(0, Math.min(maiaTableState.moveCount, maiaTableState.ply + (event.key === "ArrowLeft" ? -1 : 1))) }, extensionOrigin());
   }
 
+  function renderMaiaBoardDetails(state) {
+    const app = maiaPage?.querySelector(".round__app");
+    if (app && typeof state.fen === "string") app.dataset.fen = state.fen;
+    renderDeploymentTargets(state);
+    maiaDropTargets = state.dropTargets ?? [];
+    if (state.reserve && Object.values(state.reserve).some(side => side.some(piece => piece.count > 0))) {
+      renderMaiaReserve(state.reserve, state.orientation);
+    }
+    else renderMaiaMaterial(state.fen, state.orientation);
+    renderMaiaPromotionMenu(state.promotion, state.promotionPieces, state.promotionSquare, state.orientation);
+  }
+
   function handleMaiaMessage(event) {
     if (event.source !== maiaFrame?.contentWindow || event.origin !== extensionOrigin()) return;
     if (event.data?.type === "lfs-maia-board-state") {
       if (maiaTaskActive) return;
-      const app = maiaPage?.querySelector(".round__app");
-      if (app && typeof event.data.fen === "string") app.dataset.fen = event.data.fen;
-      maiaBoard?.update(event.data);
-      renderDeploymentTargets(event.data);
-      maiaDropTargets = event.data.dropTargets ?? [];
-      if (event.data.reserve) renderMaiaReserve(event.data.reserve, event.data.orientation);
-      else renderMaiaMaterial(event.data.captures, event.data.orientation);
-      renderMaiaPromotionMenu(event.data.promotion, event.data.promotionPieces, event.data.promotionSquare, event.data.orientation);
+      maiaBoard?.update(event.data, renderMaiaBoardDetails, flipSettings);
     }
     else if (event.data?.type === "lfs-maia-style-state") {
       const allowedKeys = new Set(["elo", "aggression", "defense", "sacrifice", "risk", "exchanges", "classical"]);
@@ -931,13 +939,8 @@
         draw.classList.add("draw-yes");
         draw.disabled = true;
         icons.append(takeback, draw);
-        const resignButton = button("", "resign");
-        resignButton.className = "fbt resign";
-        resignButton.title = "Aufgeben";
-        resignButton.setAttribute("aria-label", "Aufgeben");
-        const flag = document.createElement("span");
-        flag.dataset.icon = "\ue040";
-        resignButton.append(flag);
+        const resignButton = iconButton("Aufgeben", "\ue040", "resign");
+        resignButton.classList.add("resign");
         resignButton.onclick = () => {
           const confirmation = document.createElement("div");
           confirmation.className = "act-confirm";
@@ -948,12 +951,12 @@
           cancel.onclick = () => {
             icons.classList.remove("confirm");
             confirmation.replaceWith(resignButton);
-            resignButton.focus();
+            resignButton.focus({ preventScroll: true });
           };
           confirmation.append(confirm, cancel);
           icons.classList.add("confirm");
           resignButton.replaceWith(confirmation);
-          confirm.focus();
+          confirm.focus({ preventScroll: true });
         };
         icons.append(resignButton);
         if (!selfPlay) icons.append(iconButton("Spiel-Erstellung", "\ue04c", "back"));
@@ -1045,6 +1048,7 @@
       showMaiaSessionConfetti();
     } else if (event.data?.type === "lfs-maia-task-state") {
       const hidden = event.data.active === true;
+      if (hidden) maiaBoard?.cancelFlip();
       maiaTaskActive = hidden;
       maiaTaskBoard = hidden && event.data.showBoard === true;
       renderMaiaTaskBoard();
@@ -1131,12 +1135,10 @@
         boardStack.append(graphSlot);
       }
       app.append(boardStack, maiaTable);
-      if (localGameMode !== "self-play") {
-        maiaBoardResize = new ResizeObserver(([entry]) => {
-          if (entry.contentRect.height > 0) app.style.setProperty("--lfs-maia-table-height", `${entry.contentRect.height}px`);
-        });
-        maiaBoardResize.observe(boardStack);
-      }
+      maiaBoardResize = new ResizeObserver(([entry]) => {
+        if (entry.contentRect.height > 0) app.style.setProperty("--lfs-maia-table-height", `${entry.contentRect.height}px`);
+      });
+      maiaBoardResize.observe(boardStack);
       renderMaiaTaskBoard();
       maiaTable.classList.toggle("lfs-maia-task-active", maiaTaskActive);
       setMaiaSessionTimer(maiaSessionTimerConfig);
@@ -1346,38 +1348,11 @@
     }
   }
 
-  function renderMaiaMaterial(captures, orientation) {
+  function renderMaiaMaterial(fen, orientation) {
     maiaMaterialTop?.classList.remove("lfs-deployment-reserve");
     maiaMaterialBottom?.classList.remove("lfs-deployment-reserve");
     if (!maiaMaterialTop || !maiaMaterialBottom) return;
-    const value = { pawn: 1, knight: 3, bishop: 3, rook: 5, queen: 9 };
-    const roles = ["pawn", "knight", "bishop", "rook", "queen"];
-    const sideValue = side => (captures?.[side] ?? []).reduce((total, role) => total + (value[role] ?? 0), 0);
-    const totals = { white: sideValue("white"), black: sideValue("black") };
-    const topPlayer = orientation === "black" ? "white" : "black";
-    const bottomPlayer = topPlayer === "white" ? "black" : "white";
-    for (const [element, player] of [[maiaMaterialTop, topPlayer], [maiaMaterialBottom, bottomPlayer]]) {
-      element.replaceChildren();
-      const counts = new Map();
-      for (const role of captures?.[player] ?? []) counts.set(role, (counts.get(role) ?? 0) + 1);
-      for (const role of roles) {
-        const count = counts.get(role) ?? 0;
-        if (!count) continue;
-        const group = document.createElement("div");
-        for (let index = 0; index < count; index += 1) {
-          const piece = document.createElement("mpiece");
-          piece.className = role;
-          group.append(piece);
-        }
-        element.append(group);
-      }
-      const advantage = totals[player] - totals[player === "white" ? "black" : "white"];
-      if (advantage > 0) {
-        const score = document.createElement("score");
-        score.textContent = `+${advantage}`;
-        element.append(score);
-      }
-    }
+    globalThis.LichessMovePreviewBoard.renderMaterial(maiaMaterialTop, maiaMaterialBottom, fen, orientation === "black");
   }
 
   function extensionOrigin() {
@@ -1930,7 +1905,8 @@
     return settings.normalize(partial);
   }
 
-  chrome.storage.local.get([storageKey, ratingMaxPositionSetting, ratingIntervalSetting, "enabled", "pieceSet", "complexPawn", "hideUserGames"], stored => {
+  chrome.storage.local.get([storageKey, ratingMaxPositionSetting, ratingIntervalSetting, "enabled", "pieceSet", "complexPawn", "hideUserGames", ...flipKeys], stored => {
+    flipSettings = settings.normalize(Object.fromEntries(flipKeys.filter(key => key in stored).map(key => [key, stored[key]])));
     hideUserGames = stored.hideUserGames === true;
     pluginEnabled = stored.enabled !== false;
     pieceSettings = normalizePieceSettings(stored);
@@ -1950,6 +1926,11 @@
     if (Object.hasOwn(changes, "enabled")) {
       pluginEnabled = changes.enabled.newValue !== false;
       changed = true;
+    }
+    if (flipKeys.some(key => Object.hasOwn(changes, key))) {
+      const next = { ...flipSettings };
+      for (const key of flipKeys) if (changes[key]) next[key] = changes[key].newValue ?? settings.defaults[key];
+      flipSettings = settings.normalize(next);
     }
     if (Object.hasOwn(changes, "hideUserGames")) {
       hideUserGames = changes.hideUserGames.newValue === true;

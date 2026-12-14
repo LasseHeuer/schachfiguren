@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addSelfPlayTask, chooseSelfPlayTurn, editSelfPlayTask, finishSelfPlayTask, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, selfPlayContinuations, selfPlayGameCount, selfPlayLine, selfPlaySettings, startSelfPlay as startMixedSelfPlay } from "./self-play.mjs";
+import { addSelfPlayTask, chooseSelfPlayTurn, editSelfPlayTask, finishSelfPlayTask, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, resignSelfPlayGame, selfPlayContinuations, selfPlayGameCount, selfPlayLine, selfPlaySettings, startSelfPlay as startMixedSelfPlay } from "./self-play.mjs";
 
 // These scheduler fixtures replay historical standard-chess collections.
 function startSelfPlay(state, settings, now, resume) {
@@ -405,4 +405,22 @@ test("a material endgame can outrank a longer middlegame", () => {
   assert.equal(chooseSelfPlayTurn(state, 1000).gameId, 2);
   state.games[0].nodes.at(-1).capturesCount = 20;
   assert.equal(chooseSelfPlayTurn(state, 1000).gameId, 1);
+});
+
+test("resignation finishes only the active game and awards the opponent of the displayed turn", () => {
+  const state = loadSelfPlay();
+  startSelfPlay(state, {}, 1000);
+  play(state, "e2e4");
+  play(state, "d2d4");
+  assert.throws(() => resignSelfPlayGame(state, 2, 1, 1500));
+  resignSelfPlayGame(state, 1, 1, 2000);
+  assert.deepEqual(state.lastResult, { gameId: 1, winner: "white", reason: "resign" });
+  assert.equal(state.games[0].finished, true);
+  assert.equal(state.games[0].nodes.length, 2);
+  assert.notEqual(state.active.gameId, 1);
+  assert.throws(() => resignSelfPlayGame(state, 1, 1, 2500));
+  const resumed = loadSelfPlay(structuredClone(state));
+  const { gameId } = resumed.active;
+  resignSelfPlayGame(resumed, gameId, 0, 3000);
+  assert.deepEqual(resumed.lastResult, { gameId, winner: "black", reason: "resign" });
 });

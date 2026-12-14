@@ -53,7 +53,7 @@
   }
 
   function getLogicalSquare(element, board, blackOrientation, animationState = getPreviewAnimationState(element), boardRect = null) {
-    const key = (globalThis.LichessMoveAnimation?.getDestinationKey(element)
+    const key = (element.cgKey ?? globalThis.LichessMoveAnimation?.getDestinationKey(element)
       ?? element.dataset.lfsMoveKey ?? element.dataset.key ?? element.dataset.square)?.toLowerCase();
     const target = parseSquare(key);
     if (target && (animationState === "pending" || (animationState === "running" && board.id === "lfs-pv-preview"))) {

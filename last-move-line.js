@@ -86,6 +86,7 @@
   globalThis.addEventListener?.("resize", scheduleAllBoards);
   globalThis.visualViewport?.addEventListener("resize", scheduleAllBoards);
   document.addEventListener("fullscreenchange", scheduleAllBoards);
+  document.addEventListener("lfs-self-play-flip-end", event => scheduleRender(event.target.querySelector("cg-board")));
 
   globalThis.LichessLastMoveLine = {
     createPreviewLine(uci, blackOrientation, board, color) {

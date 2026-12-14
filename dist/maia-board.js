@@ -1940,6 +1940,85 @@ function findKingSquare(fen, color) {
   return void 0;
 }
 
+// board-flip.mjs
+function splitFlipCurve([x1, v1, x2, v2]) {
+  const y1 = v1 / -90, y2 = v2 / -90;
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 32; i++) {
+    const t2 = (lo + hi) / 2, u = 1 - t2;
+    const y3 = t2 * (3 * u * u * y1 + t2 * (3 * u * y2 + t2));
+    if (y3 === 0.5) {
+      lo = hi = t2;
+      break;
+    }
+    if (y3 < 0.5) lo = t2;
+    else hi = t2;
+  }
+  const t = (lo + hi) / 2;
+  function split(a, b) {
+    const first = t * a, middle = a + t * (b - a), last = b + t * (1 - b);
+    const left = first + t * (middle - first), right = middle + t * (last - middle);
+    const cut = left + t * (right - left);
+    return [first / cut, left / cut, (right - cut) / (1 - cut), (last - cut) / (1 - cut), cut];
+  }
+  const x = split(x1, x2), y = split(y1, y2);
+  const easing2 = (i) => "cubic-bezier(" + [x[i], y[i], x[i + 1], y[i + 1]].join(",") + ")";
+  return { cut: x[4], out: easing2(0), back: easing2(2) };
+}
+function boardFlipFrames(settings, width) {
+  const duration = settings.boardFlipDurationMs;
+  const curve = splitFlipCurve(settings.boardFlipCurve);
+  const direction = settings.boardFlipReverse ? -1 : 1;
+  const wobble = settings.boardFlipWobblePercent / 100;
+  const tilt = settings.boardFlipTiltDeg;
+  const scale = 1 - settings.boardFlipShrinkPercent / 100;
+  const perspective = settings.boardFlipPerspectivePercent ? Math.max(1, width) * 112.5 / settings.boardFlipPerspectivePercent : 1e6;
+  const pose = (angle, roll, pitch, size, easing2 = "ease-in-out") => ({
+    transform: `perspective(${perspective}px) rotateZ(${roll}deg) rotateX(${pitch}deg) rotateY(${direction * angle}deg) scale(${size})`,
+    easing: easing2
+  });
+  const settle = wobble ? settings.boardFlipSettlePercent / 100 : 0;
+  const away = duration * (1 - settle) * curve.cut;
+  const landing = 1 - duration * settle / (duration - away);
+  const edge = (angle, easing2) => pose(angle, -tilt, settings.boardFlipPitchDeg, scale, easing2);
+  const incoming = [edge(-90, curve.back)];
+  for (let i = 0; settle && i < settings.boardFlipSwings; i++) {
+    const amplitude = wobble * (settings.boardFlipDecayPercent / 100 - 1) ** i;
+    const roll = amplitude * settings.boardFlipRollDeg;
+    const pulse = 1 + amplitude * settings.boardFlipPulsePercent / 100;
+    incoming.push({
+      ...pose(4 * amplitude, roll, 0, pulse),
+      offset: landing + (1 - landing) * i / settings.boardFlipSwings
+    });
+  }
+  incoming.push(pose(0, 0, 0, 1));
+  return {
+    outgoing: { duration: away, frames: [pose(0, 0, 0, 1, curve.out), edge(90)] },
+    incoming: { duration: duration - away, frames: incoming }
+  };
+}
+function animateBoardFlip(face, settings, swap, finish) {
+  const { outgoing, incoming } = boardFlipFrames(settings, face.offsetWidth);
+  let animation = face.animate(outgoing.frames, { duration: outgoing.duration, fill: "forwards" });
+  function cancel3() {
+    animation.onfinish = null;
+    animation.cancel();
+    finish();
+  }
+  animation.onfinish = () => {
+    animation.cancel();
+    try {
+      const next = swap();
+      animation = next.animate(incoming.frames, { duration: incoming.duration });
+      animation.onfinish = cancel3;
+    } catch (error) {
+      cancel3();
+      throw error;
+    }
+  };
+  return cancel3;
+}
+
 // maia-board.mjs
 function createBoard(element, onMove, onSelect) {
   const board = Chessground(element, {
@@ -1948,20 +2027,74 @@ function createBoard(element, onMove, onSelect) {
     movable: { free: false, rookCastle: false, events: { after: onMove } },
     premovable: { enabled: false }
   });
+  const stack = element.closest(".lfs-maia-board-stack") ?? element;
+  let stopFlip;
+  let restoreBounds;
+  function useFlatBounds() {
+    const { dom } = board.state;
+    const original = dom.bounds;
+    dom.bounds = memo(() => {
+      const { left, top } = element.getBoundingClientRect();
+      const { width, height } = getComputedStyle(dom.elements.board);
+      return new DOMRect(left, top, parseFloat(width), parseFloat(height));
+    });
+    restoreBounds = () => {
+      dom.bounds = original;
+      original.clear();
+    };
+  }
+  function cancelFlip() {
+    stopFlip?.();
+  }
+  function finishFlip() {
+    stopFlip = null;
+    stack.inert = false;
+    element.removeAttribute("data-lfs-self-play-flipping");
+    restoreBounds();
+    restoreBounds = null;
+    element.dispatchEvent(new Event("lfs-self-play-flip-end", { bubbles: true }));
+  }
+  function apply(state, onPosition) {
+    const update = {
+      orientation: state.orientation,
+      turnColor: state.turn,
+      check: state.check,
+      lastMove: state.lastMove,
+      movable: { color: state.color, dests: new Map(state.dests), rookCastle: state.variant === "chess960" },
+      drawable: { autoShapes: endgameShapes(state.fen, state.endgame) }
+    };
+    if (!state.pendingPromotion) update.fen = state.fen;
+    if (state.flip) {
+      board.state.animation.current = void 0;
+      update.animation = { enabled: false };
+    }
+    board.set(update);
+    if (state.flip) board.state.animation.enabled = true;
+    onPosition?.(state);
+  }
   return {
-    update(state) {
-      const update = {
-        orientation: state.orientation,
-        turnColor: state.turn,
-        check: state.check,
-        lastMove: state.lastMove,
-        movable: { color: state.color, dests: new Map(state.dests), rookCastle: state.variant === "chess960" },
-        drawable: { autoShapes: endgameShapes(state.fen, state.endgame) }
-      };
-      if (!state.pendingPromotion) update.fen = state.fen;
-      board.set(update);
+    update(state, onPosition, settings = globalThis.LichessSettings.defaults) {
+      cancelFlip();
+      if (!state.flip || !settings.boardFlipEnabled || settings.disableAnimations || document.hidden || !element.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        apply(state, onPosition);
+        return;
+      }
+      stack.inert = true;
+      element.setAttribute("data-lfs-self-play-flipping", "");
+      useFlatBounds();
+      stopFlip = animateBoardFlip(board.state.dom.elements.container, settings, () => {
+        restoreBounds();
+        apply(state, onPosition);
+        useFlatBounds();
+        board.state.dom.redrawNow();
+        return board.state.dom.elements.container;
+      }, finishFlip);
     },
-    destroy: () => board.destroy()
+    cancelFlip,
+    destroy() {
+      cancelFlip();
+      board.destroy();
+    }
   };
 }
 export {

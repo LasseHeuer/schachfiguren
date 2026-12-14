@@ -319,7 +319,7 @@
       const square = getLogicalSquareAtPoint(board, rect.left + rect.width / 2, rect.top + rect.height / 2, blackOrientation, boardRect ?? undefined);
       if (square) return square;
     }
-    const key = (globalThis.LichessMoveAnimation?.getDestinationKey(element)
+    const key = (element.cgKey ?? globalThis.LichessMoveAnimation?.getDestinationKey(element)
       ?? (element.classList.contains("anim") ? element.getAttribute("data-lfs-move-key") : null))?.toLowerCase();
     if (key && /^[a-h][1-8]$/.test(key)) {
       return { row: 8 - Number(key[1]), col: key.charCodeAt(0) - 97 };

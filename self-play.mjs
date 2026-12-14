@@ -2,7 +2,7 @@ import { Chess, normalizeMove } from "chessops/chess";
 import { makeSan } from "chessops/san";
 import { parseUci } from "chessops/util";
 import { Deployment, DEPLOYMENT_START_FEN } from "./deployment-chess.mjs";
-import { createChess960Fen, positionFromFen, moveDestination, moveToUci, positionToFen } from "./maia-chess.mjs";
+import { createChess960Fen, positionFromFen, boardMoveDestination, moveToUci, positionToFen } from "./maia-chess.mjs";
 
 export const MAX_SELF_PLAY_GAMES = 100;
 export const SELF_PLAY_SETTINGS = {
@@ -217,7 +217,7 @@ export function selfPlayLine(game, nodeId) {
     const move = parseUci(game.nodes[id].uci);
     if (!move || !position.isLegal(move)) throw new Error("Der Self-Play-Partiebaum enthält einen ungültigen Zug.");
     moves.push({ san: makeSan(position, move) });
-    const lastMove = { from: move.from, to: moveDestination(position, move) };
+    const lastMove = { from: move.from, to: boardMoveDestination(position, move, game.variant) };
     const target = position.board.get(move.to);
     const captured = target && target.color !== position.turn ? target.role :
       !target && move.to === position.epSquare && position.board.getRole(move.from) === "pawn" ? "pawn" : null;
@@ -268,13 +268,31 @@ export function playSelfPlayMove(state, gameId, nodeId, uci, now) {
   const captures = line.history.at(-1).captures;
   child.capturesCount = captures.white.length + captures.black.length +
     Number(position.board.occupied.size() < piecesBefore);
+  advanceSelfPlay(state, game, node, line.moves.length, outcome, now);
+  return san;
+}
+
+export function resignSelfPlayGame(state, gameId, nodeId, now) {
+  const game = state.games[gameId - 1];
+  const node = game?.nodes[nodeId];
+  if (!node || game.finished || node.terminal || node.excluded || state.active?.gameId !== gameId) {
+    throw new Error("Diese Partie ist nicht mehr aktiv.");
+  }
+  const line = selfPlayLine(game, nodeId);
+  const winner = line.history.at(-1).position.turn === "white" ? "black" : "white";
+  advanceSelfPlay(state, game, node, line.moves.length, { ended: true, winner, endReason: "resign" }, now);
+  return true;
+}
+
+function advanceSelfPlay(state, game, node, depth, outcome, now) {
+  const gameId = game.id;
   state.reviewPending = false;
   if (outcome.ended) {
     game.finished = true;
     const completed = state.games.filter(item => item.finished).length;
     state.reviewPending = completed % state.settings.reviewEvery === 0;
   }
-  state.lastDepth = line.moves.length;
+  state.lastDepth = depth;
 
   state.step += 1;
   node.lastStep = game.lastStep = state.step;
@@ -293,7 +311,6 @@ export function playSelfPlayMove(state, gameId, nodeId, uci, now) {
     state.nextTaskIndex = (index + 1) % state.tasks.length;
     state.taskScheduleProgress -= 100 - taskPercent;
   }
-  return san;
 }
 
 export function finishSelfPlayTask(state, taskId, now) {

@@ -1991,7 +1991,7 @@
       const move = parseUci(game2.nodes[id].uci);
       if (!move || !position.isLegal(move)) throw new Error("Der Self-Play-Partiebaum enth\xE4lt einen ung\xFCltigen Zug.");
       moves.push({ san: makeSan(position, move) });
-      const lastMove = { from: move.from, to: moveDestination(position, move) };
+      const lastMove = { from: move.from, to: boardMoveDestination(position, move, game2.variant) };
       const target = position.board.get(move.to);
       const captured = target && target.color !== position.turn ? target.role : !target && move.to === position.epSquare && position.board.getRole(move.from) === "pawn" ? "pawn" : null;
       if (captured) captures = { ...captures, [position.turn]: [...captures[position.turn], captured] };
@@ -2036,13 +2036,29 @@
     }
     const captures = line.history.at(-1).captures;
     child.capturesCount = captures.white.length + captures.black.length + Number(position.board.occupied.size() < piecesBefore);
+    advanceSelfPlay(state, game2, node, line.moves.length, outcome, now);
+    return san;
+  }
+  function resignSelfPlayGame(state, gameId, nodeId, now) {
+    const game2 = state.games[gameId - 1];
+    const node = game2?.nodes[nodeId];
+    if (!node || game2.finished || node.terminal || node.excluded || state.active?.gameId !== gameId) {
+      throw new Error("Diese Partie ist nicht mehr aktiv.");
+    }
+    const line = selfPlayLine(game2, nodeId);
+    const winner = line.history.at(-1).position.turn === "white" ? "black" : "white";
+    advanceSelfPlay(state, game2, node, line.moves.length, { ended: true, winner, endReason: "resign" }, now);
+    return true;
+  }
+  function advanceSelfPlay(state, game2, node, depth, outcome, now) {
+    const gameId = game2.id;
     state.reviewPending = false;
     if (outcome.ended) {
       game2.finished = true;
       const completed = state.games.filter((item) => item.finished).length;
       state.reviewPending = completed % state.settings.reviewEvery === 0;
     }
-    state.lastDepth = line.moves.length;
+    state.lastDepth = depth;
     state.step += 1;
     node.lastStep = game2.lastStep = state.step;
     node.lastAt = now;
@@ -2060,7 +2076,6 @@
       state.nextTaskIndex = (index + 1) % state.tasks.length;
       state.taskScheduleProgress -= 100 - taskPercent;
     }
-    return san;
   }
   function finishSelfPlayTask(state, taskId, now) {
     if (state.active?.taskId !== taskId) return null;
@@ -2302,6 +2317,7 @@
       else if (action === "close" && selfPlay) ui.close.click();
       else if (action === "remove-position" && selfPlay) void saveSelfPlayMove();
       else if (action === "variation" && selfPlay) showSelfPlayVariation(index);
+      else if (action === "resign" && selfPlay) void saveSelfPlayMove(null, true);
       else if (action === "resign") ui.resign.click();
       else if (action === "promotion" || action === "move") choosePendingMove(action, index);
       else if (action === "view" && Number.isInteger(index) && index >= 0 && index <= game.moves.length) {
@@ -2360,7 +2376,7 @@
       game.dropRole = null;
       game.selectedFrom = index(from);
       handleBoardSquare(index(to));
-      renderBoard();
+      if (!savingSelfPlay) renderBoard();
     }
   });
   function publishTable() {
@@ -2370,7 +2386,7 @@
       type: "lfs-maia-table",
       status: game.analysis ? "Lokale Analyse" : ui.gameStatus.textContent,
       moves: game.moves.map((move) => move.san),
-      resign: !ui.resign.hidden,
+      resign: selfPlay ? !savingSelfPlay && canRemoveSelfPlayPosition() : !ui.resign.hidden,
       pgn: game.pgn,
       ply: game.view ?? game.moves.length,
       color: game.playerColor,
@@ -2528,12 +2544,14 @@
     game.selectedFrom = null;
     renderBoard();
   }
-  function renderBoard() {
+  function renderBoard({ flip = false, committedMove } = {}) {
     if (!game) return;
     const snapshot = game.history[game.view];
-    const position = game.analysis ?? snapshot?.position ?? game.position;
-    const orientation = selfPlay ? position.turn : game.playerColor;
-    const lastMove = game.analysis ? null : snapshot ? snapshot.lastMove : game.lastMove;
+    const source = game.analysis ?? snapshot?.position ?? game.position;
+    const orientation = selfPlay ? source.turn : game.playerColor;
+    const position = committedMove ? source.clone() : source;
+    if (committedMove) position.play(committedMove);
+    const lastMove = committedMove ? { from: committedMove.from, to: boardMoveDestination(source, committedMove, game.variant) } : game.analysis ? null : snapshot ? snapshot.lastMove : game.lastMove;
     const playableTurn = selfPlay ? !savingSelfPlay && canRemoveSelfPlayPosition() : canPlayBotPosition(position);
     const reserve = game.variant === "deploymentchess" ? Object.fromEntries(["white", "black"].map((color) => [color, DEPLOYMENT_ROLES.map((role) => ({
       role,
@@ -2547,13 +2565,6 @@
     if (document.documentElement.classList.contains("maia-native-board")) {
       const promotion = game.pendingChoice?.type === "promotion" ? game.pendingChoice : null;
       const playable = !promotion && (!!game.analysis || playableTurn);
-      const captures = selfPlay ? selfPlaySnapshot().captures : { white: [], black: [] };
-      if (!selfPlay) {
-        for (const role of ["pawn", "knight", "bishop", "rook", "queen"]) {
-          const difference = position.board.pieces("white", role).size() - position.board.pieces("black", role).size();
-          if (difference) captures[difference > 0 ? "white" : "black"].push(...Array(Math.abs(difference)).fill(role));
-        }
-      }
       const dests = /* @__PURE__ */ new Map();
       for (const move of playable && !game.dropRole ? getLegalMoves(position) : []) {
         const from = squareName(move.from);
@@ -2563,11 +2574,12 @@
       }
       window.parent.postMessage({
         type: "lfs-maia-board-state",
+        flip,
         fen: positionToFen(position).replace(/\[.*\]/, ""),
         orientation,
         turn: position.turn,
         check: position.isCheck(),
-        lastMove: lastMove && [squareName(lastMove.from), squareName(lastMove.to)],
+        lastMove: lastMove && [lastMove.from, lastMove.to].filter(Number.isInteger).map(squareName),
         color: playable ? position.turn : void 0,
         dests: [...dests],
         variant: game.variant,
@@ -2576,7 +2588,6 @@
         promotion: promotion?.labels,
         promotionPieces: promotion?.moves.map((move) => move.promotion),
         promotionSquare: promotion && squareName(promotion.moves[0].to),
-        captures,
         reserve,
         dropTargets: dropTargets.map(squareName)
       }, "https://lichess.org");
@@ -2782,7 +2793,7 @@
     renderBoard();
     publishTable();
   }
-  function showSelfPlayPosition({ gameId, nodeId }) {
+  function showSelfPlayPosition({ gameId, nodeId }, flip = false) {
     clearInterval(selfPlayTaskTimer);
     selfPlayTaskTimer = void 0;
     finishingSelfPlayTask = false;
@@ -2806,7 +2817,7 @@
     };
     renderSelfPlayStatus();
     renderMoves();
-    renderBoard();
+    renderBoard({ flip });
     publishTable();
   }
   function formatSelfPlayTaskTime(milliseconds) {
@@ -2912,9 +2923,9 @@
     selfPlayTaskTimer = window.setInterval(updateTimer, 40);
     updateTimer();
   }
-  function showSelfPlayActive(active) {
+  function showSelfPlayActive(active, flip = false) {
     if (active?.taskId) showSelfPlayTask(active);
-    else if (active) showSelfPlayPosition(active);
+    else if (active) showSelfPlayPosition(active, flip);
   }
   async function expireSelfPlayTask(taskId, startedAt) {
     if (finishingSelfPlayTask) return;
@@ -3041,29 +3052,31 @@
       return result;
     });
   }
-  async function saveSelfPlayMove(move) {
+  async function saveSelfPlayMove(move, resign = false) {
     if (!game || savingSelfPlay || !canRemoveSelfPlayPosition()) return;
     if (!move) clearPendingMoveChoice();
     const { nodeId } = selfPlaySnapshot();
     const { gameId, nodeId: scheduledNode } = selfPlayState.active;
     const { step } = selfPlayState;
     savingSelfPlay = true;
-    renderBoard();
     try {
+      renderBoard({ committedMove: move });
       const result = await updateSelfPlay((state) => {
         if (step !== state.step || gameId !== state.active?.gameId || scheduledNode !== state.active.nodeId) return null;
+        if (resign) return resignSelfPlayGame(state, gameId, nodeId, Date.now());
         return move ? playSelfPlayMove(state, gameId, nodeId, moveToUci(move), Date.now()) : removeSelfPlayPosition(state, gameId, nodeId, Date.now());
       });
       savingSelfPlay = false;
       const playedMove = typeof result === "string";
+      if (resign && result) notifyResultSound("loss");
       if (playedMove) {
         notifyParent("sound", { san: result });
         const outcome = selfPlayState.lastResult;
         if (outcome) notifyResultSound(outcome.winner ? "win" : "draw");
       }
       if (selfPlayState.active) {
-        showSelfPlayActive(selfPlayState.active);
-        if (!playedMove && result) ui.gameStatus.textContent += " \xB7 Stellung entfernt";
+        showSelfPlayActive(selfPlayState.active, playedMove);
+        if (!playedMove && !resign && result) ui.gameStatus.textContent += " \xB7 Stellung entfernt";
         else if (!result) ui.gameStatus.textContent += " \xB7 Spielstand aus anderem Tab \xFCbernommen";
         publishTable();
       } else {
@@ -3074,7 +3087,7 @@
       if (closeAfterSelfPlaySave) ui.close.click();
     } catch (error) {
       savingSelfPlay = false;
-      ui.gameStatus.textContent = `${move ? "Zug nicht gespeichert" : "Stellung nicht entfernt"}: ${error.message}`;
+      ui.gameStatus.textContent = `${resign ? "Aufgabe nicht gespeichert" : move ? "Zug nicht gespeichert" : "Stellung nicht entfernt"}: ${error.message}`;
       renderBoard();
       publishTable();
     } finally {

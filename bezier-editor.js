@@ -51,6 +51,9 @@
   function mount(container, initialValue, onChange, getDuration = () => 300, previewDistances = [1], getPieceAssetUrl = null) {
     if (!container) return { setValue() {} };
 
+    const bounded = container.hasAttribute?.("data-bounded-progress");
+    const lower = bounded ? 0 : minProgress;
+    const upper = bounded ? 100 : maxProgress;
     let curve = normalizeCurve(initialValue);
     let resetCurve = normalizeCurve(initialValue);
     let visibleProgress = progressRange(curve);
@@ -190,19 +193,20 @@
       const time = clamp((point.x - bounds.left) / (bounds.right - bounds.left), 0, 1);
       const progress = clamp(
         visibleProgress.max - ((point.y - bounds.top) / (bounds.bottom - bounds.top)) * (visibleProgress.max - visibleProgress.min),
-        minProgress,
-        maxProgress
+        lower,
+        upper
       );
       const curveValue = curveValueFromProgress(progress);
       if (draggedHandle === "out") {
-        curve = [time, curveValue, curve[2], curve[3]];
+        curve = [bounded ? Math.min(time, curve[2]) : time, curveValue, curve[2], curve[3]];
       } else {
-        curve = [curve[0], curve[1], time, curveValue];
+        curve = [curve[0], curve[1], bounded ? Math.max(time, curve[0]) : time, curveValue];
       }
       render();
     }
 
     function playPreview() {
+      if (bounded) return;
       const [time1, curveValue1, time2, curveValue2] = curve;
       const maxFieldDistance = Math.max(...previewDistances);
       const maxTravel = Math.max(0, preview.clientWidth - previewPieces[0].offsetWidth - (multiDistancePreview ? 32 : 8));
@@ -266,10 +270,10 @@
         if (event.key === "ArrowRight") index === 0 ? time1 += step / 100 : time2 += step / 100;
         if (event.key === "ArrowUp") index === 0 ? progress1 += step : progress2 += step;
         if (event.key === "ArrowDown") index === 0 ? progress1 -= step : progress2 -= step;
-        time1 = clamp(time1, 0, 1);
-        time2 = clamp(time2, 0, 1);
-        progress1 = clamp(progress1, minProgress, maxProgress);
-        progress2 = clamp(progress2, minProgress, maxProgress);
+        time1 = clamp(time1, 0, bounded && index === 0 ? time2 : 1);
+        time2 = clamp(time2, bounded ? time1 : 0, 1);
+        progress1 = clamp(progress1, lower, upper);
+        progress2 = clamp(progress2, lower, upper);
         curve = [time1, curveValueFromProgress(progress1), time2, curveValueFromProgress(progress2)];
         commit();
       });

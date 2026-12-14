@@ -338,7 +338,7 @@
       if (match) return logicalToScreen({ row: 8 - Number(match[2]), col: match[1].charCodeAt(0) - 97 }, blackOrientation);
     }
     if (animationState === "running") return getScreenSquare(element, board, boardRect);
-    const moveKey = (globalThis.LichessMoveAnimation?.getDestinationKey(element)
+    const moveKey = (element.cgKey ?? globalThis.LichessMoveAnimation?.getDestinationKey(element)
       ?? (element.classList.contains("anim") ? element.getAttribute("data-lfs-move-key") : null))?.toLowerCase();
     const match = /^([a-h])([1-8])$/.exec(moveKey ?? "");
     if (match) {
@@ -749,8 +749,15 @@
   }
 
   function getLastMoveSquares(board) {
-    const squares = [...board.querySelectorAll(":scope > square.last-move")]
-      .map(element => getScreenSquare(element, board)).filter(Boolean);
+    // Local Chessground squares carry their board keys even while the 3D projection is edge-on.
+    const squares = [...board.querySelectorAll(":scope > square.last-move")].map(element => {
+      const key = element.cgKey;
+      if (!key || !/^[a-h][1-8]$/.test(key)) return getScreenSquare(element, board);
+      const black = board.closest(".cg-wrap")?.classList.contains("orientation-black") ?? false;
+      return logicalToScreen({ row: 8 - Number(key[1]), col: key.charCodeAt(0) - 97 }, black);
+    }).filter(Boolean);
+    // A deployment drop only has a destination.
+    if (squares.length === 1 && board.closest?.(".lfs-maia-board-stack")) return squares;
     return squares.length === 2 ? squares : null;
   }
 
@@ -777,10 +784,9 @@
     const blackOrientation = board.closest(".cg-wrap")?.classList?.contains("orientation-black") ?? false;
     for (const element of board.querySelectorAll(":scope > piece")) {
       if (element.classList.contains("fading") || element.classList.contains("ghost")) continue;
-      const key = (globalThis.LichessMoveAnimation?.getDestinationKey(element)
+      const key = (element.cgKey ?? globalThis.LichessMoveAnimation?.getDestinationKey(element)
         ?? (element.classList.contains("anim") ? element.getAttribute("data-lfs-move-key") : null)
-        ?? element.dataset?.key
-        ?? element.cgKey)?.toLowerCase();
+        ?? element.dataset?.key)?.toLowerCase();
       const match = /^([a-h])([1-8])$/.exec(key ?? "");
       const square = match
         ? logicalToScreen({ row: 8 - Number(match[2]), col: match[1].charCodeAt(0) - 97 }, blackOrientation)
@@ -3893,7 +3899,7 @@
       && (board.closest(".is2d") || board.closest(".round__app .main-board"))
       ? getLastMoveSquares(board)
       : null;
-    const cells = squares ? getLastMoveOutlineCells(squares[0], squares[1]) : [];
+    const cells = squares?.length === 2 ? getLastMoveOutlineCells(squares[0], squares[1]) : squares ?? [];
     const selectedColor = settings?.moveDotsPlayerColor && squares ? getLastMoveColor(board, squares) : null;
     entry.lastMoveOutlineSvg = drawMoveOutline(board, entry.lastMoveOutlineSvg, cells, selectedColor, "last-move");
     if (entry.lastMoveOutlineSvg) globalThis.LichessBoardOverlay.place(board, entry.lastMoveOutlineSvg, "between-pieces");

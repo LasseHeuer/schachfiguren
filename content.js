@@ -39,7 +39,8 @@
     const saved = globalThis.sessionStorage?.getItem(storageKey);
     if (!saved) return null;
     const [width, height, boardWidth, boardHeight] = saved.split(",").map(Number);
-    if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) {
+    // Ignore collapsed Zen sizes saved while the board was edge-on.
+    if (Number.isFinite(width) && width >= 8 && Number.isFinite(height) && height >= 8) {
       return {
         width,
         height,
@@ -69,7 +70,8 @@
     const fullscreenWindow = isFullscreenWindow();
     if (zenRoundWasPending && !restoreZenRound) return;
     if (zenMode && Number(globalThis.sessionStorage?.getItem(zenRoundTransitionKey)) > Date.now() && !restoreZenRound) {
-      const board = findMainBoard()?.getBoundingClientRect();
+      const current = findMainBoard();
+      const board = !isFlippingBoard(current) && current?.getBoundingClientRect();
       if (board?.width && board.height) {
         globalThis.sessionStorage?.setItem(boardSizeCapStorageKey, `${board.width},${board.height},${board.width},${board.height}`);
         return;
@@ -291,7 +293,13 @@
     boardSizeCapWrappers.clear();
   }
 
+  function isFlippingBoard(board) {
+    return board?.closest?.("[data-lfs-self-play-flipping]");
+  }
+
   function syncBoardSizeCap(board = findMainBoard()) {
+    // The projected width approaches zero during a flip. Never feed it back into layout.
+    if (isFlippingBoard(board)) return;
     if (discardRestoredBoardSizeCap) {
       boardSizeCap = null;
       globalThis.sessionStorage?.removeItem(activeBoardSizeCapStorageKey);
@@ -697,6 +705,11 @@
     scheduleZenClockUpdate();
   }
 
+  document.addEventListener("lfs-self-play-flip-end", () => {
+    syncBoardLayout();
+    scheduleZenClockUpdate();
+  });
+
   document.addEventListener("lfs-self-play-zen-start", () => {
     syncBoardLayout();
     setZenMode(true);
@@ -829,10 +842,10 @@
   function centerZenBoard() {
     if (!zenBoard || !document.documentElement.hasAttribute("data-lfs-zen-mode")) return;
     if (restorePlaylistZenMode && !zenRestorePageLoaded) return;
+    const board = zenBoard.querySelector("cg-board");
+    if (!board || isFlippingBoard(board)) return;
     syncBoardAnchoredElements();
     syncZenSideElements();
-    const board = zenBoard.querySelector("cg-board");
-    if (!board) return;
     const boardRect = board.getBoundingClientRect();
     if (!boardRect.width || !boardRect.height) return;
     const offsetX = parseFloat(zenBoard.style.getPropertyValue("--lfs-zen-offset-x")) || 0;
@@ -897,6 +910,7 @@
   function syncBoardAnchoredElements() {
     const root = document.documentElement;
     const board = zenBoard?.querySelector("cg-board");
+    if (isFlippingBoard(board)) return;
     const choice = document.querySelector("#promotion-choice");
     const rect = board?.getBoundingClientRect();
     if (!rect?.width || !rect.height) {
@@ -1366,7 +1380,7 @@
   function syncZenSideElements() {
     if (!settings.enabled || !zenBoard || !document.documentElement.hasAttribute("data-lfs-zen-mode")) return;
     const board = zenBoard.querySelector("cg-board");
-    if (!board) return;
+    if (!board || isFlippingBoard(board)) return;
     const root = zenBoard.closest(".round__app, .analyse__board, .analyse, .bot-game, .puzzle, .study__main, .study, main") ?? zenBoard.parentElement;
     if (!root) return;
 
@@ -1458,6 +1472,7 @@
   function isHumanGame() {
     if (typeof document.querySelector !== "function" || typeof document.querySelectorAll !== "function") return false;
     if (document.querySelector(".lfs-maia-game-page[data-lfs-local-bot].round")) return false;
+    if (document.querySelector(".lfs-maia-game-page[data-lfs-self-play].round")) return false;
     if (document.querySelector(".bot-game, .bot-game__board")) return false;
     if (!document.querySelector(".round__app")) return false;
     // Beendete Spiele erlauben die Analyse wieder.

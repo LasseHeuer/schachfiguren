@@ -22,6 +22,7 @@
         <button class="tab" id="tab-fesselung" type="button" role="tab" aria-selected="false" aria-controls="panel-fesselung" data-tab="fesselung" tabindex="-1">Fesselung</button>
         <button class="tab" id="tab-hover" type="button" role="tab" aria-selected="false" aria-controls="panel-hover" data-tab="hover" tabindex="-1">Hover</button>
         <button class="tab" id="tab-effekte" type="button" role="tab" aria-selected="false" aria-controls="panel-effekte" data-tab="effekte" tabindex="-1">Effekte</button>
+        <button class="tab" id="tab-drehung" type="button" role="tab" aria-selected="false" aria-controls="panel-drehung" data-tab="drehung" tabindex="-1">Brettdrehung</button>
         <button class="tab" id="tab-mehr" type="button" role="tab" aria-selected="false" aria-controls="panel-mehr" data-tab="mehr" tabindex="-1">Mehr</button>
         <button class="tab" id="tab-zen" type="button" role="tab" aria-selected="false" aria-controls="panel-zen" data-tab="zen" tabindex="-1">Zen</button>
         <button class="tab" id="tab-sounds" type="button" role="tab" aria-selected="false" aria-controls="panel-sounds" data-tab="sounds" tabindex="-1">Sounds</button>
@@ -355,6 +356,49 @@
         <label class="switch-setting"><span>Umrandungen entfernen</span><input type="checkbox" data-setting="removeOutlines" role="switch"></label>
         <label class="switch-setting"><span>Runde Ecken entfernen</span><input type="checkbox" data-setting="removeRoundedCorners" role="switch"></label>
         <label class="switch-setting"><span>Animationen abschalten</span><input type="checkbox" data-setting="disableAnimations" role="switch"></label>
+      </section>
+
+      <section class="panel" id="panel-drehung" role="tabpanel" aria-labelledby="tab-drehung" data-panel="drehung" hidden>
+        <label class="switch-setting"><span><strong>Brettdrehung im Self Play</strong><small>Beim Wechsel zur n&auml;chsten Stellung</small></span><input type="checkbox" data-setting="boardFlipEnabled" role="switch"></label>
+        <div class="flip-stage">
+          <div class="flip-board" aria-hidden="true"></div>
+          <div class="flip-actions">
+            <strong>Vorschau</strong>
+            <span id="flip-note">Regler bewegen, um die Drehung zu testen.</span>
+            <button type="button" id="flip-play">Abspielen</button>
+            <button type="button" id="flip-reset" title="Nur die Brettdrehung zur&uuml;cksetzen">Standardwerte</button>
+          </div>
+        </div>
+        <div class="bounce-curve-tabs flip-tabs" role="group" aria-label="Brettdrehung einstellen">
+          <button type="button" class="bounce-curve-tab" data-flip-tab="turn" aria-pressed="true">Drehung</button>
+          <button type="button" class="bounce-curve-tab" data-flip-tab="wobble" aria-pressed="false">Nachwippen</button>
+          <button type="button" class="bounce-curve-tab" data-flip-tab="curve" aria-pressed="false">Kurve</button>
+        </div>
+        <div class="flip-sliders" data-flip-group="turn">
+          <label class="range-setting" title="Drehung einschlie&szlig;lich Nachwippen"><span>Gesamtdauer</span><output data-value-for="boardFlipDurationMs"></output><input type="range" min="150" max="1800" step="5" data-setting="boardFlipDurationMs"></label>
+          <label class="range-setting" title="St&auml;rke der r&auml;umlichen Wirkung"><span>Perspektive</span><output data-value-for="boardFlipPerspectivePercent"></output><input type="range" min="0" max="100" step="1" data-setting="boardFlipPerspectivePercent"></label>
+          <label class="range-setting" title="Neigung der Drehachse"><span>Seitliche Neigung</span><output data-value-for="boardFlipTiltDeg"></output><input type="range" min="0" max="10" step="0.1" data-setting="boardFlipTiltDeg"></label>
+          <label class="range-setting" title="Nach vorne oder hinten kippen"><span>Kippen</span><output data-value-for="boardFlipPitchDeg"></output><input type="range" min="-12" max="12" step="0.1" data-setting="boardFlipPitchDeg"></label>
+          <label class="range-setting" title="Verkleinerung beim Wechsel der Brettseite"><span>Verkleinerung</span><output data-value-for="boardFlipShrinkPercent"></output><input type="range" min="0" max="40" step="0.5" data-setting="boardFlipShrinkPercent"></label>
+          <label class="switch-setting"><span>Richtung umkehren</span><input type="checkbox" data-setting="boardFlipReverse" role="switch"></label>
+        </div>
+        <div class="flip-sliders" data-flip-group="wobble" hidden>
+          <label class="range-setting" title="Gesamtausschlag beim Nachwippen. 0 schaltet es aus."><span>St&auml;rke</span><output data-value-for="boardFlipWobblePercent"></output><input type="range" min="0" max="200" step="1" data-setting="boardFlipWobblePercent"></label>
+          <label class="range-setting" title="Anteil der Gesamtdauer f&uuml;r das Nachwippen"><span>Zeitanteil</span><output data-value-for="boardFlipSettlePercent"></output><input type="range" min="0" max="60" step="1" data-setting="boardFlipSettlePercent"></label>
+          <label class="range-setting" title="Anzahl der Richtungswechsel vor dem Stillstand"><span>Ausschl&auml;ge</span><output data-value-for="boardFlipSwings"></output><input type="range" min="1" max="6" step="1" data-setting="boardFlipSwings"></label>
+          <label class="range-setting" title="Abnahme der St&auml;rke pro Ausschlag"><span>D&auml;mpfung</span><output data-value-for="boardFlipDecayPercent"></output><input type="range" min="0" max="100" step="1" data-setting="boardFlipDecayPercent"></label>
+          <label class="range-setting" title="Seitliche Neigung beim ersten Ausschlag mit 100 % St&auml;rke"><span>Seitliches Wippen</span><output data-value-for="boardFlipRollDeg"></output><input type="range" min="0" max="5" step="0.05" data-setting="boardFlipRollDeg"></label>
+          <label class="range-setting" title="Vergr&ouml;&szlig;erung beim ersten Ausschlag mit 100 % St&auml;rke"><span>Zoomimpuls</span><output data-value-for="boardFlipPulsePercent"></output><input type="range" min="0" max="5" step="0.05" data-setting="boardFlipPulsePercent"></label>
+        </div>
+        <div class="flip-curve" data-flip-group="curve" hidden>
+          <div class="bezier-editor" data-bezier-editor="boardFlipCurve" data-bounded-progress></div>
+          <div class="flip-actions">
+            <strong>Ease-in / Ease-out</strong>
+            <span>Griffe ziehen oder mit Pfeiltasten bewegen.</span>
+            <button type="button" data-flip-linear>Linear</button>
+            <button type="button" data-bezier-reset>Standardkurve</button>
+          </div>
+        </div>
       </section>
 
       <section class="panel" id="panel-mehr" role="tabpanel" aria-labelledby="tab-mehr" data-panel="mehr" hidden>

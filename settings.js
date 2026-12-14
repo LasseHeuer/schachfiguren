@@ -151,6 +151,20 @@
     pieceBounceWiggleCurve: [0.19302565710885183, -14.182400356993378, 0.628528912862142, -88.51132028846204],
     moveAnimationLichessSpeed: false,
     moveAnimationDuration: 150,
+    boardFlipEnabled: true,
+    boardFlipDurationMs: 510,
+    boardFlipCurve: [.42, 0, .58, -90],
+    boardFlipReverse: false,
+    boardFlipPitchDeg: 0,
+    boardFlipSettlePercent: 24,
+    boardFlipSwings: 2,
+    boardFlipDecayPercent: 68,
+    boardFlipRollDeg: .65,
+    boardFlipPulsePercent: .6,
+    boardFlipWobblePercent: 100,
+    boardFlipTiltDeg: 1.6,
+    boardFlipShrinkPercent: 16,
+    boardFlipPerspectivePercent: 50,
     promotionPreviewIntervalMs: 500,
     movePreviewOriginOpacity: 0.1,
     movePreviewCorridorWidthPercent: 185,
@@ -392,6 +406,17 @@
     pieceBounceDuration: [200, 1500],
     pieceBounceWiggleDuration: [200, 1500],
     moveAnimationDuration: [0, 500],
+    boardFlipDurationMs: [150, 1800],
+    boardFlipPitchDeg: [-12, 12],
+    boardFlipSettlePercent: [0, 60],
+    boardFlipSwings: [1, 6],
+    boardFlipDecayPercent: [0, 100],
+    boardFlipRollDeg: [0, 5],
+    boardFlipPulsePercent: [0, 5],
+    boardFlipWobblePercent: [0, 200],
+    boardFlipTiltDeg: [0, 10],
+    boardFlipShrinkPercent: [0, 40],
+    boardFlipPerspectivePercent: [0, 100],
     promotionPreviewIntervalMs: [100, 2000],
     movePreviewOriginOpacity: [0, 1],
     movePreviewCorridorWidthPercent: [0, 200],
@@ -553,6 +578,21 @@
     result.threatLineGapPercent = Math.round(result.threatLineGapPercent);
     result.threatSquareCornerRadiusPercent = Math.round(result.threatSquareCornerRadiusPercent);
 
+    result.boardFlipSwings = Math.round(result.boardFlipSwings);
+    const flipCurve = values.boardFlipCurve;
+    if (Array.isArray(flipCurve) && flipCurve.length === 4 && flipCurve.every(Number.isFinite)) {
+      const first = Math.max(0, Math.min(1, flipCurve[0]));
+      result.boardFlipCurve = [
+        first, Math.max(-90, Math.min(0, flipCurve[1])),
+        Math.max(first, Math.min(1, flipCurve[2])), Math.max(-90, Math.min(0, flipCurve[3]))
+      ];
+    } else if (Number.isFinite(values.boardFlipEasePercent)) {
+      const strength = Math.max(0, Math.min(1, values.boardFlipEasePercent / 100));
+      const x = .25 + .25 * strength;
+      const y = Math.max(0, .25 * (1 - strength / .65));
+      result.boardFlipCurve = [x, -90 * y, 1 - x, -90 * (1 - y)];
+    } else result.boardFlipCurve = [...defaults.boardFlipCurve];
+    delete result.boardFlipEasePercent;
     result.pieceBounceTiming = Math.round(result.pieceBounceTiming / 10) * 10;
     result.pieceBounceDuration = Math.round(result.pieceBounceDuration / 10) * 10;
     result.pieceBounceWiggleDuration = Math.round(result.pieceBounceWiggleDuration / 10) * 10;
@@ -632,6 +672,8 @@
       "threatCenterOutlineEnabled",
       "threatCenterHatchExchangeFilterEnabled",
       "threatCenterHatchOnlySelectedCanCapture",
+      "boardFlipEnabled",
+      "boardFlipReverse",
       "moveAnimationLichessSpeed",
       "moveAnimationTimeDistance",
       "complexPawn",

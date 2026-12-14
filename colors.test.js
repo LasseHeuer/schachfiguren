@@ -134,6 +134,7 @@ test("fullscreen board size cap survives a content-script restart", () => {
     const attributes = new Set();
     const properties = new Map();
     const wrapper = {
+      closest: () => null,
       style: {
         setProperty: (key, value) => properties.set(key, value),
         getPropertyValue: key => properties.get(key) ?? "",
@@ -145,7 +146,8 @@ test("fullscreen board size cap survives a content-script restart", () => {
       hasAttribute: name => attributes.has(name)
     };
     const board = {
-      closest: selector => selector === ".cg-wrap" ? wrapper : null,
+      closest: selector => selector === ".cg-wrap" ||
+        (selector === "[data-lfs-self-play-flipping]" && attributes.has("data-lfs-self-play-flipping")) ? wrapper : null,
       getBoundingClientRect: () => ({ width: boardWidth, height: boardHeight })
     };
     return { board, wrapper, resize(size) { width = height = size; boardWidth = boardHeight = size * 0.75; } };
@@ -196,6 +198,7 @@ test("fullscreen board size cap survives a content-script restart", () => {
       return;
 ${marker}`), context);
     return {
+      documentElement,
       syncBoardSizeCap: context.boardCapTesting.syncBoardSizeCap,
       handleViewportChange: context.boardCapTesting.handleViewportChange,
       window,
@@ -257,6 +260,22 @@ ${marker}`), context);
   gamePage.handleViewportChange();
   assert.equal(game.wrapper.style.getPropertyValue("--lfs-board-size-cap-width"), "240px",
     "entering fullscreen again uses the latest smaller windowed board");
+
+  const local = createBoard(400, 400);
+  const localSession = createStorage();
+  const localPage = createPage(localSession, 700, local.board);
+  local.wrapper.closest = selector => selector === ".lfs-maia-board-stack" ? local.wrapper : null;
+  localPage.documentElement.setAttribute("data-lfs-zen-mode", "");
+  localPage.syncBoardSizeCap(local.board);
+  local.wrapper.setAttribute("data-lfs-self-play-flipping", "");
+  local.resize(0.25);
+  localPage.syncBoardSizeCap(local.board);
+  assert.equal(local.wrapper.style.getPropertyValue("--lfs-board-size-cap-width"), "400px");
+  assert.equal(localSession.getItem("lfsPuzzleBoardSizeCap"), "400,400,300,300");
+  local.wrapper.removeAttribute("data-lfs-self-play-flipping");
+  local.resize(360);
+  localPage.syncBoardSizeCap(local.board);
+  assert.equal(local.wrapper.style.getPropertyValue("--lfs-board-size-cap-width"), "360px");
 
   const legacySession = createStorage("600,600,450,450");
   const freshBoard = createBoard(320, 320);
@@ -1368,6 +1387,20 @@ test("move outlines keep rounded joins and share formatting with last-move previ
   context.testing.renderLastMoveOutline(roundBoard, roundEntry);
   assert.ok(roundEntry.lastMoveOutlineSvg.innerHTML.includes("M4 4L5 4"),
     "the running game's main board is eligible without an .is2d ancestor");
+  const rotatingBoard = {
+    closest: () => ({ classList: { contains: () => true } }),
+    querySelectorAll: () => [{ cgKey: "e2" }, { cgKey: "e4" }]
+  };
+  assert.deepEqual(Array.from(context.testing.getLastMoveSquares(rotatingBoard), cell => [cell.row, cell.col]),
+    [[1, 3], [3, 3]], "the incoming black orientation uses board keys even without measurable squares");
+  rotatingBoard.closest = () => ({ classList: { contains: () => false } });
+  assert.deepEqual(Array.from(context.testing.getLastMoveSquares(rotatingBoard), cell => [cell.row, cell.col]),
+    [[6, 4], [4, 4]]);
+  rotatingBoard.querySelectorAll = () => [{ cgKey: "c3" }];
+  assert.deepEqual(Array.from(context.testing.getLastMoveSquares(rotatingBoard), cell => [cell.row, cell.col]),
+    [[5, 2]], "a local drop highlights only its destination");
+  rotatingBoard.querySelectorAll = () => [];
+  assert.equal(context.testing.getLastMoveSquares(rotatingBoard), null);
   const boardWithStaleSquares = {
     querySelectorAll: () => [{ hidden: true }, { row: 6, col: 4 }, { row: 4, col: 4 }]
   };
@@ -4249,6 +4282,7 @@ test("analysis is unconditionally disabled in human games and its popup override
     document: {
       querySelector(selector) {
         if (selector === ".bot-game, .bot-game__board") return state.botGame ? {} : null;
+        if (selector === ".lfs-maia-game-page[data-lfs-self-play].round") return state.selfPlay ? {} : null;
         if (selector === ".round__app") return state.round ? {} : null;
         if (selector === ".rcontrols .rematch, .game__meta__result, .round__app .game-over") return state.finished ? {} : null;
         if (selector === ".round__app .resign, .round__app .abort, .round__app .act-confirm") return state.liveControls ? {} : null;
@@ -4262,6 +4296,9 @@ test("analysis is unconditionally disabled in human games and its popup override
   vm.runInContext(`${isHumanGame}\n${analysisGuard}\nglobalThis.isAnalysisAutoDisabled = isAnalysisAutoDisabled;`, context);
 
   assert.equal(context.isAnalysisAutoDisabled(), true, "the old false setting cannot enable analysis in a live human game");
+  state.selfPlay = true;
+  assert.equal(context.isAnalysisAutoDisabled(), false, "local Self Play can show a resignation flag without blocking previews");
+  state.selfPlay = false;
   state.finished = true;
   assert.equal(context.isAnalysisAutoDisabled(), false, "finished human games allow analysis again");
   state.finished = false;
@@ -4438,7 +4475,7 @@ ${marker}`);
       response.end(html);
       return;
     }
-    if (["/board-overlay.js", "/highlight-line-preview.js", "/colors.js", "/settings.js", "/king-movement-fields.js", "/threat-coding.js", "/board-hover-cursor.js"].includes(path)) {
+    if (["/dist/maia-board.js", "/board-overlay.js", "/highlight-line-preview.js", "/colors.js", "/settings.js", "/king-movement-fields.js", "/threat-coding.js", "/board-hover-cursor.js"].includes(path)) {
       response.setHeader("Content-Type", "text/javascript; charset=utf-8");
       response.end(readFileSync(join(root, path.slice(1))));
       return;
@@ -5459,6 +5496,93 @@ ${marker}`));
       assert.ok(restored.materialGap > 0 && restored.materialGap < 10);
       await send("Emulation.setDeviceMetricsOverride", { width: 512, height: 512, deviceScaleFactor: 1, mobile: false });
     });
+    await t.test("Self Play keeps the new Zen board visible when resizing mid-flip", async () => {
+      const result = await evaluate(`(async () => {
+        const { createBoard } = await import('/dist/maia-board.js');
+        const app = document.createElement('div');
+        app.className = 'round__app';
+        app.innerHTML = '<div class="lfs-maia-board-stack" style="width:400px"><div class="main-board" style="position:relative;aspect-ratio:1;width:100%"><div style="width:100%;height:100%;position:absolute"></div></div><div class="material material-bottom">+1</div></div>';
+        document.body.prepend(app);
+        const stack = app.firstChild;
+        const wrap = stack.firstChild.firstChild;
+        const style = document.createElement('style');
+        style.textContent = '.lfs-maia-board-stack :is(cg-container,cg-board){display:block;position:absolute;inset:0;width:100%;height:100%}';
+        app.append(style);
+        const board = createBoard(wrap, () => {}, () => {});
+        const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+        const start = { fen: '4k3/8/8/8/8/8/8/4K3', orientation: 'white', turn: 'white', dests: [] };
+        try {
+          board.update(start);
+          zenTesting.syncBoardLayout();
+          zenTesting.setZenMode(true);
+          zenTesting.syncBoardLayout();
+          await frame();
+          await frame();
+          let maxError = 0;
+          const sample = () => {
+            const rook = wrap.querySelector('piece.rook');
+            if (rook) {
+              const width = parseFloat(wrap.querySelector('cg-container').style.width);
+              const x = new DOMMatrix(rook.style.transform).e;
+              maxError = Math.max(maxError, Math.abs(x - width * 7 / 8));
+            }
+            if (stack.inert) requestAnimationFrame(sample);
+          };
+          const done = new Promise(resolve => wrap.addEventListener('lfs-self-play-flip-end', resolve, { once: true }));
+          board.update({ ...start, flip: true, fen: '4k3/8/8/8/8/8/8/R3K3', orientation: 'black', turn: 'black' }, () => {
+            requestAnimationFrame(sample);
+            // Simulate two layout passes as the incoming face turns toward the player.
+            requestAnimationFrame(() => {
+              stack.style.width = '392px';
+              requestAnimationFrame(() => { stack.style.width = '400px'; });
+            });
+          });
+          if (stack.inert) await Promise.race([done, new Promise(resolve => setTimeout(resolve, 2000))]);
+          await frame();
+          await frame();
+          const field = wrap.querySelector('cg-board');
+          const rect = field.getBoundingClientRect();
+          const rook = field.querySelector('piece.rook').getBoundingClientRect();
+
+          // An inset surface exposes changes between projected and resting geometry.
+          style.textContent += '.lfs-maia-board-stack cg-board{width:97%;height:97%}';
+          const transforms = () => [...wrap.querySelectorAll('cg-board > piece:not(.ghost)')]
+            .map(piece => [piece.cgKey, piece.style.transform]);
+          board.update({ ...start, flip: true, fen: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR' });
+          const animated = stack.inert;
+          let incoming;
+          if (animated) {
+            const deadline = performance.now() + 2000;
+            while (stack.inert && performance.now() < deadline) {
+              await frame();
+              if (stack.inert && wrap.classList.contains('orientation-white')) incoming = transforms();
+            }
+          }
+          await frame();
+          await frame();
+          const resting = transforms();
+          const size = wrap.querySelector('cg-board').getBoundingClientRect().width / 8;
+          const stableLanding = resting.length === 32 && !stack.inert &&
+            (!animated || JSON.stringify(incoming) === JSON.stringify(resting)) &&
+            resting.every(([key, transform]) => {
+              const point = new DOMMatrix(transform);
+              return Math.abs(point.e - (key.charCodeAt(0) - 97) * size) < .1 &&
+                Math.abs(point.f - (8 - Number(key[1])) * size) < .1;
+            });
+          return { stableLanding, width: rect.width, height: rect.height, visible: getComputedStyle(wrap.querySelector('cg-board')).visibility,
+            stable: maxError < 0.1, unlocked: !stack.inert, x: Math.round(rook.left - rect.left), y: Math.round(rook.top - rect.top) };
+        } finally {
+          board.destroy();
+          zenTesting.observeZenBoardSize(null, null);
+          zenTesting.setBoard(null);
+          document.documentElement.removeAttribute('data-lfs-zen-mode');
+          app.remove();
+          zenTesting.syncBoardSizeCap(null);
+        }
+      })()`);
+      assert.deepEqual(result, { stableLanding: true, width: 400, height: 400, visible: "visible", stable: true, unlocked: true, x: 350, y: 0 });
+    });
+
     await t.test("zen board stays centered while Lichess replaces its container", async () => {
       await send("Emulation.setDeviceMetricsOverride", { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
       const result = await evaluate(`(() => {

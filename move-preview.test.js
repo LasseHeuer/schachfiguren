@@ -462,6 +462,27 @@ test("right-click move preview stays visual and restores the live board", {
       await settle();
     });
 
+    await t.test("right and Alt previews show net material and restore the live rows", async () => {
+      await evaluate(`board.closest(".analyse__board").insertAdjacentHTML("beforeend",
+        '<div class="material material-top" hidden></div><div class="material material-bottom" hidden></div>')`);
+      try {
+        await drag("e2", "e4");
+        await drag("d7", "d5");
+        await drag("e4", "d5", false, true);
+        assert.equal(await evaluate("document.querySelector('.material-bottom score')?.textContent"), "+1");
+        assert.equal(await evaluate("document.querySelectorAll('.material-bottom mpiece.pawn').length"), 1);
+        await drag("d8", "d5");
+        assert.equal(await evaluate("document.querySelectorAll('.material mpiece, .material score').length"), 0);
+        await drag("d2", "d4");
+        await drag("d5", "d4");
+        assert.equal(await evaluate("document.querySelector('.material-top score')?.textContent"), "+1");
+        await evaluate("LichessMovePreview.restore()");
+        assert.equal(await evaluate("document.querySelectorAll('.material > *').length"), 0);
+      } finally {
+        await evaluate("LichessMovePreview.restore(); document.querySelectorAll('.material').forEach(row => row.remove())");
+      }
+    });
+
     await t.test("drag sequence, highlights, wheel and restore preserve the original board", async () => {
       await evaluate("(() => { const piece = document.querySelector('.main-board cg-board > piece.white.pawn[data-key=e2]'); piece.removeAttribute('data-key'); piece.style.left = '0%'; piece.style.top = '0%'; piece.style.transform = 'translate(400%, 600%)'; })()");
       await drag("e2", "e5");

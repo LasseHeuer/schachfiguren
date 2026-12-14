@@ -235,7 +235,52 @@
     }).join("/");
   }
 
+  const materialRoles = [
+    ["P", "pawn", 1], ["N", "knight", 3], ["B", "bishop", 3], ["R", "rook", 5], ["Q", "queen", 9]
+  ];
+
+  function materialDifference(fen) {
+    const counts = new Map();
+    for (const piece of fen.split(/[ \[]/, 1)[0]) {
+      const key = piece.toUpperCase();
+      counts.set(key, (counts.get(key) ?? 0) + (piece === key ? 1 : -1));
+    }
+    const result = { white: [], black: [], score: 0 };
+    for (const [key, role, value] of materialRoles) {
+      const count = counts.get(key) ?? 0;
+      if (!count) continue;
+      result[count > 0 ? "white" : "black"].push({ role, count: Math.abs(count) });
+      result.score += count * value;
+    }
+    return result;
+  }
+
+  function renderMaterial(top, bottom, fen, blackOrientation) {
+    const { white, black, score } = materialDifference(fen);
+    for (const [element, isWhite] of [[top, blackOrientation], [bottom, !blackOrientation]]) {
+      const fragment = document.createDocumentFragment();
+      for (const { role, count } of isWhite ? white : black) {
+        const group = document.createElement("div");
+        for (let index = 0; index < count; index++) {
+          const piece = document.createElement("mpiece");
+          piece.className = role;
+          group.append(piece);
+        }
+        fragment.append(group);
+      }
+      const advantage = isWhite ? score : -score;
+      if (advantage > 0) {
+        const label = document.createElement("score");
+        label.textContent = "+" + advantage;
+        fragment.append(label);
+      }
+      element.replaceChildren(fragment);
+    }
+  }
+
   globalThis.LichessMovePreviewBoard = {
+    materialDifference,
+    renderMaterial,
     parseFen,
     parseSquare,
     squareKey,

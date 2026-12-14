@@ -51,6 +51,54 @@
     localStorage.setItem(uiStateKey, JSON.stringify({ ...loadUiState(), ...patch }));
   }
 
+  let flipEditor;
+  let flipPreview;
+  let flipPreviewTimer;
+  const flipPanel = document.getElementById("panel-drehung");
+
+  async function refreshFlipPreview() {
+    clearTimeout(flipPreviewTimer);
+    flipPreview?.stop();
+    if (!flipPanel || flipPanel.hidden) return;
+    if (!flipPreview) {
+      const { createFlipPreview } = await import("./board-flip-preview.mjs");
+      flipPreview ??= createFlipPreview(flipPanel);
+    }
+    if (!flipPanel.hidden) flipPreview.show(currentSettings);
+  }
+
+  flipPanel?.querySelectorAll("[data-flip-tab]").forEach(button => {
+    button.addEventListener("click", () => {
+      for (const tab of flipPanel.querySelectorAll("[data-flip-tab]")) tab.setAttribute("aria-pressed", String(tab === button));
+      for (const group of flipPanel.querySelectorAll("[data-flip-group]")) group.hidden = group.dataset.flipGroup !== button.dataset.flipTab;
+    });
+  });
+  function saveFlipCurve(curve) {
+    currentSettings.boardFlipCurve = curve;
+    chrome.storage.local.set({ boardFlipCurve: curve }, () => { saveStatus.textContent = "Gespeichert"; });
+    refreshFlipPreview();
+  }
+  flipPanel?.querySelector("[data-flip-linear]")?.addEventListener("click", () => {
+    const linear = [.25, -22.5, .75, -67.5];
+    flipEditor.setValue(linear);
+    saveFlipCurve(linear);
+  });
+  flipPanel?.addEventListener("input", () => {
+    clearTimeout(flipPreviewTimer);
+    flipPreviewTimer = setTimeout(refreshFlipPreview, 140);
+  });
+  document.getElementById("flip-play")?.addEventListener("click", () => flipPreview?.play());
+  document.getElementById("flip-reset")?.addEventListener("click", () => {
+    const patch = { boardFlipCurve: globalThis.LichessSettings.defaults.boardFlipCurve };
+    for (const control of flipPanel.querySelectorAll("[data-setting]")) {
+      clearTimeout(rangeTimers.get(control));
+      const key = control.dataset.setting;
+      patch[key] = globalThis.LichessSettings.defaults[key];
+    }
+    showSettings({ ...currentSettings, ...patch });
+    chrome.storage.local.set(patch, () => { saveStatus.textContent = "Brettdrehung zurückgesetzt"; });
+  });
+
   function setTab(name, focus = false) {
     saveUiState({ tab: name });
     for (const tab of tabs) {
@@ -63,6 +111,7 @@
     for (const panel of document.querySelectorAll("[data-panel]")) {
       panel.hidden = panel.dataset.panel !== name;
     }
+    refreshFlipPreview();
   }
 
   // Duplicated sections (attack and defense) each have their own output element, so all of them are updated.
@@ -80,7 +129,9 @@
     if (control.dataset.setting.endsWith("Px")) return `${control.value} px`;
     if (control.dataset.setting === "boardCursorSpeedThresholdPxPerSecond") return `${control.value} px/s`;
     if (["wedgeOpacity", "movePreviewOriginOpacity"].includes(control.dataset.setting)) return `${Math.round(Number(control.value) * 100)}%`;
-    if (control.dataset.setting === "moveAnimationDuration") return `${control.value} ms`;
+    if (control.dataset.setting === "boardFlipSwings") return control.value;
+    if (control.dataset.setting.startsWith("boardFlip") && control.dataset.setting.endsWith("Deg")) return `${control.value}\u00b0`;
+    if (["boardFlipDurationMs", "moveAnimationDuration"].includes(control.dataset.setting)) return `${control.value} ms`;
     if (control.dataset.setting === "moveAnimationDistanceFactor") return `${Number(control.value).toFixed(2)}x`;
     if (control.dataset.setting === "zenClockBlinkFrequency") return `${Number(control.value).toFixed(1)} Hz`;
     if (control.dataset.setting === "threatCenterHatchSpeed") return `${Number(control.value).toFixed(2)} Felder/s`;
@@ -207,7 +258,9 @@
     updateThreatDisplayControls();
     updateDependentControls();
     bounceCurveEditor?.updatePreviewPieces();
+    flipEditor?.setValue(settings.boardFlipCurve, globalThis.LichessSettings.defaults.boardFlipCurve);
     boardCursorCurveEditor?.setValue(settings.boardCursorCurve, globalThis.LichessSettings.defaults.boardCursorCurve);
+    refreshFlipPreview();
   }
 
   function saveControl(control, color) {
@@ -663,6 +716,11 @@
     [1, 3, 7],
     previewPieceUrl
   );
+  flipEditor = globalThis.LichessBezierEditor.mount(
+    document.querySelector('[data-bezier-editor="boardFlipCurve"]'),
+    currentSettings.boardFlipCurve,
+    saveFlipCurve
+  );
   boardCursorCurveEditor = globalThis.LichessBezierEditor.mount(
     document.querySelector('[data-bezier-editor="boardCursorCurve"]'),
     currentSettings.boardCursorCurve,
@@ -774,7 +832,7 @@
     });
   }
 
-  const settingKeys = [...new Set([...Object.keys(globalThis.LichessSettings.defaults), soundFilesKey])];
+  const settingKeys = [...new Set([...Object.keys(globalThis.LichessSettings.defaults), "boardFlipEasePercent", soundFilesKey])];
   chrome.storage.local.get(settingKeys, values => {
     const settings = globalThis.LichessSettings.normalize(values);
     showSettings(settings);

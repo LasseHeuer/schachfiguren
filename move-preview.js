@@ -622,6 +622,28 @@
     return svg;
   }
 
+  function restoreMaterial(session) {
+    for (const { element, original, preview } of session.material ?? []) {
+      // A newer live board update takes precedence over the saved nodes.
+      if (element.childNodes.length === preview.length && preview.every((node, i) => element.childNodes[i] === node)) {
+        element.replaceChildren(...original);
+      }
+    }
+    session.material = null;
+  }
+
+  function previewMaterial(session, placement) {
+    const root = session.board.closest(".round__app, .analyse, .bot-game, .puzzle, .study__main, main") ?? session.board.closest(".analyse__board");
+    const rows = [...(root?.querySelectorAll(".material") ?? [])];
+    const top = rows.find(row => row.classList.contains("material-top")) ?? rows[0];
+    const bottom = rows.find(row => row !== top && row.classList.contains("material-bottom")) ?? rows.find(row => row !== top);
+    restoreMaterial(session);
+    if (!top || !bottom || [top, bottom].some(row => row.classList.contains("lfs-deployment-reserve"))) return;
+    session.material = [top, bottom].map(element => ({ element, original: [...element.childNodes] }));
+    boardLogic.renderMaterial(top, bottom, placement, session.blackOrientation);
+    for (const entry of session.material) entry.preview = [...entry.element.childNodes];
+  }
+
   function render(session) {
     if (active !== session || !session.board.isConnected || !session.wrapper.isConnected) return;
     const state = session.dragPreview?.state ?? session.states[session.index];
@@ -669,6 +691,7 @@
     for (const element of pieces.values()) element.remove();
     const baseKey = `${boardLogic.getPlacement(state)} ${state.turn}`;
     overlay.dataset.position = baseKey;
+    previewMaterial(session, baseKey);
     session.board.dataset.lfsMovePreviewActive = "";
     ensurePreviewMix(session);
     alignSessionLayers(session);
@@ -705,6 +728,7 @@
     cancelPromotion();
     if (!session) return;
     stopObservers();
+    restoreMaterial(session);
     session.overlay?.remove();
     session.mixOverlay?.remove();
     session.board.removeAttribute("data-lfs-move-preview-active");

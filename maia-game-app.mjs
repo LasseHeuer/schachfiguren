@@ -6,7 +6,7 @@ import { castlingSide } from "chessops/chess";
 import { makeSan } from "chessops/san";
 import { boardMoveDestination, createChess960Fen, DEFAULT_MAIA_STYLE, estimateMaiaElo, getLegalMoves, moveDestination, moveToUci, normalizeMaiaStyle, positionFromFen, positionToFen, squareName } from "./maia-chess.mjs";
 import { endgameGlyphForColor, endgameGlyphSvg } from "./maia-endgame-glyphs.mjs";
-import { SELF_PLAY_SETTINGS, addSelfPlayTask, editSelfPlayTask, finishSelfPlayTask, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, selfPlayContinuations, selfPlayGameCount, selfPlayLine, startSelfPlay } from "./self-play.mjs";
+import { SELF_PLAY_SETTINGS, addSelfPlayTask, editSelfPlayTask, finishSelfPlayTask, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, resignSelfPlayGame, selfPlayContinuations, selfPlayGameCount, selfPlayLine, startSelfPlay } from "./self-play.mjs";
 
 const STORAGE_KEY = "maiaLocalStrength";
 const BOT_LEVEL_KEY = "localBotUnlockedElo";
@@ -216,6 +216,7 @@ window.addEventListener("message", event => {
     else if (action === "close" && selfPlay) ui.close.click();
     else if (action === "remove-position" && selfPlay) void saveSelfPlayMove();
     else if (action === "variation" && selfPlay) showSelfPlayVariation(index);
+    else if (action === "resign" && selfPlay) void saveSelfPlayMove(null, true);
     else if (action === "resign") ui.resign.click();
     else if (action === "promotion" || action === "move") choosePendingMove(action, index);
     else if (action === "view" && Number.isInteger(index) && index >= 0 && index <= game.moves.length) {
@@ -264,7 +265,7 @@ window.addEventListener("message", event => {
     game.dropRole = null;
     game.selectedFrom = index(from);
     handleBoardSquare(index(to));
-    renderBoard();
+    if (!savingSelfPlay) renderBoard();
   }
 });
 
@@ -272,7 +273,7 @@ function publishTable() {
   if (!game || !document.documentElement.classList.contains("maia-native-board")) return;
   const choices = type => game.pendingChoice?.type === type ? game.pendingChoice.labels : [];
   window.parent.postMessage({ type: "lfs-maia-table", status: game.analysis ? "Lokale Analyse" : ui.gameStatus.textContent,
-    moves: game.moves.map(move => move.san), resign: !ui.resign.hidden, pgn: game.pgn,
+    moves: game.moves.map(move => move.san), resign: selfPlay ? !savingSelfPlay && canRemoveSelfPlayPosition() : !ui.resign.hidden, pgn: game.pgn,
     ply: game.view ?? game.moves.length, color: game.playerColor, endReason: game.endReason, names: game.names,
     analysis: !!game.analysis, undo: !selfPlay && !game.ended && game.moves.length > 0,
     choices: choices("move"), variations: selfPlay ? currentSelfPlayContinuations() : undefined,
@@ -444,12 +445,16 @@ function selectReserveRole(role) {
   renderBoard();
 }
 
-function renderBoard() {
+function renderBoard({ flip = false, committedMove } = {}) {
   if (!game) return;
   const snapshot = game.history[game.view];
-  const position = game.analysis ?? snapshot?.position ?? game.position;
-  const orientation = selfPlay ? position.turn : game.playerColor;
-  const lastMove = game.analysis ? null : snapshot ? snapshot.lastMove : game.lastMove;
+  const source = game.analysis ?? snapshot?.position ?? game.position;
+  const orientation = selfPlay ? source.turn : game.playerColor;
+  const position = committedMove ? source.clone() : source;
+  if (committedMove) position.play(committedMove);
+  const lastMove = committedMove
+    ? { from: committedMove.from, to: boardMoveDestination(source, committedMove, game.variant) }
+    : game.analysis ? null : snapshot ? snapshot.lastMove : game.lastMove;
   const playableTurn = selfPlay ? !savingSelfPlay && canRemoveSelfPlayPosition() : canPlayBotPosition(position);
   const reserve = game.variant === "deploymentchess" ? Object.fromEntries(["white", "black"].map(color =>
     [color, DEPLOYMENT_ROLES.map(role => ({ role, label: reserveNames[role], count: position.pockets[color][role],
@@ -462,13 +467,6 @@ function renderBoard() {
   if (document.documentElement.classList.contains("maia-native-board")) {
     const promotion = game.pendingChoice?.type === "promotion" ? game.pendingChoice : null;
     const playable = !promotion && (!!game.analysis || playableTurn);
-    const captures = selfPlay ? selfPlaySnapshot().captures : { white: [], black: [] };
-    if (!selfPlay) {
-      for (const role of ["pawn", "knight", "bishop", "rook", "queen"]) {
-        const difference = position.board.pieces("white", role).size() - position.board.pieces("black", role).size();
-        if (difference) captures[difference > 0 ? "white" : "black"].push(...Array(Math.abs(difference)).fill(role));
-      }
-    }
     const dests = new Map();
     for (const move of playable && !game.dropRole ? getLegalMoves(position) : []) {
       const from = squareName(move.from);
@@ -476,13 +474,13 @@ function renderBoard() {
       if (!dests.has(from)) dests.set(from, []);
       if (!dests.get(from).includes(to)) dests.get(from).push(to);
     }
-    window.parent.postMessage({ type: "lfs-maia-board-state", fen: positionToFen(position).replace(/\[.*\]/, ""),
+    window.parent.postMessage({ type: "lfs-maia-board-state", flip, fen: positionToFen(position).replace(/\[.*\]/, ""),
       orientation, turn: position.turn, check: position.isCheck(),
-      lastMove: lastMove && [squareName(lastMove.from), squareName(lastMove.to)],
+      lastMove: lastMove && [lastMove.from, lastMove.to].filter(Number.isInteger).map(squareName),
       color: playable ? position.turn : undefined, dests: [...dests], variant: game.variant, endgame,
       pendingPromotion: game.pendingChoice?.type === "promotion",
       promotion: promotion?.labels, promotionPieces: promotion?.moves.map(move => move.promotion),
-      promotionSquare: promotion && squareName(promotion.moves[0].to), captures, reserve, dropTargets: dropTargets.map(squareName) }, "https://lichess.org");
+      promotionSquare: promotion && squareName(promotion.moves[0].to), reserve, dropTargets: dropTargets.map(squareName) }, "https://lichess.org");
     return;
   }
   const reserveElement = document.querySelector("#self-play-reserve");
@@ -700,7 +698,7 @@ function viewMove(index) {
   publishTable();
 }
 
-function showSelfPlayPosition({ gameId, nodeId }) {
+function showSelfPlayPosition({ gameId, nodeId }, flip = false) {
   clearInterval(selfPlayTaskTimer);
   selfPlayTaskTimer = undefined;
   finishingSelfPlayTask = false;
@@ -716,7 +714,7 @@ function showSelfPlayPosition({ gameId, nodeId }) {
     dropRole: position.pockets?.[position.turn].king ? "king" : null };
   renderSelfPlayStatus();
   renderMoves();
-  renderBoard();
+  renderBoard({ flip });
   publishTable();
 }
 
@@ -828,9 +826,9 @@ function showSelfPlayTask({ taskId, startedAt }) {
   updateTimer();
 }
 
-function showSelfPlayActive(active) {
+function showSelfPlayActive(active, flip = false) {
   if (active?.taskId) showSelfPlayTask(active);
-  else if (active) showSelfPlayPosition(active);
+  else if (active) showSelfPlayPosition(active, flip);
 }
 
 async function expireSelfPlayTask(taskId, startedAt) {
@@ -967,30 +965,32 @@ async function updateSelfPlay(change) {
   });
 }
 
-async function saveSelfPlayMove(move) {
+async function saveSelfPlayMove(move, resign = false) {
   if (!game || savingSelfPlay || !canRemoveSelfPlayPosition()) return;
   if (!move) clearPendingMoveChoice();
   const { nodeId } = selfPlaySnapshot();
   const { gameId, nodeId: scheduledNode } = selfPlayState.active;
   const { step } = selfPlayState;
   savingSelfPlay = true;
-  renderBoard();
   try {
+    renderBoard({ committedMove: move });
     const result = await updateSelfPlay(state => {
       if (step !== state.step || gameId !== state.active?.gameId || scheduledNode !== state.active.nodeId) return null;
+      if (resign) return resignSelfPlayGame(state, gameId, nodeId, Date.now());
       return move ? playSelfPlayMove(state, gameId, nodeId, moveToUci(move), Date.now())
         : removeSelfPlayPosition(state, gameId, nodeId, Date.now());
     });
     savingSelfPlay = false;
     const playedMove = typeof result === "string";
+    if (resign && result) notifyResultSound("loss");
     if (playedMove) {
       notifyParent("sound", { san: result });
       const outcome = selfPlayState.lastResult;
       if (outcome) notifyResultSound(outcome.winner ? "win" : "draw");
     }
     if (selfPlayState.active) {
-      showSelfPlayActive(selfPlayState.active);
-      if (!playedMove && result) ui.gameStatus.textContent += " · Stellung entfernt";
+      showSelfPlayActive(selfPlayState.active, playedMove);
+      if (!playedMove && !resign && result) ui.gameStatus.textContent += " · Stellung entfernt";
       else if (!result) ui.gameStatus.textContent += " · Spielstand aus anderem Tab übernommen";
       publishTable();
     } else {
@@ -1001,7 +1001,7 @@ async function saveSelfPlayMove(move) {
     if (closeAfterSelfPlaySave) ui.close.click();
   } catch (error) {
     savingSelfPlay = false;
-    ui.gameStatus.textContent = `${move ? "Zug nicht gespeichert" : "Stellung nicht entfernt"}: ${error.message}`;
+    ui.gameStatus.textContent = `${resign ? "Aufgabe nicht gespeichert" : move ? "Zug nicht gespeichert" : "Stellung nicht entfernt"}: ${error.message}`;
     renderBoard();
     publishTable();
   } finally {
