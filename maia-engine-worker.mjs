@@ -1,3 +1,4 @@
+import { searchLc0 } from "./lc0-search.mjs";
 import { encodeLc0, lc0MoveIndex, lc0Orientation } from "./lc0-inference.mjs";
 import * as ort from "onnxruntime-web/all";
 import { chooseMaiaMove, getLegalMoves, moveToUci, positionFromFen, encodeMaiaBoard, moveDestination, movePolicyIndex } from "./maia-chess.mjs";
@@ -79,43 +80,34 @@ async function inferNova(fen, moves, position, elo, style, analyse) {
   return moveToUci(moves.find((_, index) => (target -= weights[index]) < 0) ?? moves.at(-1));
 }
 
-async function inferLc0(fenHistory, position, moves, analyse) {
+async function inferLc0(fenHistory, position, moves) {
   const seen = new Set();
-  const history = fenHistory.map(fen => {
+  const history = [];
+  for (const [index, fen] of fenHistory.entries()) {
     const key = fen.split(" ").slice(0, 4).join(" ");
     const repeated = seen.has(key);
     seen.add(key);
-    return { position: positionFromFen(fen), repeated };
-  });
+    if (index >= fenHistory.length - 8) history.push({ position: positionFromFen(fen), repeated });
+  }
   const orient = lc0Orientation(position, frc);
   const result = await session.run({
     [session.inputNames[0]]: new ort.Tensor("float32", encodeLc0(position, history, frc, orient), [1, 112, 8, 8]),
   });
   const policy = Object.entries(result).find(([name]) => name.toLowerCase().includes("policy"))?.[1]?.data;
-  if (analyse && policy?.length === 1858) {
+  if (policy?.length === 1858) {
     const wdl = result["/output/wdl"]?.data;
     return prediction(moves, moves.map(move => policy[lc0MoveIndex(move, position.turn === "black", orient)]),
       wdl ? wdl[0] - wdl[2] : result["/output/value"]?.data[0], wdl && Array.from(wdl));
   }
-  if (policy?.length !== 1858) throw new Error("Das Modell liefert keine g?ltigen Zugbewertungen.");
-  let selected;
-  let best = -Infinity;
-  for (const move of moves) {
-    const score = policy[lc0MoveIndex(move, position.turn === "black", orient)];
-    if (score > best) {
-      best = score;
-      selected = move;
-    }
-  }
-  if (!selected) throw new Error("Das Modell hat keinen legalen Zug gew?hlt.");
-  return moveToUci(selected);
+  throw new Error("Ung?ltige Lc0-Zugbewertungen");
 }
 
 function infer(positionFen, eloSelf, eloOppo, style, history, analyse = false) {
   const position = positionFromFen(positionFen);
   const moves = getLegalMoves(position);
   if (!moves.length) throw new Error("Für diese Stellung gibt es keinen legalen Zug.");
-  if (lc0) return inferLc0(history ?? [positionFen], position, moves, analyse);
+  if (lc0) return analyse ? inferLc0(history ?? [positionFen], position, moves)
+    : searchLc0(position, history ?? [positionFen], inferLc0);
   if (nova) return inferNova(positionFen, moves, position, eloSelf, style, analyse);
   const input = {
     tokens: new ort.Tensor("float32", encodeMaiaBoard(position), [1, 64, 12]),

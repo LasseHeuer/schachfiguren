@@ -1011,8 +1011,8 @@
         return SquareSet.empty();
     }
     const rookTo = rookCastlesTo(pos.turn, side);
-    const after = pos.board.occupied.toggle(ctx.king).toggle(rook).toggle(rookTo);
-    if (pos.kingAttackers(kingTo, opposite(pos.turn), after).nonEmpty())
+    const after2 = pos.board.occupied.toggle(ctx.king).toggle(rook).toggle(rookTo);
+    if (pos.kingAttackers(kingTo, opposite(pos.turn), after2).nonEmpty())
       return SquareSet.empty();
     return SquareSet.fromSquare(rook);
   };
@@ -1345,6 +1345,74 @@
       })));
     });
   };
+  var makePiece = (piece) => {
+    let r = roleToChar(piece.role);
+    if (piece.color === "white")
+      r = r.toUpperCase();
+    if (piece.promoted)
+      r += "~";
+    return r;
+  };
+  var makeBoardFen = (board) => {
+    let fen = "";
+    let empty = 0;
+    for (let rank = 7; rank >= 0; rank--) {
+      for (let file = 0; file < 8; file++) {
+        const square = file + rank * 8;
+        const piece = board.get(square);
+        if (!piece)
+          empty++;
+        else {
+          if (empty > 0) {
+            fen += empty;
+            empty = 0;
+          }
+          fen += makePiece(piece);
+        }
+        if (file === 7) {
+          if (empty > 0) {
+            fen += empty;
+            empty = 0;
+          }
+          if (rank !== 0)
+            fen += "/";
+        }
+      }
+    }
+    return fen;
+  };
+  var makePocket = (material) => ROLES.map((role) => roleToChar(role).repeat(material[role])).join("");
+  var makePockets = (pocket) => makePocket(pocket.white).toUpperCase() + makePocket(pocket.black);
+  var makeCastlingFen = (board, castlingRights) => {
+    let fen = "";
+    for (const color of COLORS) {
+      const backrank = SquareSet.backrank(color);
+      let king = board.kingOf(color);
+      if (defined(king) && !backrank.has(king))
+        king = void 0;
+      const candidates = board.pieces(color, "rook").intersect(backrank);
+      for (const rook of castlingRights.intersect(backrank).reversed()) {
+        if (rook === candidates.first() && defined(king) && rook < king) {
+          fen += color === "white" ? "Q" : "q";
+        } else if (rook === candidates.last() && defined(king) && king < rook) {
+          fen += color === "white" ? "K" : "k";
+        } else {
+          const file = FILE_NAMES[squareFile(rook)];
+          fen += color === "white" ? file.toUpperCase() : file;
+        }
+      }
+    }
+    return fen || "-";
+  };
+  var makeRemainingChecks = (checks) => `${checks.white}+${checks.black}`;
+  var makeFen = (setup, opts) => [
+    makeBoardFen(setup.board) + (setup.pockets ? `[${makePockets(setup.pockets)}]` : ""),
+    setup.turn[0],
+    makeCastlingFen(setup.board, setup.castlingRights),
+    defined(setup.epSquare) ? makeSquare(setup.epSquare) : "-",
+    ...setup.remainingChecks ? [makeRemainingChecks(setup.remainingChecks)] : [],
+    ...(opts === null || opts === void 0 ? void 0 : opts.epd) ? [] : [Math.max(0, Math.min(setup.halfmoves, 9999)), Math.max(1, Math.min(setup.fullmoves, 9999))]
+  ].join(" ");
 
   // maia-chess.mjs
   var PIECE_CHANNELS = { pawn: 0, knight: 1, bishop: 2, rook: 3, queen: 4, king: 5 };
@@ -1364,6 +1432,9 @@
     const position = Chess.fromSetup(parsed.value);
     if (position.isErr) throw position.error;
     return position.value;
+  }
+  function positionToFen(position) {
+    return makeFen(position.toSetup());
   }
   function getLegalMoves(position) {
     const legal = [];
@@ -1428,17 +1499,17 @@
     }
     return { attackedOpponentMaterial, exposedOwnMaterial, givesCheck: position.isCheck() };
   }
-  function styleAdjustment(before, after, captureValue, style) {
-    const pressureGain = Math.max(-1, Math.min(1, (after.attackedOpponentMaterial - before.attackedOpponentMaterial) / 9));
-    const exposureChange = (after.exposedOwnMaterial - before.exposedOwnMaterial) / 9;
+  function styleAdjustment(before, after2, captureValue, style) {
+    const pressureGain = Math.max(-1, Math.min(1, (after2.attackedOpponentMaterial - before.attackedOpponentMaterial) / 9));
+    const exposureChange = (after2.exposedOwnMaterial - before.exposedOwnMaterial) / 9;
     const safetyGain = Math.max(-1, Math.min(1, -exposureChange));
     const aggression = (style.aggression - 50) / 50;
     const defense = (style.defense - 50) / 50;
     const sacrifice = (style.sacrifice - 50) / 50;
     const exchanges = (style.exchanges - 50) / 50;
     const newExposure = Math.max(0, Math.min(1, exposureChange));
-    const initiative = Math.max(0, Math.min(1, pressureGain + (after.givesCheck ? 0.75 : 0)));
-    let adjustment = aggression * ((after.givesCheck ? 0.9 : 0) + pressureGain * 0.7);
+    const initiative = Math.max(0, Math.min(1, pressureGain + (after2.givesCheck ? 0.75 : 0)));
+    let adjustment = aggression * ((after2.givesCheck ? 0.9 : 0) + pressureGain * 0.7);
     adjustment += defense * safetyGain * 1.1;
     adjustment -= Math.max(0, -sacrifice) * newExposure * 1.1;
     adjustment += Math.max(0, sacrifice) * newExposure * initiative * 0.8;
@@ -1462,8 +1533,8 @@
       if (!usesTacticalScoring) return score + (settings.exchanges - 50) / 50 * Math.min(1, captureValue / 9) * 0.7;
       const afterPosition = position.clone();
       afterPosition.play(move);
-      const after = tacticalSummary(afterPosition, position.turn);
-      return score + styleAdjustment(before, after, captureValue, settings);
+      const after2 = tacticalSummary(afterPosition, position.turn);
+      return score + styleAdjustment(before, after2, captureValue, settings);
     });
     const max = Math.max(...scores);
     const temperature = 0.65 + settings.risk / 100 * 0.7;
@@ -1485,6 +1556,77 @@
   }
   function squareName(square) {
     return makeSquare(square);
+  }
+
+  // lc0-search.mjs
+  function after(position, move) {
+    const next = position.clone();
+    next.play(move);
+    return next;
+  }
+  function mates(position, move) {
+    const next = after(position, move);
+    return next.isCheck() && next.isCheckmate();
+  }
+  async function searchLc0(position, history, evaluate, budget = 2400) {
+    const deadline = performance.now() + budget;
+    const moves = getLegalMoves(position);
+    const mate = moves.find((move) => mates(position, move));
+    if (mate) return moveToUci(mate);
+    const safe = moves.filter((move) => {
+      const reply = after(position, move);
+      return !getLegalMoves(reply).some((answer) => mates(reply, answer));
+    });
+    const candidates = safe.length ? safe : moves;
+    if (candidates.length === 1) return moveToUci(candidates[0]);
+    let offset;
+    function relative(raw, board) {
+      const logOdds = Math.atanh(Math.max(-0.999999, Math.min(0.999999, raw)));
+      offset ??= Math.min(0, logOdds + 0.55);
+      return Math.tanh(logOdds - (board.turn === position.turn ? offset : -offset));
+    }
+    async function expand(board, path, legal) {
+      const { moves: policy2, value } = await evaluate(path, board, legal);
+      if (!Number.isFinite(value)) throw new Error("Ung\xFCltige Lc0-Stellungsbewertung");
+      const byUci = new Map(legal.map((move) => [moveToUci(move), move]));
+      const children = policy2.map(({ uci, probability }) => ({
+        move: byUci.get(uci),
+        prior: probability,
+        visits: 0,
+        total: 0
+      }));
+      return { children, value: relative(value, board), visits: 0 };
+    }
+    async function visit(node, board, path, forced) {
+      const exploration = 1.8 * Math.sqrt(++node.visits);
+      const score = (edge2) => (edge2.visits ? edge2.total / edge2.visits : node.value - 0.15) + exploration * edge2.prior / (1 + edge2.visits);
+      const edge = forced ?? node.children.reduce((a, b) => score(b) > score(a) ? b : a);
+      const next = after(board, edge.move);
+      const fen = positionToFen(next);
+      const key = fen.split(" ").slice(0, 4).join(" ");
+      const line = [...path, fen];
+      let value;
+      if (edge.child) value = -await visit(edge.child, next, line);
+      else if (next.isCheckmate()) value = 1;
+      else if (next.isEnd() || next.halfmoves >= 100 || path.filter((item) => item.startsWith(key + " ")).length >= 2) value = relative(0, board);
+      else {
+        edge.child = await expand(next, line, getLegalMoves(next));
+        value = -edge.child.value;
+      }
+      edge.visits++;
+      edge.total += value;
+      return value;
+    }
+    const root = await expand(position, history, candidates);
+    for (const edge of root.children.slice(0, 4)) {
+      await visit(root, position, history, edge);
+      if (edge.child) await visit(root, position, history, edge);
+    }
+    while (root.visits < 512 && (root.visits < 12 || performance.now() < deadline)) {
+      await visit(root, position, history);
+    }
+    const mean = (edge) => edge.total / edge.visits;
+    return moveToUci(root.children.reduce((a, b) => b.visits > a.visits || b.visits === a.visits && mean(b) > mean(a) ? b : a).move);
   }
 
   // lc0-inference.mjs
@@ -1520,13 +1662,13 @@
     const board = position.board;
     for (const pieces of [board.occupied, board[position.turn], board.king, board.queen, board.rook, board.knight, board.bishop]) {
       let before = 0n;
-      let after = 0n;
+      let after2 = 0n;
       for (const square of pieces) {
         const current = transform(square);
         before |= 1n << BigInt(current);
-        after |= 1n << BigInt(transpose(current));
+        after2 |= 1n << BigInt(transpose(current));
       }
-      if (before !== after) return before > after ? (square) => transpose(transform(square)) : transform;
+      if (before !== after2) return before > after2 ? (square) => transpose(transform(square)) : transform;
     }
     return transform;
   }
@@ -25175,20 +25317,21 @@ ${s}`, l = t.createShaderModule({ code: u, label: e.name });
     let target = Math.random() * weights.reduce((sum, weight) => sum + weight, 0);
     return moveToUci(moves.find((_, index) => (target -= weights[index]) < 0) ?? moves.at(-1));
   }
-  async function inferLc0(fenHistory, position, moves, analyse) {
+  async function inferLc0(fenHistory, position, moves) {
     const seen = /* @__PURE__ */ new Set();
-    const history = fenHistory.map((fen) => {
+    const history = [];
+    for (const [index, fen] of fenHistory.entries()) {
       const key = fen.split(" ").slice(0, 4).join(" ");
       const repeated = seen.has(key);
       seen.add(key);
-      return { position: positionFromFen(fen), repeated };
-    });
+      if (index >= fenHistory.length - 8) history.push({ position: positionFromFen(fen), repeated });
+    }
     const orient = lc0Orientation(position, frc);
     const result = await session.run({
       [session.inputNames[0]]: new St("float32", encodeLc0(position, history, frc, orient), [1, 112, 8, 8])
     });
     const policy2 = Object.entries(result).find(([name2]) => name2.toLowerCase().includes("policy"))?.[1]?.data;
-    if (analyse && policy2?.length === 1858) {
+    if (policy2?.length === 1858) {
       const wdl = result["/output/wdl"]?.data;
       return prediction(
         moves,
@@ -25197,24 +25340,13 @@ ${s}`, l = t.createShaderModule({ code: u, label: e.name });
         wdl && Array.from(wdl)
       );
     }
-    if (policy2?.length !== 1858) throw new Error("Das Modell liefert keine g?ltigen Zugbewertungen.");
-    let selected;
-    let best = -Infinity;
-    for (const move of moves) {
-      const score = policy2[lc0MoveIndex(move, position.turn === "black", orient)];
-      if (score > best) {
-        best = score;
-        selected = move;
-      }
-    }
-    if (!selected) throw new Error("Das Modell hat keinen legalen Zug gew?hlt.");
-    return moveToUci(selected);
+    throw new Error("Ung?ltige Lc0-Zugbewertungen");
   }
   function infer(positionFen, eloSelf, eloOppo, style, history, analyse = false) {
     const position = positionFromFen(positionFen);
     const moves = getLegalMoves(position);
     if (!moves.length) throw new Error("F\xFCr diese Stellung gibt es keinen legalen Zug.");
-    if (lc0) return inferLc0(history ?? [positionFen], position, moves, analyse);
+    if (lc0) return analyse ? inferLc0(history ?? [positionFen], position, moves) : searchLc0(position, history ?? [positionFen], inferLc0);
     if (nova) return inferNova(positionFen, moves, position, eloSelf, style, analyse);
     const input = {
       tokens: new St("float32", encodeMaiaBoard(position), [1, 64, 12]),

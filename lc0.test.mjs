@@ -3,6 +3,37 @@ import assert from "node:assert/strict";
 import { applyFigureOdds } from "./lc0-game.mjs";
 import { createChess960Fen, getLegalMoves, positionFromFen } from "./maia-chess.mjs";
 import { encodeLc0, lc0MoveIndex } from "./lc0-inference.mjs";
+import { searchLc0 } from "./lc0-search.mjs";
+import { moveToUci } from "./maia-chess.mjs";
+
+test("a better defence beats the policy favourite near a saturated loss", async () => {
+  const fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR w KQkq - 0 1";
+  const board = positionFromFen(fen);
+  const pick = await searchLc0(board, [fen], async (path, position, moves) => {
+    const root = path.length === 1;
+    const improves = !root && positionFromFen(path[1]).board.getRole(27) === "pawn";
+    const value = root ? -0.999 : improves ? -0.99 : -0.9999;
+    return {
+      value: position.turn === "white" ? value : -value,
+      moves: moves.map(moveToUci).map(uci => ({
+        uci, probability: root ? ({ e2e4: 0.7, d2d4: 0.3 }[uci] ?? 0) : 1 / moves.length,
+      })).sort((a, b) => b.probability - a.probability),
+    };
+  }, 0);
+  assert.equal(pick, "d2d4");
+});
+
+test("Odds takes mate and rejects g4 allowing Qh4 mate", async () => {
+  const fen = "rnbqkbnr/pppp1ppp/8/4p3/8/5P2/PPPPP1PP/RNBQKBNR w KQkq - 0 2";
+  const board = positionFromFen(fen);
+  const pick = await searchLc0(board, [fen], async (path, position, moves) => {
+    if (path.length === 1) assert(!moves.some(m => moveToUci(m) === "g2g4"));
+    return { value: 0, moves: moves.map(m => ({ uci: moveToUci(m), probability: 1 / moves.length })) };
+  }, 0);
+  assert.notEqual(pick, "g2g4");
+  board.play(getLegalMoves(board).find(m => moveToUci(m) === "g2g4"));
+  assert.equal(await searchLc0(board, [], assert.fail), "d8h4");
+});
 
 test("figure odds remove only the bot pieces and clear rights for missing rooks", () => {
   const { fen } = createChess960Fen(0);
