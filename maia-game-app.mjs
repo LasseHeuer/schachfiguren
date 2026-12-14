@@ -475,6 +475,11 @@ function renderBoard({ flip = false, committedMove } = {}) {
       if (!dests.get(from).includes(to)) dests.get(from).push(to);
     }
     window.parent.postMessage({ type: "lfs-maia-board-state", flip, fen: positionToFen(position).replace(/\[.*\]/, ""),
+      replay: selfPlay && flip ? game.history.slice(-11, -1).map(entry => ({
+        fen: positionToFen(entry.position).replace(/\[.*\]/, ""),
+        lastMove: entry.lastMove && [entry.lastMove.from, entry.lastMove.to].filter(Number.isInteger).map(squareName),
+        check: entry.position.isCheck(), turn: entry.position.turn
+      })) : undefined,
       orientation, turn: position.turn, check: position.isCheck(),
       lastMove: lastMove && [lastMove.from, lastMove.to].filter(Number.isInteger).map(squareName),
       color: playable ? position.turn : undefined, dests: [...dests], variant: game.variant, endgame,

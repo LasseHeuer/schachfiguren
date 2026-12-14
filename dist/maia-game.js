@@ -2576,6 +2576,12 @@
         type: "lfs-maia-board-state",
         flip,
         fen: positionToFen(position).replace(/\[.*\]/, ""),
+        replay: selfPlay && flip ? game.history.slice(-11, -1).map((entry) => ({
+          fen: positionToFen(entry.position).replace(/\[.*\]/, ""),
+          lastMove: entry.lastMove && [entry.lastMove.from, entry.lastMove.to].filter(Number.isInteger).map(squareName),
+          check: entry.position.isCheck(),
+          turn: entry.position.turn
+        })) : void 0,
         orientation,
         turn: position.turn,
         check: position.isCheck(),

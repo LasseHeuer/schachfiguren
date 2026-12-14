@@ -108,7 +108,7 @@ export function animateBoardFlip(face, settings, swap, finish, colors = null) {
     const previous = animation;
     try {
       // Chessground may replace the face when the orientation changes.
-      const next = swap();
+      const next = swap(incoming.duration);
       // The replacement container can be painted before its animation clock
       // starts. Apply the edge-on first frame immediately to avoid a full-size flash.
       animation = next.animate(incoming.frames, { duration: incoming.duration, fill: "both" });

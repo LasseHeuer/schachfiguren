@@ -376,6 +376,8 @@
           <button type="button" class="bounce-curve-tab" data-flip-tab="wobble-curve" aria-pressed="false">Nachwippkurve</button>
         </div>
         <div class="flip-sliders" data-flip-group="turn">
+          <label class="range-setting" title="Letzte Halbzüge der nächsten Partie. 0 deaktiviert die Wiedergabe."><span>Letzte Halbzüge</span><output data-value-for="boardFlipReplayMoves"></output><input type="range" min="0" max="10" step="1" data-setting="boardFlipReplayMoves"></label>
+          <label class="range-setting" title="Zusätzliche Wiedergabezeit nach der Brettdrehung"><span>Nachlauf</span><output data-value-for="boardFlipReplayMs"></output><input type="range" min="0" max="3000" step="50" data-setting="boardFlipReplayMs"></label>
           <label class="range-setting" title="Drehung einschlie&szlig;lich Nachwippen"><span>Gesamtdauer</span><output data-value-for="boardFlipDurationMs"></output><input type="range" min="150" max="1800" step="5" data-setting="boardFlipDurationMs"></label>
           <label class="range-setting" title="St&auml;rke der r&auml;umlichen Wirkung"><span>Perspektive</span><output data-value-for="boardFlipPerspectivePercent"></output><input type="range" min="0" max="100" step="1" data-setting="boardFlipPerspectivePercent"></label>
           <label class="range-setting" title="Neigung der Drehachse"><span>Seitliche Neigung</span><output data-value-for="boardFlipTiltDeg"></output><input type="range" min="0" max="10" step="0.1" data-setting="boardFlipTiltDeg"></label>

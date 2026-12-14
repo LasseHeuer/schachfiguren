@@ -5496,6 +5496,31 @@ ${marker}`));
       assert.ok(restored.materialGap > 0 && restored.materialGap < 10);
       await send("Emulation.setDeviceMetricsOverride", { width: 512, height: 512, deviceScaleFactor: 1, mobile: false });
     });
+    await t.test("Self Play replays the selected history during and after rotation", async () => {
+      const result = await evaluate(`(async () => {
+        const { createBoard } = await import('/dist/maia-board.js');
+        const wrap = document.createElement('div');
+        wrap.style.cssText = 'position:relative;width:400px;height:400px';
+        document.body.append(wrap);
+        const board = createBoard(wrap, () => {}, () => {});
+        try {
+          const base = { orientation:'white', turn:'white', dests:[], fen:'4k3/8/8/8/8/8/4P3/4K3' };
+          board.update(base);
+          const seen = new Set();
+          board.update({ ...base, flip:true, fen:'5k2/8/8/8/4P3/8/8/4K3',
+            replay:[base, {...base, turn:'black', fen:'4k3/8/8/8/4P3/8/8/4K3'}] },
+            undefined, LichessSettings.normalize({boardFlipReplayMoves:2, boardFlipReplayMs:500,disableAnimations:false}));
+          const limit = performance.now() + 3000;
+          while (wrap.inert && performance.now() < limit) {
+            await new Promise(resolve => requestAnimationFrame(resolve));
+            const moving = wrap.querySelector('piece.anim');
+            if (moving) seen.add(moving.cgKey);
+          }
+          return [seen.has('e4'),seen.has('f8'),wrap.inert,wrap.querySelector('piece.black.king')?.cgKey];
+        } finally { board.destroy(); wrap.remove(); }
+      })()`);
+      assert.deepEqual(result, [true,true,false,'f8']);
+    });
     await t.test("Self Play keeps the new Zen board visible when resizing mid-flip", async () => {
       const result = await evaluate(`(async () => {
         const { createBoard } = await import('/dist/maia-board.js');

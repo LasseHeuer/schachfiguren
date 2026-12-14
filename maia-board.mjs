@@ -51,12 +51,14 @@ export function createBoard(element, onMove, onSelect) {
       drawable: { autoShapes: endgameShapes(state.fen, state.endgame) } };
     if (!state.pendingPromotion) update.fen = state.fen;
     // Unrelated games must never interpolate individual pieces across the board.
-    if (state.flip) {
+    const instant = state.flip || state.instant;
+    const animationEnabled = board.state.animation.enabled;
+    if (instant) {
       board.state.animation.current = undefined;
       update.animation = { enabled: false };
     }
     board.set(update);
-    if (state.flip) board.state.animation.enabled = true;
+    if (instant) board.state.animation.enabled = animationEnabled;
     onPosition?.(state);
   }
 
@@ -69,16 +71,30 @@ export function createBoard(element, onMove, onSelect) {
         return;
       }
       stack.inert = true;
+      element.setAttribute("data-lfs-self-play-flipping", "");
+      useFlatBounds();
+      // Finish any piece movement before rotating the whole playing surface.
+      board.state.animation.current = undefined;
+      board.state.dom.redrawNow();
       let cancel;
       cancel = animateBoardFlip(face, settings, () => {
         // The swap may update this Chessground, which normally cancels a flip.
         stopFlip = null;
         const next = swap();
+        // An orientation change can replace the Chessground DOM and its bounds.
+        // Redraw the new position with untransformed dimensions before it opens.
+        restoreBounds();
+        useFlatBounds();
+        if (next === board.state.dom.elements.container) board.state.dom.redrawNow();
         stopFlip = cancel;
         return next;
       }, () => {
         stopFlip = null;
         stack.inert = false;
+        element.removeAttribute("data-lfs-self-play-flipping");
+        restoreBounds?.();
+        restoreBounds = null;
+        element.dispatchEvent(new Event("lfs-self-play-flip-end", { bubbles: true }));
       });
       stopFlip = cancel;
     },
@@ -94,13 +110,55 @@ export function createBoard(element, onMove, onSelect) {
       useFlatBounds();
       const previousTurn = board.state.turnColor;
       const turnColor = turn => `var(--lfs-${turn === "black" ? "black" : "white"}-piece-color)`;
-      stopFlip = animateBoardFlip(board.state.dom.elements.container, settings, () => {
+      const history = settings.boardFlipReplayMoves && state.replay?.slice(-settings.boardFlipReplayMoves);
+      let replayFrame, replaying = false, landed = false;
+      function completeReplay() {
+        cancelAnimationFrame(replayFrame);
+        replaying = false;
+        apply(state);
+        board.state.dom.redrawNow();
+        if (landed) finishFlip();
+      }
+      function replay(duration) {
+        replaying = true;
+        const count = history.length;
+        // Longer first and last moves give the sequence a gentle start and stop.
+        const boundary = i => duration * (i / count + .25 * Math.sin(2 * Math.PI * i / count) / (2 * Math.PI));
+        let start, index = 0;
+        function tick(now) {
+          start ??= now;
+          const elapsed = now - start;
+          if (elapsed >= duration) return completeReplay();
+          if (index < count && elapsed >= boundary(index)) {
+            while (index + 1 < count && elapsed >= boundary(index + 1)) index++;
+            const next = history[++index] ?? state;
+            // Chessground eases each move in and out, including captures and castling.
+            board.set({ fen: next.fen, turnColor: next.turn, check: next.check, lastMove: next.lastMove });
+            const animation = board.state.animation.current;
+            if (animation) animation.frequency = 1 / Math.max(1, boundary(index) - elapsed);
+          }
+          replayFrame = requestAnimationFrame(tick);
+        }
+        replayFrame = requestAnimationFrame(tick);
+      }
+      const stopRotation = animateBoardFlip(board.state.dom.elements.container, settings, incomingMs => {
         restoreBounds();
-        apply(state, onPosition);
+        if (history?.length) {
+          apply({ ...state, ...history[0], color: null, dests: [], endgame: null });
+          onPosition?.(state);
+        } else apply(state, onPosition);
         useFlatBounds();
         board.state.dom.redrawNow();
+        if (history?.length) replay(incomingMs + settings.boardFlipReplayMs);
         return board.state.dom.elements.container;
-      }, finishFlip, settings.selfPlayTurnOutline ? { from: turnColor(previousTurn), to: turnColor(state.turn) } : null);
+      }, () => {
+        landed = true;
+        if (!replaying) finishFlip();
+      }, settings.selfPlayTurnOutline ? { from: turnColor(previousTurn), to: turnColor(state.turn) } : null);
+      stopFlip = () => {
+        if (!landed) stopRotation();
+        if (replaying) completeReplay();
+      };
     },
     cancelFlip,
     destroy() {

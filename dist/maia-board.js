@@ -2057,7 +2057,7 @@ function animateBoardFlip(face, settings, swap, finish, colors2 = null) {
   animation.onfinish = () => {
     const previous = animation;
     try {
-      const next = swap();
+      const next = swap(incoming.duration);
       animation = next.animate(incoming.frames, { duration: incoming.duration, fill: "both" });
       previous.cancel();
       animation.onfinish = cancel3;
@@ -2115,12 +2115,14 @@ function createBoard(element, onMove, onSelect) {
       drawable: { autoShapes: endgameShapes(state.fen, state.endgame) }
     };
     if (!state.pendingPromotion) update.fen = state.fen;
-    if (state.flip) {
+    const instant = state.flip || state.instant;
+    const animationEnabled = board.state.animation.enabled;
+    if (instant) {
       board.state.animation.current = void 0;
       update.animation = { enabled: false };
     }
     board.set(update);
-    if (state.flip) board.state.animation.enabled = true;
+    if (instant) board.state.animation.enabled = animationEnabled;
     onPosition?.(state);
   }
   return {
@@ -2132,15 +2134,26 @@ function createBoard(element, onMove, onSelect) {
         return;
       }
       stack.inert = true;
+      element.setAttribute("data-lfs-self-play-flipping", "");
+      useFlatBounds();
+      board.state.animation.current = void 0;
+      board.state.dom.redrawNow();
       let cancel3;
       cancel3 = animateBoardFlip(face, settings, () => {
         stopFlip = null;
         const next = swap();
+        restoreBounds();
+        useFlatBounds();
+        if (next === board.state.dom.elements.container) board.state.dom.redrawNow();
         stopFlip = cancel3;
         return next;
       }, () => {
         stopFlip = null;
         stack.inert = false;
+        element.removeAttribute("data-lfs-self-play-flipping");
+        restoreBounds?.();
+        restoreBounds = null;
+        element.dispatchEvent(new Event("lfs-self-play-flip-end", { bubbles: true }));
       });
       stopFlip = cancel3;
     },
@@ -2155,13 +2168,53 @@ function createBoard(element, onMove, onSelect) {
       useFlatBounds();
       const previousTurn = board.state.turnColor;
       const turnColor = (turn) => `var(--lfs-${turn === "black" ? "black" : "white"}-piece-color)`;
-      stopFlip = animateBoardFlip(board.state.dom.elements.container, settings, () => {
+      const history = settings.boardFlipReplayMoves && state.replay?.slice(-settings.boardFlipReplayMoves);
+      let replayFrame, replaying = false, landed = false;
+      function completeReplay() {
+        cancelAnimationFrame(replayFrame);
+        replaying = false;
+        apply(state);
+        board.state.dom.redrawNow();
+        if (landed) finishFlip();
+      }
+      function replay(duration) {
+        replaying = true;
+        const count = history.length;
+        const boundary = (i) => duration * (i / count + 0.25 * Math.sin(2 * Math.PI * i / count) / (2 * Math.PI));
+        let start4, index = 0;
+        function tick(now) {
+          start4 ??= now;
+          const elapsed = now - start4;
+          if (elapsed >= duration) return completeReplay();
+          if (index < count && elapsed >= boundary(index)) {
+            while (index + 1 < count && elapsed >= boundary(index + 1)) index++;
+            const next = history[++index] ?? state;
+            board.set({ fen: next.fen, turnColor: next.turn, check: next.check, lastMove: next.lastMove });
+            const animation = board.state.animation.current;
+            if (animation) animation.frequency = 1 / Math.max(1, boundary(index) - elapsed);
+          }
+          replayFrame = requestAnimationFrame(tick);
+        }
+        replayFrame = requestAnimationFrame(tick);
+      }
+      const stopRotation = animateBoardFlip(board.state.dom.elements.container, settings, (incomingMs) => {
         restoreBounds();
-        apply(state, onPosition);
+        if (history?.length) {
+          apply({ ...state, ...history[0], color: null, dests: [], endgame: null });
+          onPosition?.(state);
+        } else apply(state, onPosition);
         useFlatBounds();
         board.state.dom.redrawNow();
+        if (history?.length) replay(incomingMs + settings.boardFlipReplayMs);
         return board.state.dom.elements.container;
-      }, finishFlip, settings.selfPlayTurnOutline ? { from: turnColor(previousTurn), to: turnColor(state.turn) } : null);
+      }, () => {
+        landed = true;
+        if (!replaying) finishFlip();
+      }, settings.selfPlayTurnOutline ? { from: turnColor(previousTurn), to: turnColor(state.turn) } : null);
+      stopFlip = () => {
+        if (!landed) stopRotation();
+        if (replaying) completeReplay();
+      };
     },
     cancelFlip,
     destroy() {

@@ -131,9 +131,9 @@
     if (control.dataset.setting.endsWith("Px")) return `${control.value} px`;
     if (control.dataset.setting === "boardCursorSpeedThresholdPxPerSecond") return `${control.value} px/s`;
     if (["wedgeOpacity", "movePreviewOriginOpacity"].includes(control.dataset.setting)) return `${Math.round(Number(control.value) * 100)}%`;
-    if (control.dataset.setting === "boardFlipSwings") return control.value;
+    if (["boardFlipSwings", "boardFlipReplayMoves"].includes(control.dataset.setting)) return control.value;
     if (control.dataset.setting.startsWith("boardFlip") && control.dataset.setting.endsWith("Deg")) return `${control.value}\u00b0`;
-    if (["boardFlipDurationMs", "moveAnimationDuration"].includes(control.dataset.setting)) return `${control.value} ms`;
+    if (["boardFlipDurationMs", "boardFlipReplayMs", "moveAnimationDuration"].includes(control.dataset.setting)) return `${control.value} ms`;
     if (control.dataset.setting === "moveAnimationDistanceFactor") return `${Number(control.value).toFixed(2)}x`;
     if (control.dataset.setting === "zenClockBlinkFrequency") return `${Number(control.value).toFixed(1)} Hz`;
     if (control.dataset.setting === "threatCenterHatchSpeed") return `${Number(control.value).toFixed(2)} Felder/s`;

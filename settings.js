@@ -153,6 +153,8 @@
     moveAnimationDuration: 150,
     boardFlipEnabled: true,
     boardFlipDurationMs: 510,
+    boardFlipReplayMoves: 3,
+    boardFlipReplayMs: 600,
     boardFlipCurve: [.42, 0, .58, -90],
     boardFlipWobbleCurve: [.42, 0, .58, -90],
     boardFlipReverse: false,
@@ -408,6 +410,8 @@
     pieceBounceWiggleDuration: [200, 1500],
     moveAnimationDuration: [0, 500],
     boardFlipDurationMs: [150, 1800],
+    boardFlipReplayMoves: [0, 10],
+    boardFlipReplayMs: [0, 3000],
     boardFlipPitchDeg: [-12, 12],
     boardFlipSettlePercent: [0, 60],
     boardFlipSwings: [1, 6],
@@ -580,6 +584,7 @@
     result.threatSquareCornerRadiusPercent = Math.round(result.threatSquareCornerRadiusPercent);
 
     result.boardFlipSwings = Math.round(result.boardFlipSwings);
+    result.boardFlipReplayMoves = Math.round(result.boardFlipReplayMoves);
     const flipCurve = values.boardFlipCurve;
     if (Array.isArray(flipCurve) && flipCurve.length === 4 && flipCurve.every(Number.isFinite)) {
       const first = Math.max(0, Math.min(1, flipCurve[0]));

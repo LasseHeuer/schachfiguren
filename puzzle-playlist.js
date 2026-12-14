@@ -48,7 +48,7 @@
     if (maiaTaskBoard) {
       maiaBoard?.update({
         fen: "8/8/8/8/8/8/8/8", orientation: "white", turn: "white",
-        check: false, lastMove: [], color: null, dests: []
+        check: false, lastMove: [], color: null, dests: [], instant: true
       });
       if (maiaPromotionMenu) maiaPromotionMenu.hidden = true;
     }
