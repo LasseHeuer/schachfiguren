@@ -2040,7 +2040,7 @@ function boardFlipFrames(settings, width) {
     incoming: { duration: duration - away, frames: incoming }
   };
 }
-function animateBoardFlip(face, settings, swap, finish, colors2 = null) {
+function animateBoardFlip(face, settings, swap, finish, colors2 = null, fade = false) {
   const { outgoing, incoming } = boardFlipFrames(settings, face.offsetWidth);
   if (colors2 && colors2.from !== colors2.to) {
     const total = outgoing.duration + incoming.duration;
@@ -2048,7 +2048,7 @@ function animateBoardFlip(face, settings, swap, finish, colors2 = null) {
     for (const frame of outgoing.frames) frame.color = colorAt(frame.offset * outgoing.duration);
     for (const frame of incoming.frames) frame.color = colorAt(outgoing.duration + frame.offset * incoming.duration);
   }
-  let animation = face.animate(outgoing.frames, { duration: outgoing.duration, fill: "forwards" });
+  let animation = fade ? face.animate([{ opacity: 1 }, { opacity: 0 }], { delay: 500, duration: settings.boardFlipEndFadeMs ?? 700, easing: "ease-in-out", fill: "both" }) : face.animate(outgoing.frames, { duration: outgoing.duration, fill: "forwards" });
   function cancel3() {
     animation.onfinish = null;
     animation.cancel();
@@ -2126,7 +2126,7 @@ function createBoard(element, onMove, onSelect) {
     onPosition?.(state);
   }
   return {
-    transitionTo(swap, settings = globalThis.LichessSettings.defaults) {
+    transitionTo(swap, settings = globalThis.LichessSettings.defaults, fade = false) {
       cancelFlip();
       const face = board.state.dom.elements.container;
       if (!settings.boardFlipEnabled || settings.disableAnimations || document.hidden || !face.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -2154,7 +2154,7 @@ function createBoard(element, onMove, onSelect) {
         restoreBounds?.();
         restoreBounds = null;
         element.dispatchEvent(new Event("lfs-self-play-flip-end", { bubbles: true }));
-      });
+      }, null, fade);
       stopFlip = cancel3;
     },
     update(state, onPosition, settings = globalThis.LichessSettings.defaults) {
@@ -2180,7 +2180,8 @@ function createBoard(element, onMove, onSelect) {
       function replay(duration) {
         replaying = true;
         const count = history.length;
-        const boundary = (i) => duration * (i / count + 0.25 * Math.sin(2 * Math.PI * i / count) / (2 * Math.PI));
+        const falloff = (settings.boardFlipReplayFalloffPercent ?? 100) / 100;
+        const boundary = (i) => duration * (i + falloff * i * (i - 1) / (2 * Math.max(1, count - 1))) / (count * (1 + (count > 1 ? falloff / 2 : 0)));
         let start4, index = 0;
         function tick(now) {
           start4 ??= now;
@@ -2210,7 +2211,7 @@ function createBoard(element, onMove, onSelect) {
       }, () => {
         landed = true;
         if (!replaying) finishFlip();
-      }, settings.selfPlayTurnOutline ? { from: turnColor(previousTurn), to: turnColor(state.turn) } : null);
+      }, settings.selfPlayTurnOutline ? { from: turnColor(previousTurn), to: turnColor(state.turn) } : null, state.finishedTransition === true);
       stopFlip = () => {
         if (!landed) stopRotation();
         if (replaying) completeReplay();

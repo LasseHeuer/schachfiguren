@@ -63,7 +63,7 @@ export function createBoard(element, onMove, onSelect) {
   }
 
   return {
-    transitionTo(swap, settings = globalThis.LichessSettings.defaults) {
+    transitionTo(swap, settings = globalThis.LichessSettings.defaults, fade = false) {
       cancelFlip();
       const face = board.state.dom.elements.container;
       if (!settings.boardFlipEnabled || settings.disableAnimations || document.hidden || !face.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -95,7 +95,7 @@ export function createBoard(element, onMove, onSelect) {
         restoreBounds?.();
         restoreBounds = null;
         element.dispatchEvent(new Event("lfs-self-play-flip-end", { bubbles: true }));
-      });
+      }, null, fade);
       stopFlip = cancel;
     },
     update(state, onPosition, settings = globalThis.LichessSettings.defaults) {
@@ -122,8 +122,10 @@ export function createBoard(element, onMove, onSelect) {
       function replay(duration) {
         replaying = true;
         const count = history.length;
-        // Longer first and last moves give the sequence a gentle start and stop.
-        const boundary = i => duration * (i / count + .25 * Math.sin(2 * Math.PI * i / count) / (2 * Math.PI));
+        // Later moves receive progressively more time, within the same total duration.
+        const falloff = (settings.boardFlipReplayFalloffPercent ?? 100) / 100;
+        const boundary = i => duration * (i + falloff * i * (i - 1) / (2 * Math.max(1, count - 1))) /
+          (count * (1 + (count > 1 ? falloff / 2 : 0)));
         let start, index = 0;
         function tick(now) {
           start ??= now;
@@ -154,7 +156,7 @@ export function createBoard(element, onMove, onSelect) {
       }, () => {
         landed = true;
         if (!replaying) finishFlip();
-      }, settings.selfPlayTurnOutline ? { from: turnColor(previousTurn), to: turnColor(state.turn) } : null);
+      }, settings.selfPlayTurnOutline ? { from: turnColor(previousTurn), to: turnColor(state.turn) } : null, state.finishedTransition === true);
       stopFlip = () => {
         if (!landed) stopRotation();
         if (replaying) completeReplay();

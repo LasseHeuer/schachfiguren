@@ -445,7 +445,7 @@ function selectReserveRole(role) {
   renderBoard();
 }
 
-function renderBoard({ flip = false, committedMove } = {}) {
+function renderBoard({ flip = false, committedMove, finishedTransition = false } = {}) {
   if (!game) return;
   const snapshot = game.history[game.view];
   const source = game.analysis ?? snapshot?.position ?? game.position;
@@ -474,7 +474,7 @@ function renderBoard({ flip = false, committedMove } = {}) {
       if (!dests.has(from)) dests.set(from, []);
       if (!dests.get(from).includes(to)) dests.get(from).push(to);
     }
-    window.parent.postMessage({ type: "lfs-maia-board-state", flip, fen: positionToFen(position).replace(/\[.*\]/, ""),
+    window.parent.postMessage({ type: "lfs-maia-board-state", flip, finishedTransition, fen: positionToFen(position).replace(/\[.*\]/, ""),
       replay: selfPlay && flip ? game.history.slice(-11, -1).map(entry => ({
         fen: positionToFen(entry.position).replace(/\[.*\]/, ""),
         lastMove: entry.lastMove && [entry.lastMove.from, entry.lastMove.to].filter(Number.isInteger).map(squareName),
@@ -703,7 +703,7 @@ function viewMove(index) {
   publishTable();
 }
 
-function showSelfPlayPosition({ gameId, nodeId }, flip = false) {
+function showSelfPlayPosition({ gameId, nodeId }, flip = false, finishedTransition = false) {
   clearInterval(selfPlayTaskTimer);
   selfPlayTaskTimer = undefined;
   finishingSelfPlayTask = false;
@@ -719,7 +719,7 @@ function showSelfPlayPosition({ gameId, nodeId }, flip = false) {
     dropRole: position.pockets?.[position.turn].king ? "king" : null };
   renderSelfPlayStatus();
   renderMoves();
-  renderBoard({ flip });
+  renderBoard({ flip, finishedTransition });
   publishTable();
 }
 
@@ -787,7 +787,7 @@ function refreshSelfPlaySessionClock() {
   update();
 }
 
-function showSelfPlayTask({ taskId, startedAt }, flip = false) {
+function showSelfPlayTask({ taskId, startedAt }, flip = false, finishedTransition = false) {
   const task = selfPlayState.tasks[taskId - 1];
   if (!task) return;
   renderSelfPlayTaskCount();
@@ -809,7 +809,7 @@ function showSelfPlayTask({ taskId, startedAt }, flip = false) {
       board.firstElementChild.append(cell);
     }
   }
-  notifyParent("task-state", { active: true, showBoard: task.showBoard === true, flip });
+  notifyParent("task-state", { active: true, showBoard: task.showBoard === true, flip, finishedTransition });
 
   const outline = document.querySelector("#self-play-task-outline");
   const time = document.querySelector("#self-play-task-remaining");
@@ -831,9 +831,9 @@ function showSelfPlayTask({ taskId, startedAt }, flip = false) {
   updateTimer();
 }
 
-function showSelfPlayActive(active, flip = false) {
-  if (active?.taskId) showSelfPlayTask(active, flip || !!game);
-  else if (active) showSelfPlayPosition(active, flip);
+function showSelfPlayActive(active, flip = false, finishedTransition = false) {
+  if (active?.taskId) showSelfPlayTask(active, flip || !!game, finishedTransition);
+  else if (active) showSelfPlayPosition(active, flip, finishedTransition);
 }
 
 async function expireSelfPlayTask(taskId, startedAt) {
@@ -994,7 +994,8 @@ async function saveSelfPlayMove(move, resign = false) {
       if (outcome) notifyResultSound(outcome.winner ? "win" : "draw");
     }
     if (selfPlayState.active) {
-      showSelfPlayActive(selfPlayState.active, playedMove);
+      const finishedTransition = !!result && (resign || (playedMove && selfPlayState.lastResult?.gameId === gameId));
+      showSelfPlayActive(selfPlayState.active, playedMove || finishedTransition, finishedTransition);
       if (!playedMove && !resign && result) ui.gameStatus.textContent += " · Stellung entfernt";
       else if (!result) ui.gameStatus.textContent += " · Spielstand aus anderem Tab übernommen";
       publishTable();

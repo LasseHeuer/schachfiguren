@@ -1069,7 +1069,7 @@
         return showBoard ? maiaPage.querySelector(".lfs-maia-board-stack cg-container") : maiaFrame;
       };
       if (hidden && event.data.flip && !maiaTaskActive && maiaBoard && maiaPage) {
-        maiaBoard.transitionTo(swap, flipSettings);
+        maiaBoard.transitionTo(swap, flipSettings, event.data.finishedTransition === true);
       } else {
         maiaBoard?.cancelFlip();
         swap();

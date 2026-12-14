@@ -2544,7 +2544,7 @@
     game.selectedFrom = null;
     renderBoard();
   }
-  function renderBoard({ flip = false, committedMove } = {}) {
+  function renderBoard({ flip = false, committedMove, finishedTransition = false } = {}) {
     if (!game) return;
     const snapshot = game.history[game.view];
     const source = game.analysis ?? snapshot?.position ?? game.position;
@@ -2575,6 +2575,7 @@
       window.parent.postMessage({
         type: "lfs-maia-board-state",
         flip,
+        finishedTransition,
         fen: positionToFen(position).replace(/\[.*\]/, ""),
         replay: selfPlay && flip ? game.history.slice(-11, -1).map((entry) => ({
           fen: positionToFen(entry.position).replace(/\[.*\]/, ""),
@@ -2799,7 +2800,7 @@
     renderBoard();
     publishTable();
   }
-  function showSelfPlayPosition({ gameId, nodeId }, flip = false) {
+  function showSelfPlayPosition({ gameId, nodeId }, flip = false, finishedTransition = false) {
     clearInterval(selfPlayTaskTimer);
     selfPlayTaskTimer = void 0;
     finishingSelfPlayTask = false;
@@ -2823,7 +2824,7 @@
     };
     renderSelfPlayStatus();
     renderMoves();
-    renderBoard({ flip });
+    renderBoard({ flip, finishedTransition });
     publishTable();
   }
   function formatSelfPlayTaskTime(milliseconds) {
@@ -2887,7 +2888,7 @@
     selfPlaySessionTimerInterval = window.setInterval(update, 250);
     update();
   }
-  function showSelfPlayTask({ taskId, startedAt }, flip = false) {
+  function showSelfPlayTask({ taskId, startedAt }, flip = false, finishedTransition = false) {
     const task = selfPlayState.tasks[taskId - 1];
     if (!task) return;
     renderSelfPlayTaskCount();
@@ -2909,7 +2910,7 @@
         board.firstElementChild.append(cell);
       }
     }
-    notifyParent("task-state", { active: true, showBoard: task.showBoard === true, flip });
+    notifyParent("task-state", { active: true, showBoard: task.showBoard === true, flip, finishedTransition });
     const outline = document.querySelector("#self-play-task-outline");
     const time = document.querySelector("#self-play-task-remaining");
     const editor = document.querySelector("#self-play-task-editor");
@@ -2929,9 +2930,9 @@
     selfPlayTaskTimer = window.setInterval(updateTimer, 40);
     updateTimer();
   }
-  function showSelfPlayActive(active, flip = false) {
-    if (active?.taskId) showSelfPlayTask(active, flip || !!game);
-    else if (active) showSelfPlayPosition(active, flip);
+  function showSelfPlayActive(active, flip = false, finishedTransition = false) {
+    if (active?.taskId) showSelfPlayTask(active, flip || !!game, finishedTransition);
+    else if (active) showSelfPlayPosition(active, flip, finishedTransition);
   }
   async function expireSelfPlayTask(taskId, startedAt) {
     if (finishingSelfPlayTask) return;
@@ -3081,7 +3082,8 @@
         if (outcome) notifyResultSound(outcome.winner ? "win" : "draw");
       }
       if (selfPlayState.active) {
-        showSelfPlayActive(selfPlayState.active, playedMove);
+        const finishedTransition = !!result && (resign || playedMove && selfPlayState.lastResult?.gameId === gameId);
+        showSelfPlayActive(selfPlayState.active, playedMove || finishedTransition, finishedTransition);
         if (!playedMove && !resign && result) ui.gameStatus.textContent += " \xB7 Stellung entfernt";
         else if (!result) ui.gameStatus.textContent += " \xB7 Spielstand aus anderem Tab \xFCbernommen";
         publishTable();
