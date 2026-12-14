@@ -3555,6 +3555,22 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode] body > .lfs-self-play-zen-remov
   z-index: 1;
 }
 .lfs-maia-board-stack[hidden] { display: none; }
+html:not([data-lfs-disabled]) .lfs-self-play-turn-outline {
+  position: absolute;
+  display: block;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 20;
+}
+html:not([data-lfs-disabled]) .lfs-self-play-turn-outline path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--lfs-self-play-outline-thickness, 3px);
+  stroke-linecap: butt;
+  stroke-linejoin: miter;
+}
+html[data-lfs-disabled] .lfs-self-play-turn-outline,
+.lfs-maia-game-page[data-lfs-maia-task] .lfs-self-play-turn-outline { display: none; }
 .lfs-maia-task-active > .rcontrols { display: block !important; }
 .lfs-maia-task-active .rcontrols button:not(.lfs-self-play-add-task),
 .lfs-maia-task-active .rcontrols select { display: none !important; }

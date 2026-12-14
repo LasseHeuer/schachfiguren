@@ -86,3 +86,16 @@ test("the separate wobble curve changes the path and ends at rest", () => {
   assert.equal(first.at(-1).transform, boardFlipFrames(defaults, 500).outgoing.frames[0].transform);
   assert.deepEqual(normalize({ boardFlipWobbleCurve: [2, 20, -1, -200] }).boardFlipWobbleCurve, [1, 0, 1, -90]);
 });
+
+test("turn color blends continuously across the face swap", () => {
+  const face = () => ({ offsetWidth: 400, animate(frames) {
+    this.frames = frames;
+    return this.animation = { cancel() {} };
+  } });
+  const first = face(), second = face();
+  animateBoardFlip(first, defaults, () => second, () => {}, { from: "red", to: "blue" });
+  first.animation.onfinish();
+  assert.equal(first.frames.at(-1).color, second.frames[0].color);
+  assert.match(first.frames[0].color, /red 100%/);
+  assert.match(second.frames.at(-1).color, /red 0%/);
+});

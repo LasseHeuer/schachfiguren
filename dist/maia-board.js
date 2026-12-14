@@ -2040,8 +2040,14 @@ function boardFlipFrames(settings, width) {
     incoming: { duration: duration - away, frames: incoming }
   };
 }
-function animateBoardFlip(face, settings, swap, finish) {
+function animateBoardFlip(face, settings, swap, finish, colors2 = null) {
   const { outgoing, incoming } = boardFlipFrames(settings, face.offsetWidth);
+  if (colors2 && colors2.from !== colors2.to) {
+    const total = outgoing.duration + incoming.duration;
+    const colorAt = (time) => `color-mix(in oklab, ${colors2.from} ${100 * (1 - time / total)}%, ${colors2.to})`;
+    for (const frame of outgoing.frames) frame.color = colorAt(frame.offset * outgoing.duration);
+    for (const frame of incoming.frames) frame.color = colorAt(outgoing.duration + frame.offset * incoming.duration);
+  }
   let animation = face.animate(outgoing.frames, { duration: outgoing.duration, fill: "forwards" });
   function cancel3() {
     animation.onfinish = null;
@@ -2147,13 +2153,15 @@ function createBoard(element, onMove, onSelect) {
       stack.inert = true;
       element.setAttribute("data-lfs-self-play-flipping", "");
       useFlatBounds();
+      const previousTurn = board.state.turnColor;
+      const turnColor = (turn) => `var(--lfs-${turn === "black" ? "black" : "white"}-piece-color)`;
       stopFlip = animateBoardFlip(board.state.dom.elements.container, settings, () => {
         restoreBounds();
         apply(state, onPosition);
         useFlatBounds();
         board.state.dom.redrawNow();
         return board.state.dom.elements.container;
-      }, finishFlip);
+      }, finishFlip, settings.selfPlayTurnOutline ? { from: turnColor(previousTurn), to: turnColor(state.turn) } : null);
     },
     cancelFlip,
     destroy() {

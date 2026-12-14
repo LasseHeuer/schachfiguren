@@ -1222,8 +1222,8 @@
     return zenClockColorForSide("bottom");
   }
 
-  function positionZenPuzzleOutline(boardRect) {
-    if (!zenPuzzleOutline || zenPuzzleOutline.hidden) return;
+  function positionZenPuzzleOutline(boardRect, outline = zenPuzzleOutline, outlinePath = zenPuzzleOutlinePath) {
+    if (!outline || outline.hidden) return;
     const scale = Number.parseFloat(document.documentElement.style.getPropertyValue("--lfs-board-ui-scale")) || 1;
     const margin = settings.zenClockMarginPx * scale;
     const thickness = Number.parseFloat(zenClockOverlay.style.getPropertyValue("--lfs-zen-clock-line-thickness"));
@@ -1236,11 +1236,11 @@
     const barBottom = Math.floor((boardRect.top + boardRect.height + margin - overlap) * pixelRatio) / pixelRatio + thickness;
     const width = barRight - barLeft;
     const height = barBottom - barTop;
-    zenPuzzleOutline.style.left = `${barLeft}px`;
-    zenPuzzleOutline.style.top = `${barTop}px`;
-    zenPuzzleOutline.style.width = `${width}px`;
-    zenPuzzleOutline.style.height = `${height}px`;
-    zenPuzzleOutline.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    outline.style.left = `${barLeft}px`;
+    outline.style.top = `${barTop}px`;
+    outline.style.width = `${width}px`;
+    outline.style.height = `${height}px`;
+    outline.setAttribute("viewBox", `0 0 ${width} ${height}`);
     const shapePercent = settings.boardFieldShape === "round" ? settings.boardRoundPercent : settings.boardBevelPercent;
     const corner = settings.boardBevelEnabled ? boardRect.width * shapePercent / 1600 : 0;
     const rounded = corner > 0 && settings.boardFieldShape === "round";
@@ -1254,7 +1254,30 @@
       : rounded
         ? `M ${left + radius} ${top} H ${right - radius} A ${radius} ${radius} 0 0 1 ${right} ${top + radius} V ${bottom - radius} A ${radius} ${radius} 0 0 1 ${right - radius} ${bottom} H ${left + radius} A ${radius} ${radius} 0 0 1 ${left} ${bottom - radius} V ${top + radius} A ${radius} ${radius} 0 0 1 ${left + radius} ${top} Z`
         : `M ${left + radius} ${top} L ${right - radius} ${top} L ${right} ${top + radius} L ${right} ${bottom - radius} L ${right - radius} ${bottom} L ${left + radius} ${bottom} L ${left} ${bottom - radius} L ${left} ${top + radius} Z`;
-    if (zenPuzzleOutlinePath.getAttribute("d") !== path) zenPuzzleOutlinePath.setAttribute("d", path);
+    if (outlinePath.getAttribute("d") !== path) outlinePath.setAttribute("d", path);
+  }
+
+  function syncSelfPlayTurnOutline() {
+    const page = document.querySelector(".lfs-maia-game-page[data-lfs-self-play]");
+    const face = page?.querySelector(".round__app cg-container");
+    const board = face?.querySelector("cg-board");
+    if (!board || !settings.enabled) return;
+    let outline = face.querySelector(".lfs-self-play-turn-outline");
+    if (!outline) {
+      outline = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      outline.setAttribute("class", "lfs-self-play-turn-outline");
+      outline.setAttribute("aria-hidden", "true");
+      outline.append(document.createElementNS("http://www.w3.org/2000/svg", "path"));
+      face.append(outline);
+    }
+    ensureZenClockOverlay();
+    const ratio = window.devicePixelRatio || 1;
+    const thickness = Math.max(1, Math.round(settings.zenClockLineThicknessPx * ratio)) / ratio;
+    zenClockOverlay.style.setProperty("--lfs-zen-clock-line-thickness", `${thickness}px`);
+    outline.style.setProperty("--lfs-self-play-outline-thickness", `${thickness}px`);
+    // CSS dimensions are unaffected by the ongoing 3D transform.
+    const width = board.clientWidth, height = board.clientHeight;
+    if (width && height) positionZenPuzzleOutline({ left: board.offsetLeft, top: board.offsetTop, width, height }, outline, outline.firstElementChild);
   }
 
   function syncZenClockOverlay(clocks, boardRect, analysis = null) {
@@ -1268,9 +1291,14 @@
       cancelAnimationFrame(zenClockProgressFrame);
       return false;
     }
+    const selfPlayPage = zenBoard?.closest(".lfs-maia-game-page[data-lfs-self-play]");
+    const selfPlayColor = selfPlayPage && !selfPlayPage.hasAttribute("data-lfs-maia-task")
+      ? selfPlayPage.querySelector(".round__app")?.dataset.lfsSelfPlayTurn : null;
     const isPuzzle = !analysis && !clocks.length && Boolean(zenBoard?.closest(".puzzle"));
+    const isSelfPlay = Boolean(selfPlayPage);
     const zenMode = document.documentElement.hasAttribute("data-lfs-zen-mode");
-    if (!boardRect?.width || !boardRect.height || (!clocks.length && !analysis && !(isPuzzle && zenMode))) {
+    if (!boardRect?.width || !boardRect.height || (isSelfPlay && !selfPlayColor) ||
+        (!clocks.length && !analysis && !(isPuzzle && zenMode) && !selfPlayColor)) {
       if (zenClockOverlay) {
         zenClockOverlay.removeAttribute("data-active");
         for (const side of ["top", "bottom"]) zenClockRows[side].row.hidden = true;
@@ -1290,13 +1318,17 @@
     zenClockOverlay.style.setProperty("--lfs-zen-clock-line-thickness", `${lineThickness}px`);
     zenClockOverlay.style.setProperty("--lfs-zen-clock-line-gap", `${settings.zenClockLineGapPx * scale}px`);
 
-    if (isPuzzle) {
+    if (isPuzzle || isSelfPlay) {
       zenClockSources = { top: null, bottom: null };
       for (const side of ["top", "bottom"]) {
         const clockRow = zenClockRows[side];
         clockRow.row.hidden = true;
         clockRow.row.removeAttribute("data-running");
         clockRow.row.removeAttribute("data-critical");
+      }
+      if (isSelfPlay) {
+        zenPuzzleOutline.hidden = true;
+        return false;
       }
       const color = zenPuzzlePlayerColor();
       zenPuzzleOutline.hidden = !color;
@@ -1336,6 +1368,7 @@
   }
 
   function syncZenClockOverlayForBoard() {
+    syncSelfPlayTurnOutline();
     const board = zenBoard?.isConnected ? zenBoard.querySelector("cg-board") : null;
     const boardRect = board?.getBoundingClientRect();
     const miniGame = board?.closest(".mini-game");
@@ -1364,6 +1397,11 @@
       syncZenClockOverlayForBoard();
     });
   }
+
+  document.addEventListener("lfs-self-play-turn-change", () => {
+    syncSelfPlayTurnOutline();
+    scheduleZenClockUpdate();
+  });
 
   window.addEventListener("message", event => {
     if (event.source !== window || event.origin !== location.origin || event.data?.channel !== "lfs-analysis-clocks") return;

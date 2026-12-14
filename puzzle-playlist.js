@@ -799,6 +799,12 @@
   function renderMaiaBoardDetails(state) {
     const app = maiaPage?.querySelector(".round__app");
     if (app && typeof state.fen === "string") app.dataset.fen = state.fen;
+    if (app && localGameMode === "self-play") {
+      app.dataset.lfsSelfPlayTurn = state.turn === "black" ? "black" : "white";
+      const face = app.querySelector("cg-container");
+      if (face) face.style.color = `var(--lfs-${app.dataset.lfsSelfPlayTurn}-piece-color)`;
+      document.dispatchEvent(new Event("lfs-self-play-turn-change"));
+    }
     renderDeploymentTargets(state);
     maiaDropTargets = state.dropTargets ?? [];
     if (state.reserve && Object.values(state.reserve).some(side => side.some(piece => piece.count > 0))) {
@@ -812,7 +818,8 @@
     if (event.source !== maiaFrame?.contentWindow || event.origin !== extensionOrigin()) return;
     if (event.data?.type === "lfs-maia-board-state") {
       if (maiaTaskActive) return;
-      maiaBoard?.update(event.data, renderMaiaBoardDetails, flipSettings);
+      maiaBoard?.update(event.data, renderMaiaBoardDetails,
+        localGameMode === "self-play" ? { ...flipSettings, selfPlayTurnOutline: true } : flipSettings);
     }
     else if (event.data?.type === "lfs-maia-style-state") {
       const allowedKeys = new Set(["elo", "aggression", "defense", "sacrifice", "risk", "exchanges", "classical"]);
@@ -1058,6 +1065,7 @@
         if (side) side.hidden = hidden;
         if (maiaTable) maiaTable.classList.toggle("lfs-maia-task-active", hidden);
         if (selfPlayZenRemove) selfPlayZenRemove.hidden = hidden;
+        document.dispatchEvent(new Event("lfs-self-play-turn-change"));
         return showBoard ? maiaPage.querySelector(".lfs-maia-board-stack cg-container") : maiaFrame;
       };
       if (hidden && event.data.flip && !maiaTaskActive && maiaBoard && maiaPage) {

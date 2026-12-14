@@ -90,8 +90,14 @@ export function boardFlipFrames(settings, width) {
   };
 }
 
-export function animateBoardFlip(face, settings, swap, finish) {
+export function animateBoardFlip(face, settings, swap, finish, colors = null) {
   const { outgoing, incoming } = boardFlipFrames(settings, face.offsetWidth);
+  if (colors && colors.from !== colors.to) {
+    const total = outgoing.duration + incoming.duration;
+    const colorAt = time => `color-mix(in oklab, ${colors.from} ${100 * (1 - time / total)}%, ${colors.to})`;
+    for (const frame of outgoing.frames) frame.color = colorAt(frame.offset * outgoing.duration);
+    for (const frame of incoming.frames) frame.color = colorAt(outgoing.duration + frame.offset * incoming.duration);
+  }
   let animation = face.animate(outgoing.frames, { duration: outgoing.duration, fill: "forwards" });
   function cancel() {
     animation.onfinish = null;

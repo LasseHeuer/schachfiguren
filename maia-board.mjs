@@ -92,13 +92,15 @@ export function createBoard(element, onMove, onSelect) {
       element.setAttribute("data-lfs-self-play-flipping", "");
       // Chessground measures .cg-wrap on resize. Only rotate its contents.
       useFlatBounds();
+      const previousTurn = board.state.turnColor;
+      const turnColor = turn => `var(--lfs-${turn === "black" ? "black" : "white"}-piece-color)`;
       stopFlip = animateBoardFlip(board.state.dom.elements.container, settings, () => {
         restoreBounds();
         apply(state, onPosition);
         useFlatBounds();
         board.state.dom.redrawNow();
         return board.state.dom.elements.container;
-      }, finishFlip);
+      }, finishFlip, settings.selfPlayTurnOutline ? { from: turnColor(previousTurn), to: turnColor(state.turn) } : null);
     },
     cancelFlip,
     destroy() {
