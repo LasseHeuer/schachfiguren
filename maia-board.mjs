@@ -61,6 +61,27 @@ export function createBoard(element, onMove, onSelect) {
   }
 
   return {
+    transitionTo(swap, settings = globalThis.LichessSettings.defaults) {
+      cancelFlip();
+      const face = board.state.dom.elements.container;
+      if (!settings.boardFlipEnabled || settings.disableAnimations || document.hidden || !face.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        swap();
+        return;
+      }
+      stack.inert = true;
+      let cancel;
+      cancel = animateBoardFlip(face, settings, () => {
+        // The swap may update this Chessground, which normally cancels a flip.
+        stopFlip = null;
+        const next = swap();
+        stopFlip = cancel;
+        return next;
+      }, () => {
+        stopFlip = null;
+        stack.inert = false;
+      });
+      stopFlip = cancel;
+    },
     update(state, onPosition, settings = globalThis.LichessSettings.defaults) {
       cancelFlip();
       if (!state.flip || !settings.boardFlipEnabled || settings.disableAnimations || document.hidden || !element.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) {

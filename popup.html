@@ -373,6 +373,7 @@
           <button type="button" class="bounce-curve-tab" data-flip-tab="turn" aria-pressed="true">Drehung</button>
           <button type="button" class="bounce-curve-tab" data-flip-tab="wobble" aria-pressed="false">Nachwippen</button>
           <button type="button" class="bounce-curve-tab" data-flip-tab="curve" aria-pressed="false">Kurve</button>
+          <button type="button" class="bounce-curve-tab" data-flip-tab="wobble-curve" aria-pressed="false">Nachwippkurve</button>
         </div>
         <div class="flip-sliders" data-flip-group="turn">
           <label class="range-setting" title="Drehung einschlie&szlig;lich Nachwippen"><span>Gesamtdauer</span><output data-value-for="boardFlipDurationMs"></output><input type="range" min="150" max="1800" step="5" data-setting="boardFlipDurationMs"></label>
@@ -396,6 +397,14 @@
             <strong>Ease-in / Ease-out</strong>
             <span>Griffe ziehen oder mit Pfeiltasten bewegen.</span>
             <button type="button" data-flip-linear>Linear</button>
+            <button type="button" data-bezier-reset>Standardkurve</button>
+          </div>
+        </div>
+        <div class="flip-curve" data-flip-group="wobble-curve" hidden>
+          <div class="bezier-editor" data-bezier-editor="boardFlipWobbleCurve" data-bounded-progress></div>
+          <div class="flip-actions">
+            <strong>Nachwippen</strong>
+            <span>Bestimmt den Verlauf zwischen den Ausschl&auml;gen.</span>
             <button type="button" data-bezier-reset>Standardkurve</button>
           </div>
         </div>

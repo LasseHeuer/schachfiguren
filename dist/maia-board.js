@@ -1980,20 +1980,63 @@ function boardFlipFrames(settings, width) {
   const settle = wobble ? settings.boardFlipSettlePercent / 100 : 0;
   const away = duration * (1 - settle) * curve.cut;
   const landing = 1 - duration * settle / (duration - away);
-  const edge = (angle, easing2) => pose(angle, -tilt, settings.boardFlipPitchDeg, scale, easing2);
-  const incoming = [edge(-90, curve.back)];
-  for (let i = 0; settle && i < settings.boardFlipSwings; i++) {
-    const amplitude = wobble * (settings.boardFlipDecayPercent / 100 - 1) ** i;
-    const roll = amplitude * settings.boardFlipRollDeg;
-    const pulse = 1 + amplitude * settings.boardFlipPulsePercent / 100;
-    incoming.push({
-      ...pose(4 * amplitude, roll, 0, pulse),
-      offset: landing + (1 - landing) * i / settings.boardFlipSwings
-    });
+  const bezier = (a, b, t) => 3 * (1 - t) ** 2 * t * a + 3 * (1 - t) * t * t * b + t ** 3;
+  const progress = (time, control = settings.boardFlipCurve) => {
+    const [x1, y1, x2, y2] = control;
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 24; i++) {
+      const mid = (lo + hi) / 2;
+      if (bezier(x1, x2, mid) < time) lo = mid;
+      else hi = mid;
+    }
+    return bezier(y1 / -90, y2 / -90, (lo + hi) / 2);
+  };
+  const mainPose = (angle, offset) => {
+    const envelope = Math.sin(Math.PI * Math.abs(angle) / 180);
+    return { ...pose(
+      angle,
+      -tilt * envelope,
+      settings.boardFlipPitchDeg * envelope,
+      1 + (scale - 1) * envelope,
+      "linear"
+    ), offset };
+  };
+  const samples = 32;
+  const outgoing = Array.from({ length: samples + 1 }, (_, i) => {
+    const offset = i / samples;
+    return mainPose(i === 0 ? 0 : i === samples ? 90 : 180 * progress(curve.cut * offset), offset);
+  });
+  const incoming = Array.from({ length: samples + 1 }, (_, i) => {
+    const part = i / samples;
+    const angle = i === 0 ? -90 : i === samples ? 0 : 180 * progress(curve.cut + (1 - curve.cut) * part) - 180;
+    return mainPose(angle, landing * part);
+  });
+  if (settle) {
+    const count = settings.boardFlipSwings;
+    const wobbleCurve = settings.boardFlipWobbleCurve ?? [0.42, 0, 0.58, -90];
+    const amplitude = (i) => i < 0 || i >= count ? 0 : wobble * (settings.boardFlipDecayPercent / 100 - 1) ** i;
+    for (let segment = 0; segment <= count; segment++) {
+      const start4 = amplitude(segment - 1), end3 = amplitude(segment);
+      for (let i = 1; i <= 16; i++) {
+        const time = i / 16;
+        const p = i === 16 ? 1 : progress(time, wobbleCurve);
+        const smooth = p * p * (3 - 2 * p);
+        const amount = start4 + (end3 - start4) * smooth;
+        incoming.push({
+          ...pose(
+            4 * amount,
+            amount * settings.boardFlipRollDeg,
+            0,
+            1 + amount * settings.boardFlipPulsePercent / 100,
+            "linear"
+          ),
+          offset: landing + (1 - landing) * (segment + time) / (count + 1)
+        });
+      }
+    }
   }
-  incoming.push(pose(0, 0, 0, 1));
   return {
-    outgoing: { duration: away, frames: [pose(0, 0, 0, 1, curve.out), edge(90)] },
+    outgoing: { duration: away, frames: outgoing },
     incoming: { duration: duration - away, frames: incoming }
   };
 }
@@ -2006,12 +2049,14 @@ function animateBoardFlip(face, settings, swap, finish) {
     finish();
   }
   animation.onfinish = () => {
-    animation.cancel();
+    const previous = animation;
     try {
       const next = swap();
-      animation = next.animate(incoming.frames, { duration: incoming.duration });
+      animation = next.animate(incoming.frames, { duration: incoming.duration, fill: "both" });
+      previous.cancel();
       animation.onfinish = cancel3;
     } catch (error) {
+      previous.cancel();
       cancel3();
       throw error;
     }
@@ -2073,6 +2118,26 @@ function createBoard(element, onMove, onSelect) {
     onPosition?.(state);
   }
   return {
+    transitionTo(swap, settings = globalThis.LichessSettings.defaults) {
+      cancelFlip();
+      const face = board.state.dom.elements.container;
+      if (!settings.boardFlipEnabled || settings.disableAnimations || document.hidden || !face.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        swap();
+        return;
+      }
+      stack.inert = true;
+      let cancel3;
+      cancel3 = animateBoardFlip(face, settings, () => {
+        stopFlip = null;
+        const next = swap();
+        stopFlip = cancel3;
+        return next;
+      }, () => {
+        stopFlip = null;
+        stack.inert = false;
+      });
+      stopFlip = cancel3;
+    },
     update(state, onPosition, settings = globalThis.LichessSettings.defaults) {
       cancelFlip();
       if (!state.flip || !settings.boardFlipEnabled || settings.disableAnimations || document.hidden || !element.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) {

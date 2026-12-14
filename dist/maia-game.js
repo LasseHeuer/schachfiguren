@@ -2299,7 +2299,7 @@
   window.addEventListener("message", (event) => {
     if (event.source !== window.parent || event.origin !== "https://lichess.org") return;
     if (selfPlay && event.data?.type === "lfs-maia-save-task") {
-      void saveSelfPlayTask(event.data.text, event.data.minutes, event.data.showBoard).then(() => notifyParent("task-saved")).catch((error) => notifyParent("task-saved", { error: error.message }));
+      void saveSelfPlayTask(event.data.text, event.data.seconds, event.data.showBoard).then(() => notifyParent("task-saved")).catch((error) => notifyParent("task-saved", { error: error.message }));
     } else if (selfPlay && event.data?.type === "lfs-maia-restart-session") {
       void restartSelfPlaySession();
     } else if (event.data?.type === "lfs-maia-board-ready") {
@@ -2881,7 +2881,7 @@
     selfPlaySessionTimerInterval = window.setInterval(update, 250);
     update();
   }
-  function showSelfPlayTask({ taskId, startedAt }) {
+  function showSelfPlayTask({ taskId, startedAt }, flip = false) {
     const task = selfPlayState.tasks[taskId - 1];
     if (!task) return;
     renderSelfPlayTaskCount();
@@ -2903,7 +2903,7 @@
         board.firstElementChild.append(cell);
       }
     }
-    notifyParent("task-state", { active: true, showBoard: task.showBoard === true });
+    notifyParent("task-state", { active: true, showBoard: task.showBoard === true, flip });
     const outline = document.querySelector("#self-play-task-outline");
     const time = document.querySelector("#self-play-task-remaining");
     const editor = document.querySelector("#self-play-task-editor");
@@ -2924,7 +2924,7 @@
     updateTimer();
   }
   function showSelfPlayActive(active, flip = false) {
-    if (active?.taskId) showSelfPlayTask(active);
+    if (active?.taskId) showSelfPlayTask(active, flip || !!game);
     else if (active) showSelfPlayPosition(active, flip);
   }
   async function expireSelfPlayTask(taskId, startedAt) {
@@ -2980,13 +2980,13 @@
     if (active && (!task || active.finishing || finishingSelfPlayTask)) return;
     editingSelfPlayTask = active;
     const text = document.querySelector("#self-play-task-text-input");
-    const minutes = document.querySelector("#self-play-task-minutes");
+    const seconds = document.querySelector("#self-play-task-seconds");
     dialog.querySelector("form").reset();
     document.querySelector("#self-play-editor-title").textContent = task ? "Aufgabe bearbeiten" : "Aufgabe hinzuf\xFCgen";
     document.querySelector("#self-play-task-save").textContent = task ? "Speichern" : "Aufgabe speichern";
     if (task) {
       text.value = task.text;
-      minutes.value = task.durationMs / 6e4;
+      seconds.value = task.durationMs / 1e3;
       document.querySelector("#self-play-task-board").checked = task.showBoard === true;
     }
     document.querySelector("#self-play-task-error").textContent = "";
@@ -3005,14 +3005,14 @@
       document.querySelector("#self-play-status").textContent = error.message;
     }
   }
-  async function saveSelfPlayTask(text, minutes, showBoard) {
-    await updateSelfPlay((state) => addSelfPlayTask(state, text, minutes * 6e4, showBoard));
+  async function saveSelfPlayTask(text, seconds, showBoard) {
+    await updateSelfPlay((state) => addSelfPlayTask(state, text, seconds * 1e3, showBoard));
     renderSelfPlayTaskCount();
     publishTable();
   }
   async function submitSelfPlayTask() {
     const text = document.querySelector("#self-play-task-text-input").value;
-    const minutes = Number(document.querySelector("#self-play-task-minutes").value);
+    const seconds = Number(document.querySelector("#self-play-task-seconds").value);
     const save = document.querySelector("#self-play-task-save");
     const cancel = document.querySelector("#self-play-task-cancel");
     const dialog = document.querySelector("#self-play-task-editor");
@@ -3022,12 +3022,12 @@
     try {
       const showBoard = document.querySelector("#self-play-task-board");
       if (editingSelfPlayTask) {
-        const active = await updateSelfPlay((state) => editSelfPlayTask(state, editingSelfPlayTask, text, minutes * 6e4, showBoard.checked, Date.now()));
+        const active = await updateSelfPlay((state) => editSelfPlayTask(state, editingSelfPlayTask, text, seconds * 1e3, showBoard.checked, Date.now()));
         if (!active) throw new Error("Die Aufgabe ist nicht mehr aktuell.");
         dialog.close();
         showSelfPlayTask(active);
       } else {
-        await saveSelfPlayTask(text, minutes, showBoard.checked);
+        await saveSelfPlayTask(text, seconds, showBoard.checked);
         dialog.close();
         document.querySelector("#self-play-status").textContent = "Aufgabe zur Abfolge hinzugef\xFCgt.";
       }

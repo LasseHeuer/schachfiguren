@@ -89,7 +89,7 @@
     const dialog = document.createElement("dialog");
     dialog.className = "lfs-maia-task-dialog";
     dialog.setAttribute("aria-label", "Aufgabe hinzufügen");
-    dialog.innerHTML = '<form><h2>Aufgabe hinzuf&uuml;gen</h2><label>Aufgabe<textarea name="text" rows="4" maxlength="500" required></textarea></label><label>Timer in Minuten<input name="minutes" type="number" min="1" max="1440" value="5" required></label><label class="lfs-maia-task-checkbox"><input type="checkbox" name="showBoard"> Leeres Spielfeld anzeigen</label><p role="status" hidden></p><div><button type="button" class="button button-metal">Abbrechen</button><button type="submit" class="button">Aufgabe speichern</button></div></form>';
+    dialog.innerHTML = '<form><h2>Aufgabe hinzuf&uuml;gen</h2><label>Aufgabe<textarea name="text" rows="4" maxlength="500" required></textarea></label><label>Timer in Sekunden<input name="seconds" type="number" min="10" max="86400" step="10" value="300" required></label><label class="lfs-maia-task-checkbox"><input type="checkbox" name="showBoard"> Leeres Spielfeld anzeigen</label><p role="status" hidden></p><div><button type="button" class="button button-metal">Abbrechen</button><button type="submit" class="button">Aufgabe speichern</button></div></form>';
     const form = dialog.querySelector("form");
     const save = form.querySelector('[type="submit"]');
     form.querySelector('[type="button"]').onclick = () => dialog.close();
@@ -97,7 +97,7 @@
       event.preventDefault();
       save.disabled = true;
       maiaFrame.contentWindow.postMessage({ type: "lfs-maia-save-task",
-        text: form.elements.text.value, minutes: Number(form.elements.minutes.value), showBoard: form.elements.showBoard.checked }, extensionOrigin());
+        text: form.elements.text.value, seconds: Number(form.elements.seconds.value), showBoard: form.elements.showBoard.checked }, extensionOrigin());
     };
     dialog.onclose = () => {
       dialog.remove();
@@ -1048,17 +1048,24 @@
       showMaiaSessionConfetti();
     } else if (event.data?.type === "lfs-maia-task-state") {
       const hidden = event.data.active === true;
-      if (hidden) maiaBoard?.cancelFlip();
-      maiaTaskActive = hidden;
-      maiaTaskBoard = hidden && event.data.showBoard === true;
-      renderMaiaTaskBoard();
-      maiaPage?.toggleAttribute("data-lfs-maia-task", hidden);
-      const side = maiaPage?.querySelector(".round__side");
-      if (side) side.hidden = hidden;
-      if (maiaTable) {
-        maiaTable.classList.toggle("lfs-maia-task-active", hidden);
+      const showBoard = hidden && event.data.showBoard === true;
+      const swap = () => {
+        maiaTaskActive = hidden;
+        maiaTaskBoard = showBoard;
+        renderMaiaTaskBoard();
+        maiaPage?.toggleAttribute("data-lfs-maia-task", hidden);
+        const side = maiaPage?.querySelector(".round__side");
+        if (side) side.hidden = hidden;
+        if (maiaTable) maiaTable.classList.toggle("lfs-maia-task-active", hidden);
+        if (selfPlayZenRemove) selfPlayZenRemove.hidden = hidden;
+        return showBoard ? maiaPage.querySelector(".lfs-maia-board-stack cg-container") : maiaFrame;
+      };
+      if (hidden && event.data.flip && !maiaTaskActive && maiaBoard && maiaPage) {
+        maiaBoard.transitionTo(swap, flipSettings);
+      } else {
+        maiaBoard?.cancelFlip();
+        swap();
       }
-      if (selfPlayZenRemove) selfPlayZenRemove.hidden = hidden;
     } else if (event.data?.type === "lfs-maia-session-timer") {
       setMaiaSessionTimer(event.data.sessionTimer);
       maiaTable?.classList.toggle("lfs-maia-task-active", maiaTaskActive);

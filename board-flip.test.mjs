@@ -24,15 +24,17 @@ test("zero wobble removes settling frames and flip inputs are bounded", () => {
   const settings = normalize({ boardFlipDurationMs: 2000, boardFlipWobblePercent: -1,
     boardFlipShrinkPercent: 70, boardFlipTiltDeg: 20, boardFlipPerspectivePercent: 0 });
   const { outgoing, incoming } = boardFlipFrames(settings, 400);
-  assert.equal(incoming.frames.length, 2);
+  assert.equal(incoming.frames.length, 33);
   assert.equal(incoming.duration, 900);
   assert.equal(outgoing.duration, 900);
-  assert.match(outgoing.frames[1].transform, /rotateZ\(-10deg\).*scale\(0.6\)/);
-  assert.doesNotMatch(outgoing.frames[1].transform, /Infinity|NaN/);
+  assert.match(outgoing.frames.at(-1).transform, /rotateZ\(-10deg\).*scale\(0.6\)/);
+  assert.doesNotMatch(outgoing.frames.at(-1).transform, /Infinity|NaN/);
 });
 
 test("swap uses the replacement board and cancellation cannot replay a stale move", () => {
-  const face = () => ({ offsetWidth: 400, animate() {
+  const face = () => ({ offsetWidth: 400, animate(frames, options) {
+    this.frames = frames;
+    this.options = options;
     this.animation = { cancel() {} };
     return this.animation;
   } });
@@ -46,6 +48,8 @@ test("swap uses the replacement board and cancellation cannot replay a stale mov
   start();
   first.animation.onfinish();
   assert.equal(swaps, 1);
+  assert.equal(second.options.fill, "both");
+  assert.match(second.frames[0].transform, /rotateY\(-90deg\)/);
   second.animation.onfinish();
   assert.equal(finishes, 2);
 });
@@ -58,7 +62,7 @@ test("asymmetric curves switch faces at half progress and preserve the total tim
   assert.ok(a.outgoing.duration < 255);
   assert.ok(b.outgoing.duration > 255);
   assert.ok(Math.abs(a.outgoing.duration - b.incoming.duration) < .001);
-  assert.equal(a.incoming.frames.length, 2);
+  assert.equal(a.incoming.frames.length, 33);
   assert.equal(a.incoming.duration + a.outgoing.duration, early.boardFlipDurationMs);
   assert.deepEqual(normalize({ boardFlipCurve: [.7, 45, .2, -180] }).boardFlipCurve, [.7, 0, .7, -90]);
 });
@@ -67,10 +71,18 @@ test("wobble timing, count, damping, tilt and zoom can be set independently", ()
   const settings = normalize({ boardFlipSwings: 4, boardFlipSettlePercent: 30, boardFlipDecayPercent: 50,
     boardFlipReverse: true, boardFlipPulsePercent: 2, boardFlipRollDeg: 1.5, boardFlipPitchDeg: -6 });
   const { outgoing, incoming } = boardFlipFrames(settings, 600);
-  assert.match(outgoing.frames[1].transform, /rotateX\(-6deg\) rotateY\(-90deg\)/);
-  assert.equal(incoming.frames.length, 6);
-  assert.match(incoming.frames[1].transform, /rotateZ\(1.5deg\).*rotateY\(-4deg\) scale\(1.02\)/);
-  assert.match(incoming.frames[2].transform, /rotateZ\(-0.75deg\).*rotateY\(2deg\) scale\(0.99\)/);
-  const tail = incoming.duration * (1 - incoming.frames[1].offset);
+  assert.match(outgoing.frames.at(-1).transform, /rotateX\(-6deg\) rotateY\(-90deg\)/);
+  assert.equal(incoming.frames.length, 113);
+  assert.match(incoming.frames[48].transform, /rotateZ\(1.5deg\).*rotateY\(-4deg\) scale\(1.02\)/);
+  assert.match(incoming.frames[64].transform, /rotateZ\(-0.75deg\).*rotateY\(2deg\) scale\(0.99\)/);
+  const tail = incoming.duration * (1 - incoming.frames[32].offset);
   assert.ok(Math.abs(tail - settings.boardFlipDurationMs * .3) < .001);
+});
+
+test("the separate wobble curve changes the path and ends at rest", () => {
+  const first = boardFlipFrames(normalize({ boardFlipWobbleCurve: [.1, 0, .3, -90] }), 500).incoming.frames;
+  const second = boardFlipFrames(normalize({ boardFlipWobbleCurve: [.7, 0, .9, -90] }), 500).incoming.frames;
+  assert.notEqual(first[40].transform, second[40].transform);
+  assert.equal(first.at(-1).transform, boardFlipFrames(defaults, 500).outgoing.frames[0].transform);
+  assert.deepEqual(normalize({ boardFlipWobbleCurve: [2, 20, -1, -200] }).boardFlipWobbleCurve, [1, 0, 1, -90]);
 });

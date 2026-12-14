@@ -52,6 +52,7 @@
   }
 
   let flipEditor;
+  let flipWobbleEditor;
   let flipPreview;
   let flipPreviewTimer;
   const flipPanel = document.getElementById("panel-drehung");
@@ -89,7 +90,8 @@
   });
   document.getElementById("flip-play")?.addEventListener("click", () => flipPreview?.play());
   document.getElementById("flip-reset")?.addEventListener("click", () => {
-    const patch = { boardFlipCurve: globalThis.LichessSettings.defaults.boardFlipCurve };
+    const patch = { boardFlipCurve: globalThis.LichessSettings.defaults.boardFlipCurve,
+      boardFlipWobbleCurve: globalThis.LichessSettings.defaults.boardFlipWobbleCurve };
     for (const control of flipPanel.querySelectorAll("[data-setting]")) {
       clearTimeout(rangeTimers.get(control));
       const key = control.dataset.setting;
@@ -259,6 +261,7 @@
     updateDependentControls();
     bounceCurveEditor?.updatePreviewPieces();
     flipEditor?.setValue(settings.boardFlipCurve, globalThis.LichessSettings.defaults.boardFlipCurve);
+    flipWobbleEditor?.setValue(settings.boardFlipWobbleCurve, globalThis.LichessSettings.defaults.boardFlipWobbleCurve);
     boardCursorCurveEditor?.setValue(settings.boardCursorCurve, globalThis.LichessSettings.defaults.boardCursorCurve);
     refreshFlipPreview();
   }
@@ -720,6 +723,15 @@
     document.querySelector('[data-bezier-editor="boardFlipCurve"]'),
     currentSettings.boardFlipCurve,
     saveFlipCurve
+  );
+  flipWobbleEditor = globalThis.LichessBezierEditor.mount(
+    document.querySelector('[data-bezier-editor="boardFlipWobbleCurve"]'),
+    currentSettings.boardFlipWobbleCurve,
+    curve => {
+      currentSettings.boardFlipWobbleCurve = curve;
+      chrome.storage.local.set({ boardFlipWobbleCurve: curve }, () => { saveStatus.textContent = "Gespeichert"; });
+      refreshFlipPreview();
+    }
   );
   boardCursorCurveEditor = globalThis.LichessBezierEditor.mount(
     document.querySelector('[data-bezier-editor="boardCursorCurve"]'),

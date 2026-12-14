@@ -154,6 +154,7 @@
     boardFlipEnabled: true,
     boardFlipDurationMs: 510,
     boardFlipCurve: [.42, 0, .58, -90],
+    boardFlipWobbleCurve: [.42, 0, .58, -90],
     boardFlipReverse: false,
     boardFlipPitchDeg: 0,
     boardFlipSettlePercent: 24,
@@ -592,6 +593,12 @@
       const y = Math.max(0, .25 * (1 - strength / .65));
       result.boardFlipCurve = [x, -90 * y, 1 - x, -90 * (1 - y)];
     } else result.boardFlipCurve = [...defaults.boardFlipCurve];
+    const wobbleCurve = values.boardFlipWobbleCurve;
+    if (Array.isArray(wobbleCurve) && wobbleCurve.length === 4 && wobbleCurve.every(Number.isFinite)) {
+      const first = Math.max(0, Math.min(1, wobbleCurve[0]));
+      result.boardFlipWobbleCurve = [first, Math.max(-90, Math.min(0, wobbleCurve[1])),
+        Math.max(first, Math.min(1, wobbleCurve[2])), Math.max(-90, Math.min(0, wobbleCurve[3]))];
+    } else result.boardFlipWobbleCurve = [...defaults.boardFlipWobbleCurve];
     delete result.boardFlipEasePercent;
     result.pieceBounceTiming = Math.round(result.pieceBounceTiming / 10) * 10;
     result.pieceBounceDuration = Math.round(result.pieceBounceDuration / 10) * 10;
