@@ -668,6 +668,15 @@
 
     for (let row = 0; row < 8; row++) {
       for (let col = 0; col < 8; col++) {
+        if (state.board[row][col] === `${state.turn}K`
+          && boardLogic.isSquareAttacked(state.board, { row, col }, state.turn === "w" ? "b" : "w")) {
+          addSquare(overlay, { row, col }, "check", session.blackOrientation);
+        }
+      }
+    }
+
+    for (let row = 0; row < 8; row++) {
+      for (let col = 0; col < 8; col++) {
         const piece = state.board[row][col];
         if (!piece) continue;
         const screen = screenSquare({ row, col }, session.blackOrientation);

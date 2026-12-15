@@ -3346,6 +3346,7 @@ function createBoard(element, onMove, onSelect) {
   const stack = element.closest(".lfs-maia-board-stack") ?? element;
   let stopFlip;
   let restoreBounds;
+  let pendingUpdate;
   function useFlatBounds() {
     const { dom } = board.state;
     const original = dom.bounds;
@@ -3366,9 +3367,12 @@ function createBoard(element, onMove, onSelect) {
     stopFlip = null;
     stack.inert = false;
     element.removeAttribute("data-lfs-self-play-flipping");
-    restoreBounds();
+    restoreBounds?.();
     restoreBounds = null;
     element.dispatchEvent(new Event("lfs-self-play-flip-end", { bubbles: true }));
+    const pending = pendingUpdate;
+    pendingUpdate = null;
+    if (pending) apply(pending.state, pending.onPosition);
   }
   function apply(state, onPosition) {
     const update = {
@@ -3413,16 +3417,15 @@ function createBoard(element, onMove, onSelect) {
         stopFlip = cancel3;
         return next;
       }, () => {
-        stopFlip = null;
-        stack.inert = false;
-        element.removeAttribute("data-lfs-self-play-flipping");
-        restoreBounds?.();
-        restoreBounds = null;
-        element.dispatchEvent(new Event("lfs-self-play-flip-end", { bubbles: true }));
+        finishFlip();
       }, null, fade);
       stopFlip = cancel3;
     },
     update(state, onPosition, settings = globalThis.LichessSettings.defaults) {
+      if (stopFlip && !state.flip) {
+        pendingUpdate = { state, onPosition };
+        return;
+      }
       cancelFlip();
       if (!state.flip || !settings.boardFlipEnabled || settings.disableAnimations || document.hidden || !element.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) {
         apply(state, onPosition);
@@ -3485,6 +3488,7 @@ function createBoard(element, onMove, onSelect) {
     },
     cancelFlip,
     destroy() {
+      pendingUpdate = null;
       cancelFlip();
       board.destroy();
     }

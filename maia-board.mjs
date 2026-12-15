@@ -13,6 +13,7 @@ export function createBoard(element, onMove, onSelect) {
   const stack = element.closest(".lfs-maia-board-stack") ?? element;
   let stopFlip;
   let restoreBounds;
+  let pendingUpdate;
 
   function useFlatBounds() {
     // Use the same playing surface as Chessground, even if it is inset inside
@@ -39,9 +40,12 @@ export function createBoard(element, onMove, onSelect) {
     stack.inert = false;
     element.removeAttribute("data-lfs-self-play-flipping");
     // The pieces are already on their final squares. Restore hit testing without repositioning them.
-    restoreBounds();
+    restoreBounds?.();
     restoreBounds = null;
     element.dispatchEvent(new Event("lfs-self-play-flip-end", { bubbles: true }));
+    const pending = pendingUpdate;
+    pendingUpdate = null;
+    if (pending) apply(pending.state, pending.onPosition);
   }
 
   function apply(state, onPosition) {
@@ -89,16 +93,17 @@ export function createBoard(element, onMove, onSelect) {
         stopFlip = cancel;
         return next;
       }, () => {
-        stopFlip = null;
-        stack.inert = false;
-        element.removeAttribute("data-lfs-self-play-flipping");
-        restoreBounds?.();
-        restoreBounds = null;
-        element.dispatchEvent(new Event("lfs-self-play-flip-end", { bubbles: true }));
+        finishFlip();
       }, null, fade);
       stopFlip = cancel;
     },
     update(state, onPosition, settings = globalThis.LichessSettings.defaults) {
+      // State notifications can arrive while a transition is still playing.
+      // Defer them until the board has landed instead of cancelling its rotation.
+      if (stopFlip && !state.flip) {
+        pendingUpdate = { state, onPosition };
+        return;
+      }
       cancelFlip();
       if (!state.flip || !settings.boardFlipEnabled || settings.disableAnimations || document.hidden || !element.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) {
         apply(state, onPosition);
@@ -166,6 +171,7 @@ export function createBoard(element, onMove, onSelect) {
     },
     cancelFlip,
     destroy() {
+      pendingUpdate = null;
       cancelFlip();
       board.destroy();
     },
