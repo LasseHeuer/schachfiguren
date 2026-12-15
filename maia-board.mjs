@@ -108,6 +108,8 @@ export function createBoard(element, onMove, onSelect) {
       element.setAttribute("data-lfs-self-play-flipping", "");
       // Chessground measures .cg-wrap on resize. Only rotate its contents.
       useFlatBounds();
+      // A committed move may still be waiting for Chessground's first paint.
+      board.state.dom.redrawNow();
       const previousTurn = board.state.turnColor;
       const turnColor = turn => `var(--lfs-${turn === "black" ? "black" : "white"}-piece-color)`;
       const history = settings.boardFlipReplayMoves && state.replay?.slice(-settings.boardFlipReplayMoves);
@@ -156,7 +158,7 @@ export function createBoard(element, onMove, onSelect) {
       }, () => {
         landed = true;
         if (!replaying) finishFlip();
-      }, settings.selfPlayTurnOutline ? { from: turnColor(previousTurn), to: turnColor(state.turn) } : null, state.finishedTransition === true);
+      }, settings.selfPlayTurnOutline ? { from: turnColor(previousTurn), to: turnColor(state.turn) } : null, state.finishedTransition);
       stopFlip = () => {
         if (!landed) stopRotation();
         if (replaying) completeReplay();
@@ -169,3 +171,4 @@ export function createBoard(element, onMove, onSelect) {
     },
   };
 }
+export { puzzleHistory } from "./puzzle-history.mjs";

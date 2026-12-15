@@ -2048,8 +2048,53 @@ function animateBoardFlip(face, settings, swap, finish, colors2 = null, fade = f
     for (const frame of outgoing.frames) frame.color = colorAt(frame.offset * outgoing.duration);
     for (const frame of incoming.frames) frame.color = colorAt(outgoing.duration + frame.offset * incoming.duration);
   }
-  let animation = fade ? face.animate([{ opacity: 1 }, { opacity: 0 }], { delay: 500, duration: settings.boardFlipEndFadeMs ?? 700, easing: "ease-in-out", fill: "both" }) : face.animate(outgoing.frames, { duration: outgoing.duration, fill: "forwards" });
+  const effects = [];
+  const highlighted = [];
+  let delay = 500;
+  if (fade === "white" || fade === "black") {
+    const pieces = [...face.querySelectorAll("cg-board > piece:not(.ghost):not(.fading)")];
+    const rank = (p) => p.classList.contains("king") ? p.classList.contains(fade) ? 2 : 1 : 0;
+    const diagonal = (p) => {
+      const matrix = new DOMMatrixReadOnly(getComputedStyle(p).transform);
+      return matrix.m41 + matrix.m42 * 0.83;
+    };
+    const order = new Map(pieces.map((p) => [p, diagonal(p)]));
+    pieces.sort((a, b) => rank(a) - rank(b) || order.get(a) - order.get(b));
+    const pulse = settings.defenseHighlightDurationMs ?? 700;
+    const strength = settings.defenseHighlightWhiteMixPercent ?? 35;
+    const mix = globalThis.LichessHighlightLinePreview?.getHighlightMix;
+    const highlight = Array.from({ length: 33 }, (_, i) => {
+      const amount = mix ? mix(i / 32, 0, strength, 0) : Math.sin(Math.PI * i / 32) * strength / 100;
+      return { "--lfs-finale-mix": (100 * amount).toFixed(2) + "%" };
+    });
+    const stagger = Math.min(115, pulse * 0.32, 1450 / pieces.length);
+    let start4 = 300;
+    for (const piece of pieces) {
+      const king2 = rank(piece);
+      if (king2) start4 = Math.max(start4, delay - Math.min(230, pulse * 0.4));
+      piece.setAttribute("data-lfs-finale", "");
+      highlighted.push(piece);
+      effects.push(piece.animate(highlight, { delay: start4, duration: pulse }));
+      const duration = king2 === 2 ? 1650 : 1250;
+      const fadeStart = start4 + pulse + (king2 === 2 ? 180 : 0);
+      effects.push(piece.animate(
+        [{ opacity: 1 }, { opacity: 0 }],
+        { delay: fadeStart, duration, easing: "ease-in-out", fill: "forwards" }
+      ));
+      delay = fadeStart + duration;
+      start4 += stagger;
+    }
+    for (const mark of face.querySelectorAll("cg-board > square, svg.cg-shapes, svg.cg-custom-svgs")) {
+      effects.push(mark.animate([{ opacity: 1 }, { opacity: 0 }], { delay: 300, duration: 300, fill: "forwards" }));
+    }
+  }
+  function clearEffects() {
+    effects.splice(0).forEach((effect) => effect.cancel());
+    highlighted.splice(0).forEach((piece) => piece.removeAttribute("data-lfs-finale"));
+  }
+  let animation = fade ? face.animate([{ opacity: 1 }, { opacity: 0 }], { delay, duration: settings.boardFlipEndFadeMs ?? 700, easing: "ease-in-out", fill: "both" }) : face.animate(outgoing.frames, { duration: outgoing.duration, fill: "forwards" });
   function cancel3() {
+    clearEffects();
     animation.onfinish = null;
     animation.cancel();
     finish();
@@ -2057,6 +2102,7 @@ function animateBoardFlip(face, settings, swap, finish, colors2 = null, fade = f
   animation.onfinish = () => {
     const previous = animation;
     try {
+      clearEffects();
       const next = swap(incoming.duration);
       animation = next.animate(incoming.frames, { duration: incoming.duration, fill: "both" });
       previous.cancel();
@@ -2068,6 +2114,1225 @@ function animateBoardFlip(face, settings, swap, finish, colors2 = null, fade = f
     }
   };
   return cancel3;
+}
+
+// node_modules/@badrap/result/dist/mjs/index.mjs
+var _Result = class {
+  unwrap(ok, err) {
+    const r = this._chain((value) => Result.ok(ok ? ok(value) : value), (error) => err ? Result.ok(err(error)) : Result.err(error));
+    if (r.isErr) {
+      throw r.error;
+    }
+    return r.value;
+  }
+  map(ok, err) {
+    return this._chain((value) => Result.ok(ok(value)), (error) => Result.err(err ? err(error) : error));
+  }
+  chain(ok, err) {
+    return this._chain(ok, err !== null && err !== void 0 ? err : ((error) => Result.err(error)));
+  }
+};
+var _Ok = class extends _Result {
+  constructor(value) {
+    super();
+    this.value = value;
+    this.isOk = true;
+    this.isErr = false;
+  }
+  _chain(ok, _err) {
+    return ok(this.value);
+  }
+};
+var _Err = class extends _Result {
+  constructor(error) {
+    super();
+    this.error = error;
+    this.isOk = false;
+    this.isErr = true;
+  }
+  _chain(_ok, err) {
+    return err(this.error);
+  }
+};
+var Result;
+(function(Result2) {
+  function ok(value) {
+    return new _Ok(value);
+  }
+  Result2.ok = ok;
+  function err(error) {
+    return new _Err(error || new Error());
+  }
+  Result2.err = err;
+  function all(obj) {
+    if (Array.isArray(obj)) {
+      const res2 = [];
+      for (let i = 0; i < obj.length; i++) {
+        const item = obj[i];
+        if (item.isErr) {
+          return item;
+        }
+        res2.push(item.value);
+      }
+      return Result2.ok(res2);
+    }
+    const res = {};
+    const keys = Object.keys(obj);
+    for (let i = 0; i < keys.length; i++) {
+      const item = obj[keys[i]];
+      if (item.isErr) {
+        return item;
+      }
+      res[keys[i]] = item.value;
+    }
+    return Result2.ok(res);
+  }
+  Result2.all = all;
+})(Result || (Result = {}));
+
+// node_modules/chessops/dist/squareSet.js
+var popcnt32 = (n) => {
+  n = n - (n >>> 1 & 1431655765);
+  n = (n & 858993459) + (n >>> 2 & 858993459);
+  return Math.imul(n + (n >>> 4) & 252645135, 16843009) >> 24;
+};
+var bswap32 = (n) => {
+  n = n >>> 8 & 16711935 | (n & 16711935) << 8;
+  return n >>> 16 & 65535 | (n & 65535) << 16;
+};
+var rbit32 = (n) => {
+  n = n >>> 1 & 1431655765 | (n & 1431655765) << 1;
+  n = n >>> 2 & 858993459 | (n & 858993459) << 2;
+  n = n >>> 4 & 252645135 | (n & 252645135) << 4;
+  return bswap32(n);
+};
+var SquareSet = class _SquareSet {
+  constructor(lo, hi) {
+    this.lo = lo | 0;
+    this.hi = hi | 0;
+  }
+  static fromSquare(square) {
+    return square >= 32 ? new _SquareSet(0, 1 << square - 32) : new _SquareSet(1 << square, 0);
+  }
+  static fromRank(rank) {
+    return new _SquareSet(255, 0).shl64(8 * rank);
+  }
+  static fromFile(file) {
+    return new _SquareSet(16843009 << file, 16843009 << file);
+  }
+  static empty() {
+    return new _SquareSet(0, 0);
+  }
+  static full() {
+    return new _SquareSet(4294967295, 4294967295);
+  }
+  static corners() {
+    return new _SquareSet(129, 2164260864);
+  }
+  static center() {
+    return new _SquareSet(402653184, 24);
+  }
+  static backranks() {
+    return new _SquareSet(255, 4278190080);
+  }
+  static backrank(color) {
+    return color === "white" ? new _SquareSet(255, 0) : new _SquareSet(0, 4278190080);
+  }
+  static lightSquares() {
+    return new _SquareSet(1437226410, 1437226410);
+  }
+  static darkSquares() {
+    return new _SquareSet(2857740885, 2857740885);
+  }
+  complement() {
+    return new _SquareSet(~this.lo, ~this.hi);
+  }
+  xor(other) {
+    return new _SquareSet(this.lo ^ other.lo, this.hi ^ other.hi);
+  }
+  union(other) {
+    return new _SquareSet(this.lo | other.lo, this.hi | other.hi);
+  }
+  intersect(other) {
+    return new _SquareSet(this.lo & other.lo, this.hi & other.hi);
+  }
+  diff(other) {
+    return new _SquareSet(this.lo & ~other.lo, this.hi & ~other.hi);
+  }
+  intersects(other) {
+    return this.intersect(other).nonEmpty();
+  }
+  isDisjoint(other) {
+    return this.intersect(other).isEmpty();
+  }
+  supersetOf(other) {
+    return other.diff(this).isEmpty();
+  }
+  subsetOf(other) {
+    return this.diff(other).isEmpty();
+  }
+  shr64(shift) {
+    if (shift >= 64)
+      return _SquareSet.empty();
+    if (shift >= 32)
+      return new _SquareSet(this.hi >>> shift - 32, 0);
+    if (shift > 0)
+      return new _SquareSet(this.lo >>> shift ^ this.hi << 32 - shift, this.hi >>> shift);
+    return this;
+  }
+  shl64(shift) {
+    if (shift >= 64)
+      return _SquareSet.empty();
+    if (shift >= 32)
+      return new _SquareSet(0, this.lo << shift - 32);
+    if (shift > 0)
+      return new _SquareSet(this.lo << shift, this.hi << shift ^ this.lo >>> 32 - shift);
+    return this;
+  }
+  bswap64() {
+    return new _SquareSet(bswap32(this.hi), bswap32(this.lo));
+  }
+  rbit64() {
+    return new _SquareSet(rbit32(this.hi), rbit32(this.lo));
+  }
+  minus64(other) {
+    const lo = this.lo - other.lo;
+    const c = (lo & other.lo & 1) + (other.lo >>> 1) + (lo >>> 1) >>> 31;
+    return new _SquareSet(lo, this.hi - (other.hi + c));
+  }
+  equals(other) {
+    return this.lo === other.lo && this.hi === other.hi;
+  }
+  size() {
+    return popcnt32(this.lo) + popcnt32(this.hi);
+  }
+  isEmpty() {
+    return this.lo === 0 && this.hi === 0;
+  }
+  nonEmpty() {
+    return this.lo !== 0 || this.hi !== 0;
+  }
+  has(square) {
+    return (square >= 32 ? this.hi & 1 << square - 32 : this.lo & 1 << square) !== 0;
+  }
+  set(square, on) {
+    return on ? this.with(square) : this.without(square);
+  }
+  with(square) {
+    return square >= 32 ? new _SquareSet(this.lo, this.hi | 1 << square - 32) : new _SquareSet(this.lo | 1 << square, this.hi);
+  }
+  without(square) {
+    return square >= 32 ? new _SquareSet(this.lo, this.hi & ~(1 << square - 32)) : new _SquareSet(this.lo & ~(1 << square), this.hi);
+  }
+  toggle(square) {
+    return square >= 32 ? new _SquareSet(this.lo, this.hi ^ 1 << square - 32) : new _SquareSet(this.lo ^ 1 << square, this.hi);
+  }
+  last() {
+    if (this.hi !== 0)
+      return 63 - Math.clz32(this.hi);
+    if (this.lo !== 0)
+      return 31 - Math.clz32(this.lo);
+    return;
+  }
+  first() {
+    if (this.lo !== 0)
+      return 31 - Math.clz32(this.lo & -this.lo);
+    if (this.hi !== 0)
+      return 63 - Math.clz32(this.hi & -this.hi);
+    return;
+  }
+  withoutFirst() {
+    if (this.lo !== 0)
+      return new _SquareSet(this.lo & this.lo - 1, this.hi);
+    return new _SquareSet(0, this.hi & this.hi - 1);
+  }
+  moreThanOne() {
+    return this.hi !== 0 && this.lo !== 0 || (this.lo & this.lo - 1) !== 0 || (this.hi & this.hi - 1) !== 0;
+  }
+  singleSquare() {
+    return this.moreThanOne() ? void 0 : this.last();
+  }
+  *[Symbol.iterator]() {
+    let lo = this.lo;
+    let hi = this.hi;
+    while (lo !== 0) {
+      const idx = 31 - Math.clz32(lo & -lo);
+      lo ^= 1 << idx;
+      yield idx;
+    }
+    while (hi !== 0) {
+      const idx = 31 - Math.clz32(hi & -hi);
+      hi ^= 1 << idx;
+      yield 32 + idx;
+    }
+  }
+  *reversed() {
+    let lo = this.lo;
+    let hi = this.hi;
+    while (hi !== 0) {
+      const idx = 31 - Math.clz32(hi);
+      hi ^= 1 << idx;
+      yield 32 + idx;
+    }
+    while (lo !== 0) {
+      const idx = 31 - Math.clz32(lo);
+      lo ^= 1 << idx;
+      yield idx;
+    }
+  }
+};
+
+// node_modules/chessops/dist/types.js
+var FILE_NAMES = ["a", "b", "c", "d", "e", "f", "g", "h"];
+var RANK_NAMES = ["1", "2", "3", "4", "5", "6", "7", "8"];
+var COLORS = ["white", "black"];
+var ROLES = ["pawn", "knight", "bishop", "rook", "queen", "king"];
+var CASTLING_SIDES = ["a", "h"];
+var isDrop = (v) => "role" in v;
+
+// node_modules/chessops/dist/util.js
+var defined = (v) => v !== void 0;
+var opposite2 = (color) => color === "white" ? "black" : "white";
+var squareRank = (square) => square >> 3;
+var squareFile = (square) => square & 7;
+var squareFromCoords = (file, rank) => 0 <= file && file < 8 && 0 <= rank && rank < 8 ? file + 8 * rank : void 0;
+var roleToChar = (role) => {
+  switch (role) {
+    case "pawn":
+      return "p";
+    case "knight":
+      return "n";
+    case "bishop":
+      return "b";
+    case "rook":
+      return "r";
+    case "queen":
+      return "q";
+    case "king":
+      return "k";
+  }
+};
+function charToRole(ch) {
+  switch (ch.toLowerCase()) {
+    case "p":
+      return "pawn";
+    case "n":
+      return "knight";
+    case "b":
+      return "bishop";
+    case "r":
+      return "rook";
+    case "q":
+      return "queen";
+    case "k":
+      return "king";
+    default:
+      return;
+  }
+}
+function parseSquare(str) {
+  if (str.length !== 2)
+    return;
+  return squareFromCoords(str.charCodeAt(0) - "a".charCodeAt(0), str.charCodeAt(1) - "1".charCodeAt(0));
+}
+var makeSquare = (square) => FILE_NAMES[squareFile(square)] + RANK_NAMES[squareRank(square)];
+var kingCastlesTo = (color, side) => color === "white" ? side === "a" ? 2 : 6 : side === "a" ? 58 : 62;
+var rookCastlesTo = (color, side) => color === "white" ? side === "a" ? 3 : 5 : side === "a" ? 59 : 61;
+
+// node_modules/chessops/dist/attacks.js
+var computeRange = (square, deltas) => {
+  let range = SquareSet.empty();
+  for (const delta of deltas) {
+    const sq = square + delta;
+    if (0 <= sq && sq < 64 && Math.abs(squareFile(square) - squareFile(sq)) <= 2) {
+      range = range.with(sq);
+    }
+  }
+  return range;
+};
+var tabulate = (f) => {
+  const table = [];
+  for (let square = 0; square < 64; square++)
+    table[square] = f(square);
+  return table;
+};
+var KING_ATTACKS = tabulate((sq) => computeRange(sq, [-9, -8, -7, -1, 1, 7, 8, 9]));
+var KNIGHT_ATTACKS = tabulate((sq) => computeRange(sq, [-17, -15, -10, -6, 6, 10, 15, 17]));
+var PAWN_ATTACKS = {
+  white: tabulate((sq) => computeRange(sq, [7, 9])),
+  black: tabulate((sq) => computeRange(sq, [-7, -9]))
+};
+var kingAttacks = (square) => KING_ATTACKS[square];
+var knightAttacks = (square) => KNIGHT_ATTACKS[square];
+var pawnAttacks = (color, square) => PAWN_ATTACKS[color][square];
+var FILE_RANGE = tabulate((sq) => SquareSet.fromFile(squareFile(sq)).without(sq));
+var RANK_RANGE = tabulate((sq) => SquareSet.fromRank(squareRank(sq)).without(sq));
+var DIAG_RANGE = tabulate((sq) => {
+  const diag = new SquareSet(134480385, 2151686160);
+  const shift = 8 * (squareRank(sq) - squareFile(sq));
+  return (shift >= 0 ? diag.shl64(shift) : diag.shr64(-shift)).without(sq);
+});
+var ANTI_DIAG_RANGE = tabulate((sq) => {
+  const diag = new SquareSet(270549120, 16909320);
+  const shift = 8 * (squareRank(sq) + squareFile(sq) - 7);
+  return (shift >= 0 ? diag.shl64(shift) : diag.shr64(-shift)).without(sq);
+});
+var hyperbola = (sq, range, occupied) => {
+  const o = range.intersect(occupied);
+  const fwd = o.minus64(SquareSet.fromSquare(sq));
+  const rev = o.bswap64().minus64(SquareSet.fromSquare(56 ^ sq));
+  return fwd.xor(rev.bswap64()).intersect(range);
+};
+var rankAttacks = (sq, occupied) => {
+  const range = RANK_RANGE[sq];
+  const o = range.intersect(occupied);
+  const fwd = o.minus64(SquareSet.fromSquare(sq));
+  const rev = o.rbit64().minus64(SquareSet.fromSquare(63 - sq));
+  return fwd.xor(rev.rbit64()).intersect(range);
+};
+var bishopAttacks = (square, occupied) => {
+  return hyperbola(square, DIAG_RANGE[square], occupied).xor(hyperbola(square, ANTI_DIAG_RANGE[square], occupied));
+};
+var rookAttacks = (square, occupied) => hyperbola(square, FILE_RANGE[square], occupied).xor(rankAttacks(square, occupied));
+var queenAttacks = (square, occupied) => bishopAttacks(square, occupied).xor(rookAttacks(square, occupied));
+var attacks = (piece, square, occupied) => {
+  switch (piece.role) {
+    case "pawn":
+      return pawnAttacks(piece.color, square);
+    case "knight":
+      return knightAttacks(square);
+    case "bishop":
+      return bishopAttacks(square, occupied);
+    case "rook":
+      return rookAttacks(square, occupied);
+    case "queen":
+      return queenAttacks(square, occupied);
+    case "king":
+      return kingAttacks(square);
+  }
+};
+var ray = (a, b) => {
+  const other = SquareSet.fromSquare(b);
+  if (RANK_RANGE[a].intersects(other))
+    return RANK_RANGE[a].with(a);
+  if (ANTI_DIAG_RANGE[a].intersects(other))
+    return ANTI_DIAG_RANGE[a].with(a);
+  if (DIAG_RANGE[a].intersects(other))
+    return DIAG_RANGE[a].with(a);
+  if (FILE_RANGE[a].intersects(other))
+    return FILE_RANGE[a].with(a);
+  return SquareSet.empty();
+};
+var between = (a, b) => ray(a, b).intersect(SquareSet.full().shl64(a).xor(SquareSet.full().shl64(b))).withoutFirst();
+
+// node_modules/chessops/dist/board.js
+var Board = class _Board {
+  constructor() {
+  }
+  static default() {
+    const board = new _Board();
+    board.reset();
+    return board;
+  }
+  /**
+   * Resets all pieces to the default starting position for standard chess.
+   */
+  reset() {
+    this.occupied = new SquareSet(65535, 4294901760);
+    this.promoted = SquareSet.empty();
+    this.white = new SquareSet(65535, 0);
+    this.black = new SquareSet(0, 4294901760);
+    this.pawn = new SquareSet(65280, 16711680);
+    this.knight = new SquareSet(66, 1107296256);
+    this.bishop = new SquareSet(36, 603979776);
+    this.rook = new SquareSet(129, 2164260864);
+    this.queen = new SquareSet(8, 134217728);
+    this.king = new SquareSet(16, 268435456);
+  }
+  static empty() {
+    const board = new _Board();
+    board.clear();
+    return board;
+  }
+  clear() {
+    this.occupied = SquareSet.empty();
+    this.promoted = SquareSet.empty();
+    for (const color of COLORS)
+      this[color] = SquareSet.empty();
+    for (const role of ROLES)
+      this[role] = SquareSet.empty();
+  }
+  clone() {
+    const board = new _Board();
+    board.occupied = this.occupied;
+    board.promoted = this.promoted;
+    for (const color of COLORS)
+      board[color] = this[color];
+    for (const role of ROLES)
+      board[role] = this[role];
+    return board;
+  }
+  getColor(square) {
+    if (this.white.has(square))
+      return "white";
+    if (this.black.has(square))
+      return "black";
+    return;
+  }
+  getRole(square) {
+    for (const role of ROLES) {
+      if (this[role].has(square))
+        return role;
+    }
+    return;
+  }
+  get(square) {
+    const color = this.getColor(square);
+    if (!color)
+      return;
+    const role = this.getRole(square);
+    const promoted = this.promoted.has(square);
+    return { color, role, promoted };
+  }
+  /**
+   * Removes and returns the piece from the given `square`, if any.
+   */
+  take(square) {
+    const piece = this.get(square);
+    if (piece) {
+      this.occupied = this.occupied.without(square);
+      this[piece.color] = this[piece.color].without(square);
+      this[piece.role] = this[piece.role].without(square);
+      if (piece.promoted)
+        this.promoted = this.promoted.without(square);
+    }
+    return piece;
+  }
+  /**
+   * Put `piece` onto `square`, potentially replacing an existing piece.
+   * Returns the existing piece, if any.
+   */
+  set(square, piece) {
+    const old = this.take(square);
+    this.occupied = this.occupied.with(square);
+    this[piece.color] = this[piece.color].with(square);
+    this[piece.role] = this[piece.role].with(square);
+    if (piece.promoted)
+      this.promoted = this.promoted.with(square);
+    return old;
+  }
+  has(square) {
+    return this.occupied.has(square);
+  }
+  *[Symbol.iterator]() {
+    for (const square of this.occupied) {
+      yield [square, this.get(square)];
+    }
+  }
+  pieces(color, role) {
+    return this[color].intersect(this[role]);
+  }
+  rooksAndQueens() {
+    return this.rook.union(this.queen);
+  }
+  bishopsAndQueens() {
+    return this.bishop.union(this.queen);
+  }
+  steppers() {
+    return this.knight.union(this.pawn).union(this.king);
+  }
+  sliders() {
+    return this.bishop.union(this.rook).union(this.queen);
+  }
+  /**
+   * Finds the unique king of the given `color`, if any.
+   */
+  kingOf(color) {
+    return this.pieces(color, "king").singleSquare();
+  }
+};
+
+// node_modules/chessops/dist/chess.js
+var IllegalSetup;
+(function(IllegalSetup2) {
+  IllegalSetup2["Empty"] = "ERR_EMPTY";
+  IllegalSetup2["OppositeCheck"] = "ERR_OPPOSITE_CHECK";
+  IllegalSetup2["PawnsOnBackrank"] = "ERR_PAWNS_ON_BACKRANK";
+  IllegalSetup2["Kings"] = "ERR_KINGS";
+  IllegalSetup2["Variant"] = "ERR_VARIANT";
+})(IllegalSetup || (IllegalSetup = {}));
+var PositionError = class extends Error {
+};
+var attacksTo = (square, attacker, board, occupied) => board[attacker].intersect(rookAttacks(square, occupied).intersect(board.rooksAndQueens()).union(bishopAttacks(square, occupied).intersect(board.bishopsAndQueens())).union(knightAttacks(square).intersect(board.knight)).union(kingAttacks(square).intersect(board.king)).union(pawnAttacks(opposite2(attacker), square).intersect(board.pawn)));
+var Castles = class _Castles {
+  constructor() {
+  }
+  static default() {
+    const castles = new _Castles();
+    castles.castlingRights = SquareSet.corners();
+    castles.rook = {
+      white: { a: 0, h: 7 },
+      black: { a: 56, h: 63 }
+    };
+    castles.path = {
+      white: { a: new SquareSet(14, 0), h: new SquareSet(96, 0) },
+      black: { a: new SquareSet(0, 234881024), h: new SquareSet(0, 1610612736) }
+    };
+    return castles;
+  }
+  static empty() {
+    const castles = new _Castles();
+    castles.castlingRights = SquareSet.empty();
+    castles.rook = {
+      white: { a: void 0, h: void 0 },
+      black: { a: void 0, h: void 0 }
+    };
+    castles.path = {
+      white: { a: SquareSet.empty(), h: SquareSet.empty() },
+      black: { a: SquareSet.empty(), h: SquareSet.empty() }
+    };
+    return castles;
+  }
+  clone() {
+    const castles = new _Castles();
+    castles.castlingRights = this.castlingRights;
+    castles.rook = {
+      white: { a: this.rook.white.a, h: this.rook.white.h },
+      black: { a: this.rook.black.a, h: this.rook.black.h }
+    };
+    castles.path = {
+      white: { a: this.path.white.a, h: this.path.white.h },
+      black: { a: this.path.black.a, h: this.path.black.h }
+    };
+    return castles;
+  }
+  add(color, side, king2, rook2) {
+    const kingTo = kingCastlesTo(color, side);
+    const rookTo = rookCastlesTo(color, side);
+    this.castlingRights = this.castlingRights.with(rook2);
+    this.rook[color][side] = rook2;
+    this.path[color][side] = between(rook2, rookTo).with(rookTo).union(between(king2, kingTo).with(kingTo)).without(king2).without(rook2);
+  }
+  static fromSetup(setup) {
+    const castles = _Castles.empty();
+    const rooks = setup.castlingRights.intersect(setup.board.rook);
+    for (const color of COLORS) {
+      const backrank = SquareSet.backrank(color);
+      const king2 = setup.board.kingOf(color);
+      if (!defined(king2) || !backrank.has(king2))
+        continue;
+      const side = rooks.intersect(setup.board[color]).intersect(backrank);
+      const aSide = side.first();
+      if (defined(aSide) && aSide < king2)
+        castles.add(color, "a", king2, aSide);
+      const hSide = side.last();
+      if (defined(hSide) && king2 < hSide)
+        castles.add(color, "h", king2, hSide);
+    }
+    return castles;
+  }
+  discardRook(square) {
+    if (this.castlingRights.has(square)) {
+      this.castlingRights = this.castlingRights.without(square);
+      for (const color of COLORS) {
+        for (const side of CASTLING_SIDES) {
+          if (this.rook[color][side] === square)
+            this.rook[color][side] = void 0;
+        }
+      }
+    }
+  }
+  discardColor(color) {
+    this.castlingRights = this.castlingRights.diff(SquareSet.backrank(color));
+    this.rook[color].a = void 0;
+    this.rook[color].h = void 0;
+  }
+};
+var Position = class {
+  constructor(rules) {
+    this.rules = rules;
+  }
+  reset() {
+    this.board = Board.default();
+    this.pockets = void 0;
+    this.turn = "white";
+    this.castles = Castles.default();
+    this.epSquare = void 0;
+    this.remainingChecks = void 0;
+    this.halfmoves = 0;
+    this.fullmoves = 1;
+  }
+  setupUnchecked(setup) {
+    this.board = setup.board.clone();
+    this.board.promoted = SquareSet.empty();
+    this.pockets = void 0;
+    this.turn = setup.turn;
+    this.castles = Castles.fromSetup(setup);
+    this.epSquare = validEpSquare(this, setup.epSquare);
+    this.remainingChecks = void 0;
+    this.halfmoves = setup.halfmoves;
+    this.fullmoves = setup.fullmoves;
+  }
+  // When subclassing overwrite at least:
+  //
+  // - static default()
+  // - static fromSetup()
+  // - static clone()
+  //
+  // - dests()
+  // - isVariantEnd()
+  // - variantOutcome()
+  // - hasInsufficientMaterial()
+  // - isStandardMaterial()
+  kingAttackers(square, attacker, occupied) {
+    return attacksTo(square, attacker, this.board, occupied);
+  }
+  playCaptureAt(square, captured) {
+    this.halfmoves = 0;
+    if (captured.role === "rook")
+      this.castles.discardRook(square);
+    if (this.pockets)
+      this.pockets[opposite2(captured.color)][captured.promoted ? "pawn" : captured.role]++;
+  }
+  ctx() {
+    const variantEnd = this.isVariantEnd();
+    const king2 = this.board.kingOf(this.turn);
+    if (!defined(king2)) {
+      return { king: king2, blockers: SquareSet.empty(), checkers: SquareSet.empty(), variantEnd, mustCapture: false };
+    }
+    const snipers = rookAttacks(king2, SquareSet.empty()).intersect(this.board.rooksAndQueens()).union(bishopAttacks(king2, SquareSet.empty()).intersect(this.board.bishopsAndQueens())).intersect(this.board[opposite2(this.turn)]);
+    let blockers = SquareSet.empty();
+    for (const sniper of snipers) {
+      const b = between(king2, sniper).intersect(this.board.occupied);
+      if (!b.moreThanOne())
+        blockers = blockers.union(b);
+    }
+    const checkers = this.kingAttackers(king2, opposite2(this.turn), this.board.occupied);
+    return {
+      king: king2,
+      blockers,
+      checkers,
+      variantEnd,
+      mustCapture: false
+    };
+  }
+  clone() {
+    var _a, _b;
+    const pos = new this.constructor();
+    pos.board = this.board.clone();
+    pos.pockets = (_a = this.pockets) === null || _a === void 0 ? void 0 : _a.clone();
+    pos.turn = this.turn;
+    pos.castles = this.castles.clone();
+    pos.epSquare = this.epSquare;
+    pos.remainingChecks = (_b = this.remainingChecks) === null || _b === void 0 ? void 0 : _b.clone();
+    pos.halfmoves = this.halfmoves;
+    pos.fullmoves = this.fullmoves;
+    return pos;
+  }
+  validate() {
+    if (this.board.occupied.isEmpty())
+      return Result.err(new PositionError(IllegalSetup.Empty));
+    if (this.board.king.size() !== 2)
+      return Result.err(new PositionError(IllegalSetup.Kings));
+    if (!defined(this.board.kingOf(this.turn)))
+      return Result.err(new PositionError(IllegalSetup.Kings));
+    const otherKing = this.board.kingOf(opposite2(this.turn));
+    if (!defined(otherKing))
+      return Result.err(new PositionError(IllegalSetup.Kings));
+    if (this.kingAttackers(otherKing, this.turn, this.board.occupied).nonEmpty()) {
+      return Result.err(new PositionError(IllegalSetup.OppositeCheck));
+    }
+    if (SquareSet.backranks().intersects(this.board.pawn)) {
+      return Result.err(new PositionError(IllegalSetup.PawnsOnBackrank));
+    }
+    return Result.ok(void 0);
+  }
+  dropDests(_ctx) {
+    return SquareSet.empty();
+  }
+  dests(square, ctx) {
+    ctx = ctx || this.ctx();
+    if (ctx.variantEnd)
+      return SquareSet.empty();
+    const piece = this.board.get(square);
+    if (!piece || piece.color !== this.turn)
+      return SquareSet.empty();
+    let pseudo, legal;
+    if (piece.role === "pawn") {
+      pseudo = pawnAttacks(this.turn, square).intersect(this.board[opposite2(this.turn)]);
+      const delta = this.turn === "white" ? 8 : -8;
+      const step2 = square + delta;
+      if (0 <= step2 && step2 < 64 && !this.board.occupied.has(step2)) {
+        pseudo = pseudo.with(step2);
+        const canDoubleStep = this.turn === "white" ? square < 16 : square >= 64 - 16;
+        const doubleStep = step2 + delta;
+        if (canDoubleStep && !this.board.occupied.has(doubleStep)) {
+          pseudo = pseudo.with(doubleStep);
+        }
+      }
+      if (defined(this.epSquare) && canCaptureEp(this, square, ctx)) {
+        legal = SquareSet.fromSquare(this.epSquare);
+      }
+    } else if (piece.role === "bishop")
+      pseudo = bishopAttacks(square, this.board.occupied);
+    else if (piece.role === "knight")
+      pseudo = knightAttacks(square);
+    else if (piece.role === "rook")
+      pseudo = rookAttacks(square, this.board.occupied);
+    else if (piece.role === "queen")
+      pseudo = queenAttacks(square, this.board.occupied);
+    else
+      pseudo = kingAttacks(square);
+    pseudo = pseudo.diff(this.board[this.turn]);
+    if (defined(ctx.king)) {
+      if (piece.role === "king") {
+        const occ = this.board.occupied.without(square);
+        for (const to of pseudo) {
+          if (this.kingAttackers(to, opposite2(this.turn), occ).nonEmpty())
+            pseudo = pseudo.without(to);
+        }
+        return pseudo.union(castlingDest(this, "a", ctx)).union(castlingDest(this, "h", ctx));
+      }
+      if (ctx.checkers.nonEmpty()) {
+        const checker = ctx.checkers.singleSquare();
+        if (!defined(checker))
+          return SquareSet.empty();
+        pseudo = pseudo.intersect(between(checker, ctx.king).with(checker));
+      }
+      if (ctx.blockers.has(square))
+        pseudo = pseudo.intersect(ray(square, ctx.king));
+    }
+    if (legal)
+      pseudo = pseudo.union(legal);
+    return pseudo;
+  }
+  isVariantEnd() {
+    return false;
+  }
+  variantOutcome(_ctx) {
+    return;
+  }
+  hasInsufficientMaterial(color) {
+    if (this.board[color].intersect(this.board.pawn.union(this.board.rooksAndQueens())).nonEmpty())
+      return false;
+    if (this.board[color].intersects(this.board.knight)) {
+      return this.board[color].size() <= 2 && this.board[opposite2(color)].diff(this.board.king).diff(this.board.queen).isEmpty();
+    }
+    if (this.board[color].intersects(this.board.bishop)) {
+      const sameColor = !this.board.bishop.intersects(SquareSet.darkSquares()) || !this.board.bishop.intersects(SquareSet.lightSquares());
+      return sameColor && this.board.pawn.isEmpty() && this.board.knight.isEmpty();
+    }
+    return true;
+  }
+  // The following should be identical in all subclasses
+  toSetup() {
+    var _a, _b;
+    return {
+      board: this.board.clone(),
+      pockets: (_a = this.pockets) === null || _a === void 0 ? void 0 : _a.clone(),
+      turn: this.turn,
+      castlingRights: this.castles.castlingRights,
+      epSquare: legalEpSquare(this),
+      remainingChecks: (_b = this.remainingChecks) === null || _b === void 0 ? void 0 : _b.clone(),
+      halfmoves: Math.min(this.halfmoves, 150),
+      fullmoves: Math.min(Math.max(this.fullmoves, 1), 9999)
+    };
+  }
+  isInsufficientMaterial() {
+    return COLORS.every((color) => this.hasInsufficientMaterial(color));
+  }
+  hasDests(ctx) {
+    ctx = ctx || this.ctx();
+    for (const square of this.board[this.turn]) {
+      if (this.dests(square, ctx).nonEmpty())
+        return true;
+    }
+    return this.dropDests(ctx).nonEmpty();
+  }
+  isLegal(move3, ctx) {
+    if (isDrop(move3)) {
+      if (!this.pockets || this.pockets[this.turn][move3.role] <= 0)
+        return false;
+      if (move3.role === "pawn" && SquareSet.backranks().has(move3.to))
+        return false;
+      return this.dropDests(ctx).has(move3.to);
+    } else {
+      if (move3.promotion === "pawn")
+        return false;
+      if (move3.promotion === "king" && this.rules !== "antichess")
+        return false;
+      if (!!move3.promotion !== (this.board.pawn.has(move3.from) && SquareSet.backranks().has(move3.to)))
+        return false;
+      const dests = this.dests(move3.from, ctx);
+      return dests.has(move3.to) || dests.has(normalizeMove(this, move3).to);
+    }
+  }
+  isCheck() {
+    const king2 = this.board.kingOf(this.turn);
+    return defined(king2) && this.kingAttackers(king2, opposite2(this.turn), this.board.occupied).nonEmpty();
+  }
+  isEnd(ctx) {
+    if (ctx ? ctx.variantEnd : this.isVariantEnd())
+      return true;
+    return this.isInsufficientMaterial() || !this.hasDests(ctx);
+  }
+  isCheckmate(ctx) {
+    ctx = ctx || this.ctx();
+    return !ctx.variantEnd && ctx.checkers.nonEmpty() && !this.hasDests(ctx);
+  }
+  isStalemate(ctx) {
+    ctx = ctx || this.ctx();
+    return !ctx.variantEnd && ctx.checkers.isEmpty() && !this.hasDests(ctx);
+  }
+  outcome(ctx) {
+    const variantOutcome = this.variantOutcome(ctx);
+    if (variantOutcome)
+      return variantOutcome;
+    ctx = ctx || this.ctx();
+    if (this.isCheckmate(ctx))
+      return { winner: opposite2(this.turn) };
+    else if (this.isInsufficientMaterial() || this.isStalemate(ctx))
+      return { winner: void 0 };
+    else
+      return;
+  }
+  allDests(ctx) {
+    ctx = ctx || this.ctx();
+    const d = /* @__PURE__ */ new Map();
+    if (ctx.variantEnd)
+      return d;
+    for (const square of this.board[this.turn]) {
+      d.set(square, this.dests(square, ctx));
+    }
+    return d;
+  }
+  play(move3) {
+    const turn = this.turn;
+    const epSquare = this.epSquare;
+    const castling = castlingSide(this, move3);
+    this.epSquare = void 0;
+    this.halfmoves += 1;
+    if (turn === "black")
+      this.fullmoves += 1;
+    this.turn = opposite2(turn);
+    if (isDrop(move3)) {
+      this.board.set(move3.to, { role: move3.role, color: turn });
+      if (this.pockets)
+        this.pockets[turn][move3.role]--;
+      if (move3.role === "pawn")
+        this.halfmoves = 0;
+    } else {
+      const piece = this.board.take(move3.from);
+      if (!piece)
+        return;
+      let epCapture;
+      if (piece.role === "pawn") {
+        this.halfmoves = 0;
+        if (move3.to === epSquare) {
+          epCapture = this.board.take(move3.to + (turn === "white" ? -8 : 8));
+        }
+        const delta = move3.from - move3.to;
+        if (Math.abs(delta) === 16 && 8 <= move3.from && move3.from <= 55) {
+          this.epSquare = move3.from + move3.to >> 1;
+        }
+        if (move3.promotion) {
+          piece.role = move3.promotion;
+          piece.promoted = !!this.pockets;
+        }
+      } else if (piece.role === "rook") {
+        this.castles.discardRook(move3.from);
+      } else if (piece.role === "king") {
+        if (castling) {
+          const rookFrom = this.castles.rook[turn][castling];
+          if (defined(rookFrom)) {
+            const rook2 = this.board.take(rookFrom);
+            this.board.set(kingCastlesTo(turn, castling), piece);
+            if (rook2)
+              this.board.set(rookCastlesTo(turn, castling), rook2);
+          }
+        }
+        this.castles.discardColor(turn);
+      }
+      if (!castling) {
+        const capture = this.board.set(move3.to, piece) || epCapture;
+        if (capture)
+          this.playCaptureAt(move3.to, capture);
+      }
+    }
+    if (this.remainingChecks) {
+      if (this.isCheck())
+        this.remainingChecks[turn] = Math.max(this.remainingChecks[turn] - 1, 0);
+    }
+  }
+};
+var Chess = class extends Position {
+  constructor() {
+    super("chess");
+  }
+  static default() {
+    const pos = new this();
+    pos.reset();
+    return pos;
+  }
+  static fromSetup(setup) {
+    const pos = new this();
+    pos.setupUnchecked(setup);
+    return pos.validate().map((_) => pos);
+  }
+  clone() {
+    return super.clone();
+  }
+};
+var validEpSquare = (pos, square) => {
+  if (!defined(square))
+    return;
+  const epRank = pos.turn === "white" ? 5 : 2;
+  const forward = pos.turn === "white" ? 8 : -8;
+  if (squareRank(square) !== epRank)
+    return;
+  if (pos.board.occupied.has(square) || pos.board.occupied.has(square + forward))
+    return;
+  const pawn2 = square - forward;
+  if (!pos.board.pawn.has(pawn2) || !pos.board[opposite2(pos.turn)].has(pawn2))
+    return;
+  return square;
+};
+var legalEpSquare = (pos) => {
+  if (!defined(pos.epSquare))
+    return;
+  const ctx = pos.ctx();
+  const ourPawns = pos.board.pieces(pos.turn, "pawn");
+  const candidates = ourPawns.intersect(pawnAttacks(opposite2(pos.turn), pos.epSquare));
+  for (const candidate of candidates) {
+    if (pos.dests(candidate, ctx).has(pos.epSquare))
+      return pos.epSquare;
+  }
+  return;
+};
+var canCaptureEp = (pos, pawnFrom, ctx) => {
+  if (!defined(pos.epSquare))
+    return false;
+  if (!pawnAttacks(pos.turn, pawnFrom).has(pos.epSquare))
+    return false;
+  if (!defined(ctx.king))
+    return true;
+  const delta = pos.turn === "white" ? 8 : -8;
+  const captured = pos.epSquare - delta;
+  return pos.kingAttackers(ctx.king, opposite2(pos.turn), pos.board.occupied.toggle(pawnFrom).toggle(captured).with(pos.epSquare)).without(captured).isEmpty();
+};
+var castlingDest = (pos, side, ctx) => {
+  if (!defined(ctx.king) || ctx.checkers.nonEmpty())
+    return SquareSet.empty();
+  const rook2 = pos.castles.rook[pos.turn][side];
+  if (!defined(rook2))
+    return SquareSet.empty();
+  if (pos.castles.path[pos.turn][side].intersects(pos.board.occupied))
+    return SquareSet.empty();
+  const kingTo = kingCastlesTo(pos.turn, side);
+  const kingPath = between(ctx.king, kingTo);
+  const occ = pos.board.occupied.without(ctx.king);
+  for (const sq of kingPath) {
+    if (pos.kingAttackers(sq, opposite2(pos.turn), occ).nonEmpty())
+      return SquareSet.empty();
+  }
+  const rookTo = rookCastlesTo(pos.turn, side);
+  const after = pos.board.occupied.toggle(ctx.king).toggle(rook2).toggle(rookTo);
+  if (pos.kingAttackers(kingTo, opposite2(pos.turn), after).nonEmpty())
+    return SquareSet.empty();
+  return SquareSet.fromSquare(rook2);
+};
+var castlingSide = (pos, move3) => {
+  if (isDrop(move3))
+    return;
+  const delta = move3.to - move3.from;
+  if (Math.abs(delta) !== 2 && !pos.board[pos.turn].has(move3.to))
+    return;
+  if (!pos.board.king.has(move3.from))
+    return;
+  return delta > 0 ? "h" : "a";
+};
+var normalizeMove = (pos, move3) => {
+  const side = castlingSide(pos, move3);
+  if (!side)
+    return move3;
+  const rookFrom = pos.castles.rook[pos.turn][side];
+  return {
+    from: move3.from,
+    to: defined(rookFrom) ? rookFrom : move3.to
+  };
+};
+
+// node_modules/chessops/dist/san.js
+var parseSan = (pos, san) => {
+  const ctx = pos.ctx();
+  const match = san.match(/^([NBRQK])?([a-h])?([1-8])?[-x]?([a-h][1-8])(?:=?([nbrqkNBRQK]))?[+#]?$/);
+  if (!match) {
+    let castlingSide2;
+    if (san === "O-O" || san === "O-O+" || san === "O-O#")
+      castlingSide2 = "h";
+    else if (san === "O-O-O" || san === "O-O-O+" || san === "O-O-O#")
+      castlingSide2 = "a";
+    if (castlingSide2) {
+      const rook2 = pos.castles.rook[pos.turn][castlingSide2];
+      if (!defined(ctx.king) || !defined(rook2) || !pos.dests(ctx.king, ctx).has(rook2))
+        return;
+      return {
+        from: ctx.king,
+        to: rook2
+      };
+    }
+    const match2 = san.match(/^([pnbrqkPNBRQK])?@([a-h][1-8])[+#]?$/);
+    if (!match2)
+      return;
+    const move3 = {
+      role: match2[1] ? charToRole(match2[1]) : "pawn",
+      to: parseSquare(match2[2])
+    };
+    return pos.isLegal(move3, ctx) ? move3 : void 0;
+  }
+  const role = match[1] ? charToRole(match[1]) : "pawn";
+  const to = parseSquare(match[4]);
+  const promotion = match[5] ? charToRole(match[5]) : void 0;
+  if (!!promotion !== (role === "pawn" && SquareSet.backranks().has(to)))
+    return;
+  if (promotion === "king" && pos.rules !== "antichess")
+    return;
+  let candidates = pos.board.pieces(pos.turn, role);
+  if (role === "pawn" && !match[2])
+    candidates = candidates.intersect(SquareSet.fromFile(squareFile(to)));
+  else if (match[2])
+    candidates = candidates.intersect(SquareSet.fromFile(match[2].charCodeAt(0) - "a".charCodeAt(0)));
+  if (match[3])
+    candidates = candidates.intersect(SquareSet.fromRank(match[3].charCodeAt(0) - "1".charCodeAt(0)));
+  const pawnAdvance = role === "pawn" ? SquareSet.fromFile(squareFile(to)) : SquareSet.empty();
+  candidates = candidates.intersect(pawnAdvance.union(attacks({ color: opposite2(pos.turn), role }, to, pos.board.occupied)));
+  let from;
+  for (const candidate of candidates) {
+    if (pos.dests(candidate, ctx).has(to)) {
+      if (defined(from))
+        return;
+      from = candidate;
+    }
+  }
+  if (!defined(from))
+    return;
+  return {
+    from,
+    to,
+    promotion
+  };
+};
+
+// node_modules/chessops/dist/fen.js
+var INITIAL_BOARD_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR";
+var INITIAL_EPD = INITIAL_BOARD_FEN + " w KQkq -";
+var INITIAL_FEN = INITIAL_EPD + " 0 1";
+var EMPTY_BOARD_FEN = "8/8/8/8/8/8/8/8";
+var EMPTY_EPD = EMPTY_BOARD_FEN + " w - -";
+var EMPTY_FEN = EMPTY_EPD + " 0 1";
+var InvalidFen;
+(function(InvalidFen2) {
+  InvalidFen2["Fen"] = "ERR_FEN";
+  InvalidFen2["Board"] = "ERR_BOARD";
+  InvalidFen2["Pockets"] = "ERR_POCKETS";
+  InvalidFen2["Turn"] = "ERR_TURN";
+  InvalidFen2["Castling"] = "ERR_CASTLING";
+  InvalidFen2["EpSquare"] = "ERR_EP_SQUARE";
+  InvalidFen2["RemainingChecks"] = "ERR_REMAINING_CHECKS";
+  InvalidFen2["Halfmoves"] = "ERR_HALFMOVES";
+  InvalidFen2["Fullmoves"] = "ERR_FULLMOVES";
+})(InvalidFen || (InvalidFen = {}));
+var makePiece2 = (piece) => {
+  let r = roleToChar(piece.role);
+  if (piece.color === "white")
+    r = r.toUpperCase();
+  if (piece.promoted)
+    r += "~";
+  return r;
+};
+var makeBoardFen = (board) => {
+  let fen = "";
+  let empty = 0;
+  for (let rank = 7; rank >= 0; rank--) {
+    for (let file = 0; file < 8; file++) {
+      const square = file + rank * 8;
+      const piece = board.get(square);
+      if (!piece)
+        empty++;
+      else {
+        if (empty > 0) {
+          fen += empty;
+          empty = 0;
+        }
+        fen += makePiece2(piece);
+      }
+      if (file === 7) {
+        if (empty > 0) {
+          fen += empty;
+          empty = 0;
+        }
+        if (rank !== 0)
+          fen += "/";
+      }
+    }
+  }
+  return fen;
+};
+var makePocket = (material) => ROLES.map((role) => roleToChar(role).repeat(material[role])).join("");
+var makePockets = (pocket) => makePocket(pocket.white).toUpperCase() + makePocket(pocket.black);
+var makeCastlingFen = (board, castlingRights) => {
+  let fen = "";
+  for (const color of COLORS) {
+    const backrank = SquareSet.backrank(color);
+    let king2 = board.kingOf(color);
+    if (defined(king2) && !backrank.has(king2))
+      king2 = void 0;
+    const candidates = board.pieces(color, "rook").intersect(backrank);
+    for (const rook2 of castlingRights.intersect(backrank).reversed()) {
+      if (rook2 === candidates.first() && defined(king2) && rook2 < king2) {
+        fen += color === "white" ? "Q" : "q";
+      } else if (rook2 === candidates.last() && defined(king2) && king2 < rook2) {
+        fen += color === "white" ? "K" : "k";
+      } else {
+        const file = FILE_NAMES[squareFile(rook2)];
+        fen += color === "white" ? file.toUpperCase() : file;
+      }
+    }
+  }
+  return fen || "-";
+};
+var makeRemainingChecks = (checks) => `${checks.white}+${checks.black}`;
+var makeFen = (setup, opts) => [
+  makeBoardFen(setup.board) + (setup.pockets ? `[${makePockets(setup.pockets)}]` : ""),
+  setup.turn[0],
+  makeCastlingFen(setup.board, setup.castlingRights),
+  defined(setup.epSquare) ? makeSquare(setup.epSquare) : "-",
+  ...setup.remainingChecks ? [makeRemainingChecks(setup.remainingChecks)] : [],
+  ...(opts === null || opts === void 0 ? void 0 : opts.epd) ? [] : [Math.max(0, Math.min(setup.halfmoves, 9999)), Math.max(1, Math.min(setup.fullmoves, 9999))]
+].join(" ");
+
+// puzzle-history.mjs
+function puzzleHistory(pgn, initialPly) {
+  const pos = Chess.default();
+  const frames = [];
+  const save = (lastMove) => frames.push({
+    fen: makeFen(pos.toSetup()),
+    turn: pos.turn,
+    check: pos.isCheck(),
+    lastMove
+  });
+  save([]);
+  const moves = pgn.replace(/\d+\.+/g, " ").trim().split(/\s+/);
+  const count = Number.isInteger(initialPly) ? initialPly + 1 : moves.length;
+  if (!count || count > moves.length) return;
+  for (const token of moves.slice(0, count)) {
+    const move3 = parseSan(pos, token.replace(/[!?]+$/, ""));
+    if (!move3) return;
+    const dest = token.startsWith("O-O") ? move3.from + (token.startsWith("O-O-O") ? -2 : 2) : move3.to;
+    pos.play(move3);
+    save([makeSquare(move3.from), makeSquare(dest)]);
+  }
+  return { ...frames.pop(), replay: frames.slice(-10) };
 }
 
 // maia-board.mjs
@@ -2166,6 +3431,7 @@ function createBoard(element, onMove, onSelect) {
       stack.inert = true;
       element.setAttribute("data-lfs-self-play-flipping", "");
       useFlatBounds();
+      board.state.dom.redrawNow();
       const previousTurn = board.state.turnColor;
       const turnColor = (turn) => `var(--lfs-${turn === "black" ? "black" : "white"}-piece-color)`;
       const history = settings.boardFlipReplayMoves && state.replay?.slice(-settings.boardFlipReplayMoves);
@@ -2211,7 +3477,7 @@ function createBoard(element, onMove, onSelect) {
       }, () => {
         landed = true;
         if (!replaying) finishFlip();
-      }, settings.selfPlayTurnOutline ? { from: turnColor(previousTurn), to: turnColor(state.turn) } : null, state.finishedTransition === true);
+      }, settings.selfPlayTurnOutline ? { from: turnColor(previousTurn), to: turnColor(state.turn) } : null, state.finishedTransition);
       stopFlip = () => {
         if (!landed) stopRotation();
         if (replaying) completeReplay();
@@ -2225,5 +3491,6 @@ function createBoard(element, onMove, onSelect) {
   };
 }
 export {
-  createBoard
+  createBoard,
+  puzzleHistory
 };

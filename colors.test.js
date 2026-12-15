@@ -5521,6 +5521,45 @@ ${marker}`));
       })()`);
       assert.deepEqual(result, [true,true,false,'f8']);
     });
+    await t.test("Victory sequence and puzzle replay release the board", async () => {
+      const result = await evaluate(`(async () => {
+        const { createBoard, puzzleHistory } = await import('/dist/maia-board.js');
+        const wrap = document.createElement('div');
+        wrap.style.cssText = 'position:relative;width:400px;height:400px';
+        document.body.append(wrap);
+        const board = createBoard(wrap);
+        try {
+          const start = { fen: '4k3/8/8/8/8/8/8/R2QK3', orientation: 'white', turn: 'white', dests: [] };
+          board.update(start);
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          const settings = { ...LichessSettings.defaults, boardFlipDurationMs: 200, boardFlipReplayMs: 150 };
+          board.update({ ...start, flip: true, finishedTransition: 'black' }, null, settings);
+          const timing = selector => wrap.querySelector(selector).getAnimations().find(a =>
+            a.effect.getKeyframes().some(k => k.opacity === '0')).effect.getTiming();
+          const target = wrap.querySelector('piece.rook');
+          const pulse = target.getAnimations().find(a => a.effect.getKeyframes().some(k => '--lfs-finale-mix' in k));
+          pulse.pause();
+          pulse.currentTime = pulse.effect.getTiming().delay + pulse.effect.getTiming().duration / 2;
+          const peak = parseFloat(getComputedStyle(target).getPropertyValue('--lfs-defense-highlight-mix'));
+          const queen = timing('piece.queen');
+          const rook = timing('piece.rook'), white = timing('piece.white.king'), black = timing('piece.black.king');
+          board.cancelFlip();
+          const done = new Promise(resolve => wrap.addEventListener('lfs-self-play-flip-end', resolve, { once: true }));
+          const line = puzzleHistory('1. e4 e5 2. Nf3 Nc6', 2);
+          wrap.dataset.lfsPuzzleIntro = '';
+          const sync = () => document.dispatchEvent(new Event('lfs-self-play-turn-change'));
+          sync();
+          const hasOutline = () => !!wrap.querySelector('cg-container > .lfs-self-play-turn-outline path');
+          const outgoing = hasOutline();
+          board.update({ ...start, ...line, orientation: 'black', flip: true }, sync, { ...settings, selfPlayTurnOutline: true });
+          await Promise.race([done, new Promise(resolve => setTimeout(resolve, 2000))]);
+          return [peak === settings.defenseHighlightWhiteMixPercent, queen.delay < rook.delay + rook.duration && rook.duration >= 1200, !target.hasAttribute('data-lfs-finale'), rook.delay + rook.duration < white.delay, white.delay + white.duration < black.delay,
+            line.replay.length, line.lastMove.join(''), wrap.inert, wrap.querySelectorAll('piece.pawn').length, outgoing, hasOutline()];
+        } finally { board.destroy(); wrap.remove(); }
+      })()`);
+      assert.deepEqual(result, [true, true, true, true, true, 3, "g1f3", false, 16, true, true]);
+    });
+
     await t.test("Self Play keeps the new Zen board visible when resizing mid-flip", async () => {
       const result = await evaluate(`(async () => {
         const { createBoard } = await import('/dist/maia-board.js');

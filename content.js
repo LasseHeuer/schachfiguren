@@ -1210,6 +1210,8 @@
 
   function zenPuzzlePlayerColor() {
     if (document.querySelector(".puzzle__feedback.after")) return null;
+    const current = document.querySelector(".puzzle__board cg-board")?.closest(".cg-wrap")?.dataset.lfsPuzzleTurn;
+    if (current === "white" || current === "black") return current;
     const pageData = document.querySelector("#page-init-data")?.textContent;
     if (pageData) {
       try {
@@ -1259,7 +1261,11 @@
 
   function syncSelfPlayTurnOutline() {
     const page = document.querySelector(".lfs-maia-game-page[data-lfs-self-play]");
-    const face = page?.querySelector(".round__app cg-container");
+    syncTurnOutline(page?.querySelector(".round__app cg-container"));
+    syncTurnOutline(document.querySelector("[data-lfs-puzzle-intro] cg-container"));
+  }
+
+  function syncTurnOutline(face) {
     const board = face?.querySelector("cg-board");
     if (!board || !settings.enabled) return;
     let outline = face.querySelector(".lfs-self-play-turn-outline");

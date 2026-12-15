@@ -3090,13 +3090,24 @@
         const outcome = selfPlayState.lastResult;
         if (outcome) notifyResultSound(outcome.winner ? "win" : "draw");
       }
+      const finished = result && (resign || playedMove && selfPlayState.lastResult?.gameId === gameId);
+      const finishedTransition = finished ? selfPlayState.lastResult?.winner ?? true : false;
       if (selfPlayState.active) {
-        const finishedTransition = !!result && (resign || playedMove && selfPlayState.lastResult?.gameId === gameId);
         showSelfPlayActive(selfPlayState.active, playedMove || finishedTransition, finishedTransition);
         if (!playedMove && !resign && result) ui.gameStatus.textContent += " \xB7 Stellung entfernt";
         else if (!result) ui.gameStatus.textContent += " \xB7 Spielstand aus anderem Tab \xFCbernommen";
         publishTable();
       } else {
+        if (finishedTransition) notifyParent("board-state", {
+          flip: true,
+          finishedTransition,
+          fen: "8/8/8/8/8/8/8/8",
+          orientation: game.history.at(-1).position.turn,
+          turn: "white",
+          dests: [],
+          lastMove: [],
+          check: false
+        });
         game = null;
         ui.gameStatus.textContent = "Keine Stellungen mehr im Fundus.";
         document.querySelector("#self-play-status").textContent = "Keine Stellungen mehr im Fundus.";

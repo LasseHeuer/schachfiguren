@@ -98,10 +98,54 @@ export function animateBoardFlip(face, settings, swap, finish, colors = null, fa
     for (const frame of outgoing.frames) frame.color = colorAt(frame.offset * outgoing.duration);
     for (const frame of incoming.frames) frame.color = colorAt(outgoing.duration + frame.offset * incoming.duration);
   }
+  const effects = [];
+  const highlighted = [];
+  let delay = 500;
+  if (fade === "white" || fade === "black") {
+    const pieces = [...face.querySelectorAll("cg-board > piece:not(.ghost):not(.fading)")];
+    const rank = p => p.classList.contains("king") ? (p.classList.contains(fade) ? 2 : 1) : 0;
+    const diagonal = p => {
+      const matrix = new DOMMatrixReadOnly(getComputedStyle(p).transform);
+      return matrix.m41 + matrix.m42 * .83;
+    };
+    const order = new Map(pieces.map(p => [p, diagonal(p)]));
+    pieces.sort((a, b) => rank(a) - rank(b) || order.get(a) - order.get(b));
+    const pulse = settings.defenseHighlightDurationMs ?? 700;
+    const strength = settings.defenseHighlightWhiteMixPercent ?? 35;
+    const mix = globalThis.LichessHighlightLinePreview?.getHighlightMix;
+    const highlight = Array.from({ length: 33 }, (_, i) => {
+      const amount = mix ? mix(i / 32, 0, strength, 0) : Math.sin(Math.PI * i / 32) * strength / 100;
+      return { "--lfs-finale-mix": (100 * amount).toFixed(2) + "%" };
+    });
+    const stagger = Math.min(115, pulse * .32, 1450 / pieces.length);
+    let start = 300;
+    for (const piece of pieces) {
+      const king = rank(piece);
+      // Start the next king's highlight in the soft tail of the preceding fade.
+      if (king) start = Math.max(start, delay - Math.min(230, pulse * .4));
+      piece.setAttribute("data-lfs-finale", "");
+      highlighted.push(piece);
+      effects.push(piece.animate(highlight, { delay: start, duration: pulse }));
+      const duration = king === 2 ? 1650 : 1250;
+      const fadeStart = start + pulse + (king === 2 ? 180 : 0);
+      effects.push(piece.animate([{ opacity: 1 }, { opacity: 0 }],
+        { delay: fadeStart, duration, easing: "ease-in-out", fill: "forwards" }));
+      delay = fadeStart + duration;
+      start += stagger;
+    }
+    for (const mark of face.querySelectorAll("cg-board > square, svg.cg-shapes, svg.cg-custom-svgs")) {
+      effects.push(mark.animate([{ opacity: 1 }, { opacity: 0 }], { delay: 300, duration: 300, fill: "forwards" }));
+    }
+  }
+  function clearEffects() {
+    effects.splice(0).forEach(effect => effect.cancel());
+    highlighted.splice(0).forEach(piece => piece.removeAttribute("data-lfs-finale"));
+  }
   let animation = fade
-    ? face.animate([{ opacity: 1 }, { opacity: 0 }], { delay: 500, duration: settings.boardFlipEndFadeMs ?? 700, easing: "ease-in-out", fill: "both" })
+    ? face.animate([{ opacity: 1 }, { opacity: 0 }], { delay, duration: settings.boardFlipEndFadeMs ?? 700, easing: "ease-in-out", fill: "both" })
     : face.animate(outgoing.frames, { duration: outgoing.duration, fill: "forwards" });
   function cancel() {
+    clearEffects();
     animation.onfinish = null;
     animation.cancel();
     finish();
@@ -110,6 +154,7 @@ export function animateBoardFlip(face, settings, swap, finish, colors = null, fa
     const previous = animation;
     try {
       // Chessground may replace the face when the orientation changes.
+      clearEffects();
       const next = swap(incoming.duration);
       // The replacement container can be painted before its animation clock
       // starts. Apply the edge-on first frame immediately to avoid a full-size flash.
