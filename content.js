@@ -1209,6 +1209,8 @@
   }
 
   function zenPuzzlePlayerColor() {
+    const preview = document.querySelector(".puzzle__board cg-board[data-lfs-move-preview-active]")?.dataset.lfsMovePreviewTurn;
+    if (preview === "white" || preview === "black") return preview;
     if (document.querySelector(".puzzle__feedback.after")) return null;
     const current = document.querySelector(".puzzle__board cg-board")?.closest(".cg-wrap")?.dataset.lfsPuzzleTurn;
     if (current === "white" || current === "black") return current;
@@ -1276,6 +1278,9 @@
       outline.append(document.createElementNS("http://www.w3.org/2000/svg", "path"));
       face.append(outline);
     }
+    const previewTurn = board.dataset.lfsMovePreviewTurn;
+    outline.style.color = previewTurn === "white" || previewTurn === "black"
+      ? `var(--lfs-${previewTurn}-piece-color)` : "";
     ensureZenClockOverlay();
     const ratio = window.devicePixelRatio || 1;
     const thickness = Math.max(1, Math.round(settings.zenClockLineThicknessPx * ratio)) / ratio;
@@ -1405,6 +1410,11 @@
   }
 
   document.addEventListener("lfs-self-play-turn-change", () => {
+    syncSelfPlayTurnOutline();
+    scheduleZenClockUpdate();
+  });
+
+  document.addEventListener("lfs-hover-preview-change", () => {
     syncSelfPlayTurnOutline();
     scheduleZenClockUpdate();
   });

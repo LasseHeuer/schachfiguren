@@ -692,6 +692,7 @@
     const baseKey = `${boardLogic.getPlacement(state)} ${state.turn}`;
     overlay.dataset.position = baseKey;
     previewMaterial(session, baseKey);
+    session.board.dataset.lfsMovePreviewTurn = state.turn === "w" ? "white" : "black";
     session.board.dataset.lfsMovePreviewActive = "";
     ensurePreviewMix(session);
     alignSessionLayers(session);
@@ -732,6 +733,7 @@
     session.overlay?.remove();
     session.mixOverlay?.remove();
     session.board.removeAttribute("data-lfs-move-preview-active");
+    session.board.removeAttribute("data-lfs-move-preview-turn");
     document.dispatchEvent(new CustomEvent("lfs-hover-preview-change", { detail: session.board }));
   }
 
