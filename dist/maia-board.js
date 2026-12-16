@@ -2115,14 +2115,31 @@ function animateBoardFlip(face, settings, swap, finish, colors2 = null, fade = f
   };
   return cancel3;
 }
-function replayTiming(settings, count) {
+function replayDistance(squares) {
+  const [from, to] = squares ?? [];
+  if (!from || !to) return 0;
+  return Math.hypot(to.charCodeAt(0) - from.charCodeAt(0), Number(to[1]) - Number(from[1]));
+}
+function replayTiming(settings, count, distances) {
   const first = settings.boardFlipReplayPlyMs;
   const increase = count > 1 ? first * settings.boardFlipReplaySlowdownPercent / (100 * (count - 1)) : 0;
-  const boundary = (i) => i * first + i * (i - 1) / 2 * increase;
-  return { duration: boundary(count), boundary };
+  const elapsed = (i) => i * first + i * (i - 1) / 2 * increase;
+  const duration = elapsed(count);
+  const limit = settings.boardFlipReplayMaxMs;
+  const budget = limit > 0 ? Math.min(duration, limit) : duration;
+  const factor = settings.moveAnimationTimeDistance && settings.moveAnimationDistanceFactor;
+  if (budget && factor && distances?.length === count && distances.some((d) => d !== distances[0])) {
+    const sums = [0];
+    for (let i = 0; i < count; i++) {
+      const weight = (first + i * increase) * (1 + factor * distances[i]);
+      sums.push(sums[i] + weight);
+    }
+    return { duration: budget, boundary: (i) => sums[i] / sums[count] * budget };
+  }
+  return { duration: budget, boundary: budget === duration ? elapsed : (i) => elapsed(i) / duration * budget };
 }
-function replaySchedule(settings, count) {
-  const { duration, boundary } = replayTiming(settings, count);
+function replaySchedule(settings, count, distances) {
+  const { duration, boundary } = replayTiming(settings, count, distances);
   if (!count) return [];
   const overlap = (settings.previewRewindOverlapPercent ?? 0) / 100;
   const windowMs = duration * overlap / (count * (1 - overlap) + overlap);
@@ -3466,7 +3483,8 @@ function createBoard(element, onMove, onSelect) {
       function replay() {
         replaying = true;
         const count = history.length;
-        const moves = replaySchedule(settings, count);
+        const distances = history.map((_, i) => replayDistance((history[i + 1] ?? state).lastMove));
+        const moves = replaySchedule(settings, count, distances);
         const duration = moves.at(-1).end;
         const { animation, dom } = board.state;
         const tracks = /* @__PURE__ */ new Map();

@@ -424,9 +424,12 @@
           </div>
         </div>
         <div class="range-grid single-range">
-          <label class="range-setting"><span>Halbzugzeit</span><output data-value-for="boardFlipReplayPlyMs"></output><input type="range" min="0" max="500" step="1" data-setting="boardFlipReplayPlyMs"></label>
+          <label class="range-setting"><span>Halbzugzeit vorwärts</span><output data-value-for="boardFlipReplayPlyMs"></output><input type="range" min="0" max="500" step="1" data-setting="boardFlipReplayPlyMs"></label>
+          <label class="range-setting"><span>Halbzugzeit rückwärts</span><output data-value-for="boardFlipRewindPlyMs"></output><input type="range" min="0" max="500" step="1" data-setting="boardFlipRewindPlyMs"></label>
           <label class="range-setting"><span>Verlangsamung</span><output data-value-for="boardFlipReplaySlowdownPercent"></output><input type="range" min="0" max="300" step="1" data-setting="boardFlipReplaySlowdownPercent"></label>
-          <small>Die Dauer steigt gleichmäßig. Bei 100 % dauert der letzte Halbzug doppelt so lange wie der erste, bei 300 % viermal so lange.</small>
+          <small>Bei 100 % ist die Grundzeit des letzten Halbzugs doppelt so lang wie die des ersten. Die Distanzautomatik der normalen Zuganimation verteilt Zeit von kurzen auf lange Wege. Die Gesamtdauer bleibt gleich.</small>
+          <label class="range-setting"><span>Maximale Zeit</span><output data-value-for="boardFlipReplayMaxMs"></output><input type="range" min="0" max="10000" step="100" data-setting="boardFlipReplayMaxMs"></label>
+          <small>Längere Zugfolgen werden im Self Play und in der Zugvorschau proportional beschleunigt.</small>
           <div class="replay-times" aria-live="polite"></div>
           <small id="replay-breakdown"></small>
           <label class="range-setting"><span>Überlappung</span><output data-value-for="previewRewindOverlapPercent"></output><input type="range" min="0" max="90" step="1" data-setting="previewRewindOverlapPercent"></label>

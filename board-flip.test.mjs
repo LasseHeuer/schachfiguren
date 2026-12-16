@@ -2,9 +2,20 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import "./colors.js";
 import "./settings.js";
-import { boardFlipFrames, animateBoardFlip, replaySchedule, replayTiming } from "./board-flip.mjs";
+import { boardFlipFrames, animateBoardFlip, rewindSettings, replayDistance, replaySchedule, replayTiming } from "./board-flip.mjs";
 
 const { defaults, normalize } = globalThis.LichessSettings;
+
+test("replay limit scales slowdown and overlap together only for longer sequences", () => {
+  const settings = normalize({ boardFlipReplayPlyMs: 200, boardFlipReplaySlowdownPercent: 100,
+    previewRewindOverlapPercent: 50 });
+  const capped = normalize({ ...settings, boardFlipReplayMaxMs: 600 });
+  assert.deepEqual(replaySchedule(capped, 2), replaySchedule(settings, 2));
+  assert.deepEqual(replaySchedule(capped, 4), replaySchedule(settings, 4)
+    .map(({ start, end }) => ({ start: start / 2, end: end / 2 })));
+  assert.equal(replayTiming(capped, 4).duration, 600);
+  assert.equal(replayTiming(capped, 4).boundary(1), 100);
+});
 
 test("popup and full board share timing, angles and relative perspective", () => {
   const preview = boardFlipFrames(defaults, 168);
@@ -146,4 +157,37 @@ test("short plies can overlap multiple successors while slow plies separate smoo
   assert.deepEqual(replaySchedule(settings, 0), []);
   const even = replaySchedule({ ...settings, boardFlipReplaySlowdownPercent: 0 }, 7);
   assert.equal(even[0].end, 2 * even[1].start);
+});
+
+test("replay uses geometric distance and transfers time without changing the budget", () => {
+  const settings = normalize({ boardFlipReplayPlyMs: 200, boardFlipReplaySlowdownPercent: 0,
+    moveAnimationTimeDistance: true, moveAnimationDistanceFactor: 0.5, previewRewindOverlapPercent: 0 });
+  assert.equal(replayDistance(["a1", "h8"]), Math.hypot(7, 7));
+  assert.equal(replayDistance(["g1", "f3"]), Math.hypot(1, 2));
+  assert.equal(replayDistance(["e4"]), 0);
+  assert.deepEqual(replaySchedule(settings, 2, [1, 7]), [{ start: 0, end: 100 }, { start: 100, end: 400 }]);
+  assert.equal(replayTiming(settings, 2, [7, 1]).boundary(1), 300);
+  for (const override of [{ moveAnimationTimeDistance: false }, { moveAnimationDistanceFactor: 0 }]) {
+    assert.equal(replayTiming({ ...settings, ...override }, 2, [7, 1]).boundary(1), 200);
+  }
+});
+
+test("distance combines with slowdown before overlap and respects the cap", () => {
+  const settings = normalize({ boardFlipReplayPlyMs: 200, boardFlipReplaySlowdownPercent: 100,
+    moveAnimationTimeDistance: true, moveAnimationDistanceFactor: 0.5, previewRewindOverlapPercent: 50,
+    boardFlipReplayMaxMs: 300 });
+  assert.deepEqual(replaySchedule(settings, 2, [3, 3]), replaySchedule(settings, 2));
+  assert.equal(replayTiming(settings, 2, [4, 1]).boundary(1), 150);
+  const moves = replaySchedule(settings, 2, [4, 1]);
+  assert.equal(moves[1].end, 300);
+  assert.ok(moves[1].start < moves[0].end);
+});
+
+test("rewind changes only the base time and keeps the same sequence limit", () => {
+  const settings = normalize({ boardFlipReplayPlyMs: 100, boardFlipRewindPlyMs: 300,
+    boardFlipReplaySlowdownPercent: 100, boardFlipReplayMaxMs: 500 });
+  assert.deepEqual(rewindSettings(settings), { ...settings, boardFlipReplayPlyMs: 300 });
+  assert.equal(replaySchedule(settings, 2, [1, 5]).at(-1).end, 300);
+  assert.equal(replaySchedule(rewindSettings(settings), 2, [5, 1]).at(-1).end, 500);
+  assert.equal(replayTiming(rewindSettings({ ...settings, boardFlipRewindPlyMs: 0 }), 2).duration, 0);
 });

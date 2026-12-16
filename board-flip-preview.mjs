@@ -1,4 +1,4 @@
-import { animateBoardFlip, replayTiming, replaySchedule } from "./board-flip.mjs";
+import { animateBoardFlip, rewindSettings, replayDistance, replayTiming, replaySchedule } from "./board-flip.mjs";
 
 export { replayTiming };
 
@@ -90,10 +90,25 @@ export function createTimingPreview(panel) {
     stop();
     reverse = backwards;
     const count = settings.boardFlipReplayMoves || 3;
-    const { duration } = replayTiming(settings, count);
     const moves = opening.slice(0, count);
-    const schedule = replaySchedule(settings, count);
     if (reverse) moves.reverse();
+    const distances = moves.map(move => replayDistance([move.slice(0, 2), move.slice(2)]));
+    const timing = reverse ? rewindSettings(settings) : settings;
+    const counts = [1, 3, timing.boardFlipReplayMoves > 3 ? timing.boardFlipReplayMoves : 7];
+    panel.querySelector(".replay-times").replaceChildren(...counts.map(count => {
+      const item = document.createElement("span");
+      item.textContent = count === 1 ? "1 Halbzug" : count + " Halbz\u00fcge";
+      const time = document.createElement("strong");
+      const ms = replayTiming(timing, count).duration;
+      time.textContent = Math.round(ms) + " ms";
+      item.append(time);
+      return item;
+    }));
+    const schedule = replaySchedule(timing, count, distances);
+    const { duration, boundary } = replayTiming(timing, count, distances);
+    const lengths = moves.map((_, i) => Math.round(boundary(i + 1)) - Math.round(boundary(i)));
+    panel.querySelector("#replay-breakdown").textContent =
+      lengths.join(" + ") + " = " + Math.round(duration) + " ms";
     buttons.forEach(button => button.setAttribute("aria-pressed", String((button.dataset.replay === "reverse") === reverse)));
     panel.querySelector("#timing-length").textContent = count + (count === 1 ? " Halbzug" : " Halbz\u00fcge") + " \u00b7 " + Math.round(duration) + " ms";
     const paused = automatic && (settings.disableAnimations || matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -119,7 +134,7 @@ export function createTimingPreview(panel) {
   buttons.forEach(button => button.addEventListener("click", () => play(button.dataset.replay === "reverse")));
   return {
     stop,
-    show(values) {
+    show(values, backwards = reverse) {
       settings = values;
       cells.forEach((cell, index) => {
         cell.style.backgroundColor = (Math.floor(index / 8) + index) % 2 ? settings.boardDarkDark : settings.boardLightDark;
@@ -130,7 +145,7 @@ export function createTimingPreview(panel) {
         node.style.setProperty("--piece-image", 'url("' + chrome.runtime.getURL(asset) + '")');
         node.style.setProperty("--piece-color", white ? settings.whitePieceColor : settings.blackPieceColor);
       }
-      play(reverse, true);
+      play(backwards, true);
     },
   };
 }

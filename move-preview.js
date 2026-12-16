@@ -1098,10 +1098,12 @@
       document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return restore();
     session.rewinding = true;
     try {
-      const { replaySchedule } = await import(chrome.runtime.getURL("board-flip.mjs"));
+      const { replaySchedule, rewindSettings } = await import(chrome.runtime.getURL("board-flip.mjs"));
       if (active !== session) return;
       const count = session.index;
-      const moves = replaySchedule(settings, count);
+      const distances = session.moves.slice(0, count).reverse().map(({ from, to }) =>
+        Math.hypot(to.col - from.col, to.row - from.row));
+      const moves = replaySchedule(rewindSettings(settings), count, distances);
       const duration = moves.at(-1).end;
       let start, index = 0;
       function tick(now) {

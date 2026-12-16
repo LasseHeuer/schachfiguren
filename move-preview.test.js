@@ -650,7 +650,7 @@ test("right-click move preview stays visual and restores the live board", {
       await settle();
       assert.equal(await evaluate("document.querySelector('#lfs-move-preview > piece.black.pawn[data-key=e5]') !== null"), true);
 
-      await evaluate("previewSettings.boardFlipReplayPlyMs = 350");
+      await evaluate("previewSettings.boardFlipRewindPlyMs = 350");
       await mouse("mousePressed", 32, 32, "left", 1);
       await mouse("mouseReleased", 32, 32, "left", 0, 0, false);
       await evaluate("new Promise(resolve => setTimeout(resolve, 140))");
@@ -669,7 +669,7 @@ test("right-click move preview stays visual and restores the live board", {
       })`), true, "both pawns move simultaneously during the overlap");
       await evaluate("new Promise(resolve => setTimeout(resolve, 850))");
       assert.equal(await evaluate("LichessMovePreview.isActive()"), false);
-      await evaluate("previewSettings.boardFlipReplayPlyMs = LichessSettings.defaults.boardFlipReplayPlyMs; document.documentElement.setAttribute('data-lfs-zen-mode','')");
+      await evaluate("previewSettings.boardFlipRewindPlyMs = LichessSettings.defaults.boardFlipRewindPlyMs; document.documentElement.setAttribute('data-lfs-zen-mode','')");
       assert.equal(await evaluate("getComputedStyle(document.querySelector('#lfs-preview-mode svg')).visibility"), "visible");
       assert.deepEqual(await evaluate(`(() => {
         const menu = LichessBoardOverlay.getIconMenu();

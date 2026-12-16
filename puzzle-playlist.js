@@ -173,7 +173,7 @@
   let homeTickTimer = null;
   let pieceSettings = settings.normalize({});
   const flipKeys = Object.keys(settings.defaults).filter(key => key.startsWith("boardFlip") || key === "disableAnimations");
-  flipKeys.push("previewRewindOverlapPercent", "boardFlipEasePercent", "defenseHighlightDurationMs", "defenseHighlightWhiteMixPercent");
+  flipKeys.push("moveAnimationTimeDistance", "moveAnimationDistanceFactor", "previewRewindOverlapPercent", "boardFlipEasePercent", "defenseHighlightDurationMs", "defenseHighlightWhiteMixPercent");
   let flipSettings = settings.defaults;
   const timelinePieceElements = new Map();
   const timelineStartPx = 40;

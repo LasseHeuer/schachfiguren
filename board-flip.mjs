@@ -170,18 +170,40 @@ export function animateBoardFlip(face, settings, swap, finish, colors = null, fa
   return cancel;
 }
 
-// Sum the first i plies of the arithmetic progression.
-export function replayTiming(settings, count) {
+export function rewindSettings(settings) {
+  return { ...settings, boardFlipReplayPlyMs: settings.boardFlipRewindPlyMs ?? settings.boardFlipReplayPlyMs };
+}
+
+export function replayDistance(squares) {
+  const [from, to] = squares ?? [];
+  if (!from || !to) return 0;
+  return Math.hypot(to.charCodeAt(0) - from.charCodeAt(0), Number(to[1]) - Number(from[1]));
+}
+
+// The slowdown curve sets the budget. Distance only redistributes it.
+export function replayTiming(settings, count, distances) {
   const first = settings.boardFlipReplayPlyMs;
   const increase = count > 1 ? first * settings.boardFlipReplaySlowdownPercent / (100 * (count - 1)) : 0;
-  const boundary = i => i * first + i * (i - 1) / 2 * increase;
-  return { duration: boundary(count), boundary };
+  const elapsed = i => i * first + i * (i - 1) / 2 * increase;
+  const duration = elapsed(count);
+  const limit = settings.boardFlipReplayMaxMs;
+  const budget = limit > 0 ? Math.min(duration, limit) : duration;
+  const factor = settings.moveAnimationTimeDistance && settings.moveAnimationDistanceFactor;
+  if (budget && factor && distances?.length === count && distances.some(d => d !== distances[0])) {
+    const sums = [0];
+    for (let i = 0; i < count; i++) {
+      const weight = (first + i * increase) * (1 + factor * distances[i]);
+      sums.push(sums[i] + weight);
+    }
+    return { duration: budget, boundary: i => sums[i] / sums[count] * budget };
+  }
+  return { duration: budget, boundary: budget === duration ? elapsed : i => elapsed(i) / duration * budget };
 }
 
 // A shared overlap window can span several short plies. For an average
 // ply the window is exactly the selected fraction of its movement time.
-export function replaySchedule(settings, count) {
-  const { duration, boundary } = replayTiming(settings, count);
+export function replaySchedule(settings, count, distances) {
+  const { duration, boundary } = replayTiming(settings, count, distances);
   if (!count) return [];
   const overlap = (settings.previewRewindOverlapPercent ?? 0) / 100;
   const windowMs = duration * overlap / (count * (1 - overlap) + overlap);

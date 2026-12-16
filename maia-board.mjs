@@ -1,7 +1,7 @@
 import { Chessground } from "chessground";
 import { memo } from "chessground/util";
 import { endgameShapes } from "./maia-endgame-glyphs.mjs";
-import { animateBoardFlip, replaySchedule } from "./board-flip.mjs";
+import { animateBoardFlip, replayDistance, replaySchedule } from "./board-flip.mjs";
 
 export function createBoard(element, onMove, onSelect) {
   const board = Chessground(element, {
@@ -129,7 +129,9 @@ export function createBoard(element, onMove, onSelect) {
       function replay() {
         replaying = true;
         const count = history.length;
-        const moves = replaySchedule(settings, count);
+        // Each destination frame records the move that led to it.
+        const distances = history.map((_, i) => replayDistance((history[i + 1] ?? state).lastMove));
+        const moves = replaySchedule(settings, count, distances);
         const duration = moves.at(-1).end;
         const { animation, dom } = board.state;
         const tracks = new Map();
