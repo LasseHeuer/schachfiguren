@@ -78,6 +78,7 @@
     currentSettings.boardFlipCurve = curve;
     chrome.storage.local.set({ boardFlipCurve: curve }, () => { saveStatus.textContent = "Gespeichert"; });
     refreshFlipPreview();
+    updateReplayTimes();
   }
   flipPanel?.querySelector("[data-flip-linear]")?.addEventListener("click", () => {
     const linear = [.25, -22.5, .75, -67.5];
@@ -101,6 +102,30 @@
     chrome.storage.local.set(patch, () => { saveStatus.textContent = "Brettdrehung zurückgesetzt"; });
   });
 
+  const timingPanel = document.getElementById("panel-zugzeiten");
+  async function updateReplayTimes() {
+    if (!timingPanel || timingPanel.hidden) return;
+    const { replayTiming } = await import("./board-flip.mjs");
+    const counts = [1, 3, currentSettings.boardFlipReplayMoves > 3 ? currentSettings.boardFlipReplayMoves : 7];
+    timingPanel.querySelector(".replay-times").replaceChildren(...counts.map(count => {
+      const item = document.createElement("span");
+      item.textContent = count === 1 ? "1 Halbzug" : count + " Halbz\u00fcge";
+      const time = document.createElement("strong");
+      const ms = replayTiming(currentSettings, count).duration;
+      time.textContent = ms + " ms";
+      item.append(time);
+      return item;
+    }));
+    const count = currentSettings.boardFlipReplayMoves || 3;
+    const { duration, boundary } = replayTiming(currentSettings, count);
+    const lengths = Array.from({ length: count }, (_, i) => Math.round(boundary(i + 1)) - Math.round(boundary(i)));
+    document.getElementById("replay-breakdown").textContent =
+      "Ohne \u00dcberlappung: " + (currentSettings.boardFlipReplayFalloffPercent && currentSettings.boardFlipReplayBaseMs
+        ? lengths.join(" + ") : count + " \u00d7 " + (duration / count).toLocaleString("de-DE", { maximumFractionDigits: 2 })) + " ms";
+  }
+  timingPanel?.addEventListener("input", updateReplayTimes);
+  timingPanel?.addEventListener("change", updateReplayTimes);
+
   function setTab(name, focus = false) {
     saveUiState({ tab: name });
     for (const tab of tabs) {
@@ -114,6 +139,7 @@
       panel.hidden = panel.dataset.panel !== name;
     }
     refreshFlipPreview();
+    updateReplayTimes();
   }
 
   // Duplicated sections (attack and defense) each have their own output element, so all of them are updated.
@@ -131,9 +157,9 @@
     if (control.dataset.setting.endsWith("Px")) return `${control.value} px`;
     if (control.dataset.setting === "boardCursorSpeedThresholdPxPerSecond") return `${control.value} px/s`;
     if (["wedgeOpacity", "movePreviewOriginOpacity"].includes(control.dataset.setting)) return `${Math.round(Number(control.value) * 100)}%`;
-    if (["boardFlipSwings", "boardFlipReplayMoves"].includes(control.dataset.setting)) return control.value;
+    if (control.dataset.setting === "boardFlipSwings") return control.value;
     if (control.dataset.setting.startsWith("boardFlip") && control.dataset.setting.endsWith("Deg")) return `${control.value}\u00b0`;
-    if (["boardFlipDurationMs", "boardFlipReplayMs", "boardFlipEndFadeMs", "moveAnimationDuration"].includes(control.dataset.setting)) return `${control.value} ms`;
+    if (["boardFlipDurationMs", "boardFlipReplayBaseMs", "boardFlipReplayPlyMs", "boardFlipEndFadeMs", "moveAnimationDuration"].includes(control.dataset.setting)) return `${control.value} ms`;
     if (control.dataset.setting === "moveAnimationDistanceFactor") return `${Number(control.value).toFixed(2)}x`;
     if (control.dataset.setting === "zenClockBlinkFrequency") return `${Number(control.value).toFixed(1)} Hz`;
     if (control.dataset.setting === "threatCenterHatchSpeed") return `${Number(control.value).toFixed(2)} Felder/s`;
@@ -264,11 +290,12 @@
     flipWobbleEditor?.setValue(settings.boardFlipWobbleCurve, globalThis.LichessSettings.defaults.boardFlipWobbleCurve);
     boardCursorCurveEditor?.setValue(settings.boardCursorCurve, globalThis.LichessSettings.defaults.boardCursorCurve);
     refreshFlipPreview();
+    updateReplayTimes();
   }
 
   function saveControl(control, color) {
     const value = control.type === "checkbox" ? control.checked
-      : control.type === "range" ? Number(control.value)
+      : control.type === "range" || control.dataset.setting === "boardFlipReplayMoves" ? Number(control.value)
         : control.type === "color" ? colors.toOklch(color ?? control.value)
           : control.value;
     currentSettings[control.dataset.setting] = value;

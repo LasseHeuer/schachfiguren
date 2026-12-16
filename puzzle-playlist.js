@@ -53,7 +53,7 @@
       if (maiaPromotionMenu) maiaPromotionMenu.hidden = true;
     }
   }
-  let selfPlayZenRemove;
+  let selfPlayZenActions;
   let maiaStyleSide;
   let maiaStylePanel;
   let maiaStyleInputs = new Map();
@@ -856,6 +856,49 @@
         element.setAttribute("aria-label", label);
         return element;
       };
+      function createResignButton(host) {
+        const resignButton = iconButton("Aufgeben", "\ue040", "resign");
+        resignButton.classList.add("resign");
+        resignButton.onclick = () => {
+          const confirmation = document.createElement("div");
+          confirmation.className = "act-confirm";
+          const confirm = iconButton("Aufgeben bestätigen", "\ue040", "resign");
+          confirm.classList.add("yes");
+          const cancel = iconButton("Abbrechen", "\ue02a");
+          cancel.classList.add("no");
+          cancel.onclick = () => {
+            host.classList.remove("confirm");
+            confirmation.replaceWith(resignButton);
+            resignButton.focus({ preventScroll: true });
+          };
+          confirmation.append(confirm, cancel);
+          host.classList.add("confirm");
+          resignButton.replaceWith(confirmation);
+          confirm.focus({ preventScroll: true });
+        };
+        return resignButton;
+      }
+      function createRemoveButton() {
+        const remove = button("", "remove-position");
+        remove.title = "Stellung entfernen";
+        remove.setAttribute("aria-label", remove.title);
+        remove.disabled = !canRemovePosition;
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("width", "22");
+        svg.setAttribute("height", "22");
+        svg.setAttribute("aria-hidden", "true");
+        const path = document.createElementNS(svg.namespaceURI, "path");
+        path.setAttribute("fill", "none");
+        path.setAttribute("stroke", "currentColor");
+        path.setAttribute("stroke-width", "1.9");
+        path.setAttribute("stroke-linecap", "round");
+        path.setAttribute("stroke-linejoin", "round");
+        path.setAttribute("d", "M10 19H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v5M3 9h16M9 3v16M14 14l7 7m0-7-7 7");
+        svg.append(path);
+        remove.append(svg);
+        return remove;
+      }
       const replay = document.createElement("r7lv");
       const navigation = document.createElement("maxn");
       const spacer = document.createElement("div");
@@ -946,26 +989,7 @@
         draw.classList.add("draw-yes");
         draw.disabled = true;
         icons.append(takeback, draw);
-        const resignButton = iconButton("Aufgeben", "\ue040", "resign");
-        resignButton.classList.add("resign");
-        resignButton.onclick = () => {
-          const confirmation = document.createElement("div");
-          confirmation.className = "act-confirm";
-          const confirm = iconButton("Aufgeben bestätigen", "\ue040", "resign");
-          confirm.classList.add("yes");
-          const cancel = iconButton("Abbrechen", "\ue02a");
-          cancel.classList.add("no");
-          cancel.onclick = () => {
-            icons.classList.remove("confirm");
-            confirmation.replaceWith(resignButton);
-            resignButton.focus({ preventScroll: true });
-          };
-          confirmation.append(confirm, cancel);
-          icons.classList.add("confirm");
-          resignButton.replaceWith(confirmation);
-          confirm.focus({ preventScroll: true });
-        };
-        icons.append(resignButton);
+        icons.append(createResignButton(icons));
         if (!selfPlay) icons.append(iconButton("Spiel-Erstellung", "\ue04c", "back"));
         actions.append(icons);
       } else if (undo) controls.append(button("Rücknahme", "undo"));
@@ -981,8 +1005,7 @@
       }
       if (event.data.retry) controls.append(button("Erneut versuchen", "retry"));
       if (selfPlay) {
-        const remove = button("Stellung entfernen", "remove-position");
-        remove.disabled = !canRemovePosition;
+        const remove = createRemoveButton();
         const addTask = button("Aufgabe hinzufügen", "add-task");
         addTask.onclick = openMaiaTaskDialog;
         addTask.classList.add("lfs-self-play-add-task");
@@ -1006,12 +1029,15 @@
           dialog.showModal();
         };
         controls.append(remove, addTask, stats, button("Startseite", "close"));
-        if (!selfPlayZenRemove) {
-          selfPlayZenRemove = button("Stellung entfernen", "remove-position");
-          selfPlayZenRemove.classList.add("lfs-self-play-zen-remove");
-          document.body.append(selfPlayZenRemove);
+        if (!selfPlayZenActions) {
+          selfPlayZenActions = document.createElement("div");
+          selfPlayZenActions.className = "lfs-self-play-zen-actions";
+          selfPlayZenActions.hidden = maiaTaskActive;
+          globalThis.LichessBoardOverlay.getIconMenu().append(selfPlayZenActions);
         }
-        selfPlayZenRemove.disabled = remove.disabled;
+        selfPlayZenActions.classList.remove("confirm");
+        selfPlayZenActions.replaceChildren(createRemoveButton());
+        if (resign) selfPlayZenActions.append(createResignButton(selfPlayZenActions));
       }
       if (selfPlay && variations?.length) {
         const select = document.createElement("select");
@@ -1083,7 +1109,7 @@
         const side = maiaPage?.querySelector(".round__side");
         if (side) side.hidden = hidden;
         if (maiaTable) maiaTable.classList.toggle("lfs-maia-task-active", hidden);
-        if (selfPlayZenRemove) selfPlayZenRemove.hidden = hidden;
+        if (selfPlayZenActions) selfPlayZenActions.hidden = hidden;
         document.dispatchEvent(new Event("lfs-self-play-turn-change"));
         return showBoard ? maiaPage.querySelector(".lfs-maia-board-stack cg-container") : maiaFrame;
       };
@@ -1468,8 +1494,8 @@
     if (maiaPage && localGameMode === "self-play" && document.documentElement.hasAttribute?.("data-lfs-zen-mode")) {
       document.dispatchEvent(new Event("lfs-self-play-zen-end"));
     }
-    selfPlayZenRemove?.remove();
-    selfPlayZenRemove = null;
+    selfPlayZenActions?.remove();
+    selfPlayZenActions = null;
     maiaBoard?.destroy();
     maiaBoard = null;
     maiaDropTargets = [];

@@ -50,6 +50,7 @@
         "deployment-game.html",
         "bot-analysis-model.html",
         "dist/maia-board.js",
+        "board-flip.mjs",
         "system_pixel/*.svg",
         "system_eckig/*.svg",
         "system_rund/*.svg",

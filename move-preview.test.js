@@ -27,9 +27,9 @@ test("right-click move preview stays visual and restores the live board", {
   <script id="page-init-data" type="application/json">{"cfg":{"data":{"game":{"fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","variant":{"key":"standard"}}}}}</script>
   <script>window.chrome = { runtime: { getURL: path => location.origin + "/" + path } };</script>
   <script src="/colors.js"></script><script src="/settings.js"></script>
-   <script src="/board-overlay.js"></script><script src="/move-preview-board.js"></script><script src="/move-preview.js"></script>
-   <script src="/highlight-line-preview.js"></script><script src="/threat-coding.js"></script><script src="/king-movement-fields.js"></script>
-   <script src="/selected-piece-wedge.js"></script><script src="/last-move-line.js"></script>
+  <script src="/board-overlay.js"></script><script src="/move-preview-board.js"></script><script src="/move-preview.js"></script>
+  <script src="/highlight-line-preview.js"></script><script src="/threat-coding.js"></script><script src="/king-movement-fields.js"></script>
+  <script src="/selected-piece-wedge.js"></script><script src="/last-move-line.js"></script>
   </head><body data-board><div class="main-board analyse__board"><div class="is2d"><div class="cg-wrap orientation-white">
   <cg-board class="turn-white"></cg-board></div></div></div>
   <script>
@@ -111,7 +111,7 @@ test("right-click move preview stays visual and restores the live board", {
       response.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M 10 10 L 90 90"/></svg>');
       return;
     }
-    if (["extension.css", "colors.js", "settings.js", "board-overlay.js", "move-preview-board.js", "move-preview.js", "highlight-line-preview.js", "threat-coding.js", "king-movement-fields.js", "selected-piece-wedge.js", "last-move-line.js"].includes(file)) {
+    if (["board-flip.mjs", "extension.css", "colors.js", "settings.js", "board-overlay.js", "move-preview-board.js", "move-preview.js", "highlight-line-preview.js", "threat-coding.js", "king-movement-fields.js", "selected-piece-wedge.js", "last-move-line.js"].includes(file)) {
       response.setHeader("Content-Type", file.endsWith(".css") ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8");
       response.end(readFileSync(join(root, file)));
       return;
@@ -178,8 +178,19 @@ test("right-click move preview stays visual and restores the live board", {
       return result.result.value;
     };
     const settle = () => evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
-    const mouse = (type, x, y, button = "right", buttons = button === "right" ? 2 : 1, modifiers = 0) =>
-      send("Input.dispatchMouseEvent", { type, x, y, button, buttons, modifiers });
+    const mouse = async (type, x, y, button = "right", buttons = button === "right" ? 2 : 1, modifiers = 0, waitForReturn = true) => {
+      await send("Input.dispatchMouseEvent", { type, x, y, button, buttons, modifiers });
+      if (waitForReturn && type === "mouseReleased" && button === "left" && !modifiers) {
+        await evaluate(`new Promise(resolve => {
+          const start = performance.now();
+          function check() {
+            if (!LichessMovePreview.isActive() || performance.now() - start > 1500) return resolve();
+            requestAnimationFrame(check);
+          }
+          check();
+        })`);
+      }
+    };
     const drag = async (from, to, black = false, alt = false) => {
       const logical = key => ({ col: key.charCodeAt(0) - 97, row: 8 - Number(key[1]) });
       const screen = key => {
@@ -640,8 +651,40 @@ test("right-click move preview stays visual and restores the live board", {
       assert.equal(await evaluate("document.querySelector('#lfs-move-preview > piece.black.pawn[data-key=e5]') !== null"), true);
 
       await mouse("mousePressed", 32, 32, "left", 1);
-      await mouse("mouseReleased", 32, 32, "left", 0);
-      await settle();
+      await mouse("mouseReleased", 32, 32, "left", 0, 0, false);
+      await evaluate("new Promise(resolve => setTimeout(resolve, 140))");
+      assert.equal(await evaluate("!!document.querySelector('#lfs-move-preview piece[data-key=e7]') && !!document.querySelector('#lfs-move-preview piece[data-key=e4]')"), true);
+      assert.equal(await evaluate("document.querySelector('#lfs-move-preview piece[data-key=e7]').getAnimations().some(a => a.transitionProperty === 'top')"), true);
+      assert.equal(await evaluate(`new Promise(resolve => {
+        const check = () => {
+          const board = document.querySelector('#lfs-move-preview');
+          if (!board) return resolve(false);
+          const moving = [...board.querySelectorAll('piece')].filter(piece =>
+            piece.getAnimations().some(animation => animation.transitionProperty === 'top'));
+          if (moving.length === 2) return resolve(true);
+          requestAnimationFrame(check);
+        };
+        check();
+      })`), true, "both pawns move simultaneously during the overlap");
+      await evaluate("new Promise(resolve => setTimeout(resolve, 850))");
+      assert.equal(await evaluate("LichessMovePreview.isActive()"), false);
+      await evaluate("document.documentElement.setAttribute('data-lfs-zen-mode','')");
+      assert.equal(await evaluate("getComputedStyle(document.querySelector('#lfs-preview-mode svg')).visibility"), "visible");
+      assert.deepEqual(await evaluate(`(() => {
+        const menu = LichessBoardOverlay.getIconMenu();
+        const actions = document.createElement('div');
+        actions.className = 'lfs-self-play-zen-actions';
+        actions.append(document.createElement('button'), document.createElement('button'));
+        menu.append(actions);
+        const icons = [...menu.querySelectorAll('button')].map(button => button.getBoundingClientRect());
+        const rect = menu.getBoundingClientRect();
+        actions.remove();
+        return [icons.length, icons.every(r => r.right === innerWidth),
+          icons.every((r, i) => !i || r.top >= icons[i - 1].bottom), rect.top + rect.bottom === innerHeight];
+      })()`), [3, true, true, true]);
+      assert.equal(await evaluate("document.getElementById('lfs-preview-mode').click(); document.getElementById('lfs-preview-mode').dataset.mode"), "Wegeanalyse");
+      assert.equal(await evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{key:'p'})); document.getElementById('lfs-preview-mode').dataset.mode"), "Zugvorschau");
+      await evaluate("document.documentElement.removeAttribute('data-lfs-zen-mode')");
       assert.equal(await evaluate("document.getElementById('lfs-move-preview')"), null);
       assert.equal(await evaluate("[...document.querySelectorAll('.main-board cg-board > piece.white.pawn')].some(piece => piece.style.transform.includes('400%'))"), true);
       assert.equal(await evaluate("document.querySelector('.main-board cg-board > piece.black.pawn[data-key=e7]') !== null"), true);
@@ -1133,7 +1176,7 @@ test("right-click move preview stays visual and restores the live board", {
         const board = document.querySelector('.main-board cg-board');
         const originalRect = board.getBoundingClientRect.bind(board);
         const pawn = board.querySelector('piece.white.pawn[data-key=e2]');
-        board.getBoundingClientRect = () => { window.previewBoardRectReads++; return originalRect(); };
+        board.getBoundingClientRect = () => { window.previewBoardRectReads++; window.lastBoardRead = new Error().stack; return originalRect(); };
         const results = {};
         for (const motionClass of ['anim', 'dragging']) {
           window.previewBoardRectReads = 0;
@@ -1142,7 +1185,7 @@ test("right-click move preview stays visual and restores the live board", {
             pawn.style.transform = 'translate(' + frame * 10 + '%, 600%)';
             await new Promise(resolve => requestAnimationFrame(resolve));
           }
-          results[motionClass] = { during: window.previewBoardRectReads };
+          results[motionClass] = { during: window.previewBoardRectReads, trace: window.lastBoardRead };
           pawn.classList.remove(motionClass);
           await new Promise(resolve => requestAnimationFrame(resolve));
           results[motionClass].settled = window.previewBoardRectReads;
@@ -1150,7 +1193,7 @@ test("right-click move preview stays visual and restores the live board", {
         return results;
       })()`);
       for (const motionClass of ["anim", "dragging"]) {
-        assert.equal(animationReads[motionClass].during, 0);
+        assert.equal(animationReads[motionClass].during, 0, animationReads[motionClass].trace);
         assert.ok(animationReads[motionClass].settled > 0);
       }
       assert.equal(await evaluate("Boolean(document.getElementById('lfs-move-preview'))"), true);

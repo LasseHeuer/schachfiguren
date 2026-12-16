@@ -59,6 +59,18 @@
     return svg;
   }
 
-  globalThis.LichessBoardOverlay = { getBoardPoint, place };
+  function getIconMenu() {
+    let menu = document.getElementById("lfs-board-icon-menu");
+    if (!menu) {
+      menu = document.createElement("div");
+      menu.id = "lfs-board-icon-menu";
+      menu.setAttribute("role", "group");
+      menu.setAttribute("aria-label", "Brettaktionen");
+      document.body.append(menu);
+    }
+    return menu;
+  }
+
+  globalThis.LichessBoardOverlay = { getBoardPoint, place, getIconMenu };
 })();
 });

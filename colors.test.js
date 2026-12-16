@@ -5509,7 +5509,7 @@ ${marker}`));
           const seen = new Set();
           board.update({ ...base, flip:true, fen:'5k2/8/8/8/4P3/8/8/4K3',
             replay:[base, {...base, turn:'black', fen:'4k3/8/8/8/4P3/8/8/4K3'}] },
-            undefined, LichessSettings.normalize({boardFlipReplayMoves:2, boardFlipReplayMs:500,disableAnimations:false}));
+            undefined, LichessSettings.normalize({boardFlipReplayMoves:2, boardFlipReplayBaseMs:500,disableAnimations:false}));
           const limit = performance.now() + 3000;
           while (wrap.inert && performance.now() < limit) {
             await new Promise(resolve => requestAnimationFrame(resolve));
@@ -5532,7 +5532,7 @@ ${marker}`));
           const start = { fen: '4k3/8/8/8/8/8/8/R2QK3', orientation: 'white', turn: 'white', dests: [] };
           board.update(start);
           await new Promise(resolve => requestAnimationFrame(resolve));
-          const settings = { ...LichessSettings.defaults, boardFlipDurationMs: 200, boardFlipReplayMs: 150 };
+          const settings = { ...LichessSettings.defaults, boardFlipDurationMs: 200, boardFlipReplayBaseMs: 150 };
           board.update({ ...start, flip: true, finishedTransition: 'black' }, null, settings);
           const timing = selector => wrap.querySelector(selector).getAnimations().find(a =>
             a.effect.getKeyframes().some(k => k.opacity === '0')).effect.getTiming();

@@ -169,3 +169,29 @@ export function animateBoardFlip(face, settings, swap, finish, colors = null, fa
   };
   return cancel;
 }
+
+// Each ply gets the same time plus its weighted share of the base time.
+export function replayTiming(settings, count) {
+  const base = replayBoundary(settings, count, settings.boardFlipReplayBaseMs);
+  const boundary = i => base(i) + i * settings.boardFlipReplayPlyMs;
+  return { duration: settings.boardFlipReplayBaseMs + count * settings.boardFlipReplayPlyMs, boundary };
+}
+
+export function replayBoundary(settings, count, duration) {
+  const falloff = (settings.boardFlipReplayFalloffPercent ?? 100) / 100;
+  return i => duration * (i + falloff * i * (i - 1) / (2 * Math.max(1, count - 1))) /
+    (count * (1 + (count > 1 ? falloff / 2 : 0)));
+}
+
+// Keep Self Play's relative move lengths. Only the last move has no successor.
+export function rewindSchedule(settings, count) {
+  const { duration, boundary } = replayTiming(settings, count);
+  if (!duration) return Array.from({ length: count }, () => ({ start: 0, end: 0 }));
+  const overlap = (settings.previewRewindOverlapPercent ?? 0) / 100;
+  const scale = duration / (duration - overlap * boundary(count - 1));
+  return Array.from({ length: count }, (_, i) => {
+    const start = boundary(i) * (1 - overlap) * scale;
+    const end = start + (boundary(i + 1) - boundary(i)) * scale;
+    return { start, end: i === count - 1 ? duration : end };
+  });
+}

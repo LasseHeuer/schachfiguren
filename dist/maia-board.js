@@ -2115,6 +2115,15 @@ function animateBoardFlip(face, settings, swap, finish, colors2 = null, fade = f
   };
   return cancel3;
 }
+function replayTiming(settings, count) {
+  const base = replayBoundary(settings, count, settings.boardFlipReplayBaseMs);
+  const boundary = (i) => base(i) + i * settings.boardFlipReplayPlyMs;
+  return { duration: settings.boardFlipReplayBaseMs + count * settings.boardFlipReplayPlyMs, boundary };
+}
+function replayBoundary(settings, count, duration) {
+  const falloff = (settings.boardFlipReplayFalloffPercent ?? 100) / 100;
+  return (i) => duration * (i + falloff * i * (i - 1) / (2 * Math.max(1, count - 1))) / (count * (1 + (count > 1 ? falloff / 2 : 0)));
+}
 
 // node_modules/@badrap/result/dist/mjs/index.mjs
 var _Result = class {
@@ -3446,11 +3455,10 @@ function createBoard(element, onMove, onSelect) {
         board.state.dom.redrawNow();
         if (landed) finishFlip();
       }
-      function replay(duration) {
+      function replay() {
         replaying = true;
         const count = history.length;
-        const falloff = (settings.boardFlipReplayFalloffPercent ?? 100) / 100;
-        const boundary = (i) => duration * (i + falloff * i * (i - 1) / (2 * Math.max(1, count - 1))) / (count * (1 + (count > 1 ? falloff / 2 : 0)));
+        const { duration, boundary } = replayTiming(settings, count);
         let start4, index = 0;
         function tick(now) {
           start4 ??= now;
@@ -3467,7 +3475,7 @@ function createBoard(element, onMove, onSelect) {
         }
         replayFrame = requestAnimationFrame(tick);
       }
-      const stopRotation = animateBoardFlip(board.state.dom.elements.container, settings, (incomingMs) => {
+      const stopRotation = animateBoardFlip(board.state.dom.elements.container, settings, () => {
         restoreBounds();
         if (history?.length) {
           apply({ ...state, ...history[0], color: null, dests: [], endgame: null });
@@ -3475,7 +3483,7 @@ function createBoard(element, onMove, onSelect) {
         } else apply(state, onPosition);
         useFlatBounds();
         board.state.dom.redrawNow();
-        if (history?.length) replay(incomingMs + settings.boardFlipReplayMs);
+        if (history?.length) replay();
         return board.state.dom.elements.container;
       }, () => {
         landed = true;

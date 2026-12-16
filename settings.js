@@ -44,6 +44,7 @@
     engineArrowStartOffsetPercent: 28,
     engineArrowEndOffsetPercent: 0,
     userArrowMode: "rightClickPreview",
+    previewRewindOverlapPercent: 35,
     userArrowWidthPercent: 3,
     userArrowOpacity: 100,
     userArrowCornerRadiusPercent: 25,
@@ -154,7 +155,8 @@
     boardFlipEnabled: true,
     boardFlipDurationMs: 510,
     boardFlipReplayMoves: 3,
-    boardFlipReplayMs: 600,
+    boardFlipReplayBaseMs: 529,
+    boardFlipReplayPlyMs: 150,
     boardFlipReplayFalloffPercent: 100,
     boardFlipEndFadeMs: 700,
     boardFlipCurve: [.42, 0, .58, -90],
@@ -334,6 +336,7 @@
     engineArrowHeadSizePercent: [50, 200],
     engineArrowStartOffsetPercent: [0, 40],
     engineArrowEndOffsetPercent: [0, 40],
+    previewRewindOverlapPercent: [0, 90],
     userArrowWidthPercent: [0.5, 20],
     userArrowOpacity: [0, 100],
     userArrowCornerRadiusPercent: [0, 100],
@@ -413,7 +416,8 @@
     moveAnimationDuration: [0, 500],
     boardFlipDurationMs: [150, 1800],
     boardFlipReplayMoves: [0, 10],
-    boardFlipReplayMs: [0, 3000],
+    boardFlipReplayBaseMs: [0, 3000],
+    boardFlipReplayPlyMs: [0, 1500],
     boardFlipReplayFalloffPercent: [0, 300],
     boardFlipEndFadeMs: [100, 3000],
     boardFlipPitchDeg: [-12, 12],
@@ -438,6 +442,11 @@
 
   function normalize(values = {}) {
     const result = { ...defaults, ...values };
+    // Retired replay settings must not affect later imports or exports.
+    delete result.boardFlipReplaySpeedPercent;
+    delete result.boardFlipReplayMs;
+    delete result.boardFlipReplayMoveMs;
+    delete result.boardFlipReplayMixPercent;
     delete result.boardCursorAnticipationPercent;
     delete result.boardCursorDiagonalPinchPercent;
     if (!Object.prototype.hasOwnProperty.call(values, "threatDotGap")

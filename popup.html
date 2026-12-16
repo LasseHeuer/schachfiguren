@@ -23,6 +23,7 @@
         <button class="tab" id="tab-hover" type="button" role="tab" aria-selected="false" aria-controls="panel-hover" data-tab="hover" tabindex="-1">Hover</button>
         <button class="tab" id="tab-effekte" type="button" role="tab" aria-selected="false" aria-controls="panel-effekte" data-tab="effekte" tabindex="-1">Effekte</button>
         <button class="tab" id="tab-drehung" type="button" role="tab" aria-selected="false" aria-controls="panel-drehung" data-tab="drehung" tabindex="-1">Brettdrehung</button>
+        <button class="tab" id="tab-zugzeiten" type="button" role="tab" aria-selected="false" aria-controls="panel-zugzeiten" data-tab="zugzeiten" tabindex="-1">Zugzeiten</button>
         <button class="tab" id="tab-mehr" type="button" role="tab" aria-selected="false" aria-controls="panel-mehr" data-tab="mehr" tabindex="-1">Mehr</button>
         <button class="tab" id="tab-zen" type="button" role="tab" aria-selected="false" aria-controls="panel-zen" data-tab="zen" tabindex="-1">Zen</button>
         <button class="tab" id="tab-sounds" type="button" role="tab" aria-selected="false" aria-controls="panel-sounds" data-tab="sounds" tabindex="-1">Sounds</button>
@@ -376,9 +377,6 @@
           <button type="button" class="bounce-curve-tab" data-flip-tab="wobble-curve" aria-pressed="false">Nachwippkurve</button>
         </div>
         <div class="flip-sliders" data-flip-group="turn">
-          <label class="range-setting" title="Letzte Halbzüge der nächsten Partie. 0 deaktiviert die Wiedergabe."><span>Letzte Halbzüge</span><output data-value-for="boardFlipReplayMoves"></output><input type="range" min="0" max="10" step="1" data-setting="boardFlipReplayMoves"></label>
-          <label class="range-setting" title="Zusätzliche Wiedergabezeit nach der Brettdrehung"><span>Nachlauf</span><output data-value-for="boardFlipReplayMs"></output><input type="range" min="0" max="3000" step="50" data-setting="boardFlipReplayMs"></label>
-          <label class="range-setting" title="Wie stark die letzten Züge langsamer werden. 0 bedeutet gleichmäßige Dauer."><span>Verlangsamung</span><output data-value-for="boardFlipReplayFalloffPercent"></output><input type="range" min="0" max="300" step="10" data-setting="boardFlipReplayFalloffPercent"></label>
           <label class="range-setting" title="Dauer des Verblassens nach Partieende"><span>Verblassen nach Partieende</span><output data-value-for="boardFlipEndFadeMs"></output><input type="range" min="100" max="3000" step="50" data-setting="boardFlipEndFadeMs"></label>
           <label class="range-setting" title="Drehung einschlie&szlig;lich Nachwippen"><span>Gesamtdauer</span><output data-value-for="boardFlipDurationMs"></output><input type="range" min="150" max="1800" step="5" data-setting="boardFlipDurationMs"></label>
           <label class="range-setting" title="St&auml;rke der r&auml;umlichen Wirkung"><span>Perspektive</span><output data-value-for="boardFlipPerspectivePercent"></output><input type="range" min="0" max="100" step="1" data-setting="boardFlipPerspectivePercent"></label>
@@ -411,6 +409,25 @@
             <span>Bestimmt den Verlauf zwischen den Ausschl&auml;gen.</span>
             <button type="button" data-bezier-reset>Standardkurve</button>
           </div>
+        </div>
+      </section>
+
+      <section class="panel" id="panel-zugzeiten" role="tabpanel" aria-labelledby="tab-zugzeiten" data-panel="zugzeiten" hidden>
+        <strong>Self Play, Puzzle und Zugvorschau</strong>
+        <div class="range-grid single-range">
+          <label class="range-setting"><span>Grundzeit</span><output data-value-for="boardFlipReplayBaseMs"></output><input type="range" min="0" max="3000" step="1" data-setting="boardFlipReplayBaseMs"></label>
+          <label class="range-setting"><span>Zeit pro Halbzug</span><output data-value-for="boardFlipReplayPlyMs"></output><input type="range" min="0" max="1500" step="1" data-setting="boardFlipReplayPlyMs"></label>
+          <small>Gesamtdauer = Grundzeit + Anzahl der Halbzüge × Zeit pro Halbzug</small>
+          <div class="replay-times" aria-live="polite"></div>
+          <label class="range-setting"><span>Verlangsamung</span><output data-value-for="boardFlipReplayFalloffPercent"></output><input type="range" min="0" max="300" step="1" data-setting="boardFlipReplayFalloffPercent"></label>
+          <small>Die Grundzeit verteilt sich gleichmäßig bei 0 %. Bei 100 % erhält der letzte Zug doppelt so viel Grundzeit wie der erste.</small>
+          <small id="replay-breakdown"></small>
+          <label class="range-setting"><span>Überlappung beim Rücklauf</span><output data-value-for="previewRewindOverlapPercent"></output><input type="range" min="0" max="90" step="1" data-setting="previewRewindOverlapPercent"></label>
+          <small>Bei 50 % startet der nächste Zug nach der halben Bewegung. Die Gesamtdauer bleibt gleich.</small>
+          <label class="select-setting"><span>Halbzüge im Self Play</span><select data-setting="boardFlipReplayMoves">
+            <option value="0">Aus</option>
+            <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option>
+          </select></label>
         </div>
       </section>
 

@@ -805,6 +805,7 @@
     pending = null;
     cancelPromotion();
     if (!session) return;
+    cancelAnimationFrame(session.rewindFrame);
     stopObservers();
     restoreMaterial(session);
     session.overlay?.remove();
@@ -1051,6 +1052,79 @@
     return settings?.enabled !== false && settings?.userArrowMode === "rightClickPreview";
   }
 
+  let modeButton;
+  function syncModeButton() {
+    if (!isPreviewEnabled() || !getCurrentMainBoard()) {
+      modeButton?.remove();
+      return;
+    }
+    if (!modeButton) {
+      modeButton = document.createElement("button");
+      modeButton.type = "button";
+      modeButton.id = "lfs-preview-mode";
+      modeButton.setAttribute("aria-keyshortcuts", "P");
+      modeButton.addEventListener("click", toggleMode);
+    }
+    const mode = analysisMode ? "Wegeanalyse" : "Zugvorschau";
+    if (modeButton.dataset.mode !== mode) {
+      modeButton.dataset.mode = mode;
+      modeButton.title = mode + " (P) - Modus wechseln";
+      modeButton.setAttribute("aria-label", modeButton.title);
+      const svg = createSvgElement("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+        "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": true });
+      svg.append(createSvgElement("circle", { cx: 5, cy: 19, r: 2 }),
+        createSvgElement("path", { d: analysisMode
+          ? "M7 19h2a5 5 0 0 0 5-5V9a4 4 0 0 1 4-4h3m-4-3 4 3-4 3M5 17V5m-3 3 3-3 3 3"
+          : "M7 17 20 4M10 4h10v10" }));
+      modeButton.replaceChildren(svg);
+    }
+    if (!modeButton.isConnected) globalThis.LichessBoardOverlay.getIconMenu().prepend(modeButton);
+  }
+
+  function toggleMode() {
+    restore();
+    analysisMode = !analysisMode;
+    const notice = document.createElement("div");
+    notice.setAttribute("role", "status");
+    notice.style.cssText = "position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99999;background:#17212b;color:white;padding:6px 12px;border-radius:6px;pointer-events:none";
+    notice.textContent = analysisMode ? "P \u00b7 Wegeanalyse" : "P \u00b7 Zugvorschau";
+    document.body.append(notice);
+    setTimeout(() => notice.remove(), 1000);
+    syncModeButton();
+  }
+
+  async function rewind(session) {
+    if (analysisMode || !session.index || session.rewinding || pending || settings.disableAnimations ||
+      document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return restore();
+    session.rewinding = true;
+    try {
+      const { rewindSchedule } = await import(chrome.runtime.getURL("board-flip.mjs"));
+      if (active !== session) return;
+      const count = session.index;
+      const moves = rewindSchedule(settings, count);
+      const duration = moves.at(-1).end;
+      let start, index = 0;
+      function tick(now) {
+        if (active !== session) return;
+        start ??= now;
+        const elapsed = now - start;
+        if (elapsed >= duration) return restore();
+        if (index < count && elapsed >= moves[index].start) {
+          while (index + 1 < count && elapsed >= moves[index + 1].start) index++;
+          const ms = Math.max(1, moves[index++].end - elapsed);
+          session.index = count - index;
+          session.overlay.style.setProperty("--lfs-rewind-time", ms + "ms");
+          render(session);
+        }
+        session.rewindFrame = requestAnimationFrame(tick);
+      }
+      session.rewindFrame = requestAnimationFrame(tick);
+    } catch (error) {
+      if (active === session) restore();
+      console.warn("Preview rewind unavailable", error);
+    }
+  }
+
   function getBoardFromEvent(event) {
     return event.target?.closest?.(baseBoardSelector) ?? null;
   }
@@ -1078,13 +1152,14 @@
     }
     if (event.button === 0 && !event.altKey && active && getBoardFromEvent(event) === active.board) {
       stopEvent(event);
-      restore();
+      rewind(active);
       return;
     }
     if (event.button === 0 && active && getBoardFromEvent(event) !== active.board) restore();
     if ((event.button !== 2 && !(event.button === 0 && event.altKey)) || !isPreviewEnabled()) return;
     const board = getBoardFromEvent(event);
     if (!board || board.id === "lfs-pv-preview" || board.id === previewBoardId) return;
+    if (active?.rewinding) restore();
     requestMainFen();
     stopEvent(event);
     if (active && active.board !== board) restore();
@@ -1154,14 +1229,7 @@
       && getCurrentMainBoard()) {
       stopEvent(event);
       if (event.repeat) return;
-      restore();
-      analysisMode = !analysisMode;
-      const notice = document.createElement("div");
-      notice.setAttribute("role", "status");
-      notice.style.cssText = "position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99999;background:#17212b;color:white;padding:6px 12px;border-radius:6px;pointer-events:none";
-      notice.textContent = analysisMode ? "P \u00b7 Wegeanalyse" : "P \u00b7 Zugvorschau";
-      document.body.append(notice);
-      setTimeout(() => notice.remove(), 1000);
+      toggleMode();
       return;
     }
     if (!pendingPromotion) return;
@@ -1176,6 +1244,7 @@
   }, true);
 
   document.addEventListener("lfs-board-layout", () => {
+    syncModeButton();
     if (active) alignSessionLayers(active);
   });
 
@@ -1195,6 +1264,7 @@
     }
     if (!active || !isPreviewEnabled() || getBoardFromEvent(event) !== active.board || !event.altKey) return;
     stopEvent(event);
+    if (active.rewinding) return;
     active.wheelDelta += event.deltaY;
     while (active.wheelDelta >= 90) {
       stepBy(active, 1);
@@ -1217,6 +1287,7 @@
 
   function update(nextSettings) {
     settings = nextSettings;
+    syncModeButton();
     if (pendingPromotion) cancelPromotion();
     if (!isPreviewEnabled()) {
       restore();
