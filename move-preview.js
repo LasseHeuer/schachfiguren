@@ -8,6 +8,15 @@
   const boardLogic = globalThis.LichessMovePreviewBoard;
   let settings = null;
   let active = null;
+  let analysisMode = false;
+
+  function previewMove(state, from, to, promotion) {
+    if (!analysisMode) return boardLogic.applyMove(state, from, to, promotion);
+    const board = state.board.map(rank => [...rank]);
+    board[to.row][to.col] = board[from.row][from.col];
+    board[from.row][from.col] = "";
+    return { ...state, board, enPassant: null, castling: new Set() };
+  }
   let pending = null;
   let pendingPromotion = null;
   let mutationObserver = null;
@@ -340,7 +349,7 @@
     const pieceCode = drag.state.board[drag.source.row][drag.source.col];
     const blackOrientation = getWrapper(drag.board)?.classList.contains("orientation-black") ?? false;
     layer.dataset.lfsSelectedPieceColor = settings.moveDotsPlayerColor ? pieceCode[0] : "";
-    for (const key of drag.legalTargets) {
+    for (const key of analysisMode ? [] : drag.legalTargets) {
       const target = boardLogic.parseSquare(key);
       const occupied = target && drag.state.board[target.row][target.col];
       addSquare(layer, target, `move-dest${occupied ? " oc" : ""}`, blackOrientation);
@@ -369,7 +378,7 @@
     const svg = createSvgElement("svg", { viewBox: "0 0 100 100", "aria-hidden": "true" });
     svg.classList.add("lfs-move-preview-drag-paths");
     const path = createSvgElement("path", getArrowAttributes(pieceCode[0]));
-    svg.append(path);
+    if (!analysisMode) svg.append(path);
     layer.append(svg, piece);
     drag.board.closest(".cg-wrap").append(layer);
     alignPreviewLayer(drag.board, layer);
@@ -409,7 +418,7 @@
     if (!rect.width || !rect.height) return;
     const target = getSquareAtPoint(drag.board, x, y, rect);
     const targetKey = target && boardLogic.squareKey(target);
-    const legal = targetKey && drag.legalTargets.has(targetKey);
+    const legal = targetKey && (analysisMode ? targetKey !== boardLogic.squareKey(drag.source) : drag.legalTargets.has(targetKey));
     drag.piece.style.left = `${(x - rect.left) / rect.width * 100}%`;
     drag.piece.style.top = `${(y - rect.top) / rect.height * 100}%`;
     const blackOrientation = getWrapper(drag.board)?.classList.contains("orientation-black") ?? false;
@@ -424,7 +433,7 @@
     drag.targetKey = legal ? targetKey : null;
     const draggedPiece = drag.state.board[drag.source.row][drag.source.col];
     if (draggedPiece?.[1] === "K") {
-      const previewState = legal ? boardLogic.applyMove(drag.state, drag.source, target) : drag.state;
+      const previewState = legal ? previewMove(drag.state, drag.source, target) : drag.state;
       const blackOrientation = getWrapper(drag.board)?.classList.contains("orientation-black") ?? false;
       globalThis.LichessKingMovementFields?.renderDragPreview(
         drag.piece, previewState.board, legal ? target : drag.source, blackOrientation);
@@ -530,13 +539,16 @@
     board.append(element);
   }
 
-  function getPathPointsData(points, blackOrientation, cornerRadiusPercent) {
+  function getPathPointsData(points, blackOrientation, cornerRadiusPercent, { first = true, last = true } = {}) {
     const screenPoints = points.map(point => {
       const screen = screenSquare(point, blackOrientation);
       return { x: screen.col * 12.5 + 6.25, y: screen.row * 12.5 + 6.25 };
     });
     if (screenPoints.length < 2) return "";
-    let data = `M ${screenPoints[0].x} ${screenPoints[0].y}`;
+    // Adjacent rounded turns meet halfway along their shared move.
+    const midpoint = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+    const start = first ? screenPoints[0] : midpoint(screenPoints[0], screenPoints[1]);
+    let data = `M ${start.x} ${start.y}`;
     const configuredRadius = Number(cornerRadiusPercent ?? 25);
     const radiusPercent = Number.isFinite(configuredRadius) ? configuredRadius : 25;
     const radiusFactor = Math.max(0, Math.min(100, radiusPercent)) / 100 * 0.5;
@@ -558,14 +570,70 @@
       data += ` L ${corner.x - incomingX * radius} ${corner.y - incomingY * radius}`
         + ` Q ${corner.x} ${corner.y} ${corner.x + outgoingX * radius} ${corner.y + outgoingY * radius}`;
     }
-    const end = screenPoints[screenPoints.length - 1];
+    const end = last ? screenPoints.at(-1) : midpoint(screenPoints.at(-2), screenPoints.at(-1));
     return `${data} L ${end.x} ${end.y}`;
   }
 
-  function renderMoves(session, overlay) {
+  function renderMoves(session, overlay, pieceIds, state) {
     const moves = session.moves.slice(0, session.index);
     const lastMove = session.dragPreview ?? session.moves[session.index - 1]
       ?? (session.index === 0 ? session.baseState.lastMove : null);
+    if (analysisMode) {
+      const { svg, blackOrientation } = session;
+      const latest = new Map();
+      if (session.dragPreview) moves.push(session.dragPreview);
+      for (const move of moves) latest.set(move.pieceId, move);
+      const labels = [];
+      const highlighted = new Set();
+      if (session.routeState !== state) {
+        session.routeState = state;
+        session.routes = new Map();
+      }
+      for (const { pieceId, captured, color, to } of latest.values()) {
+        // A later placement can replace the piece on its destination.
+        if (pieceIds[to.row][to.col] !== pieceId) continue;
+        if (!session.routes.has(pieceId)) {
+          session.routes.set(pieceId, routesFromOrigin(session, state, pieceId, to, captured));
+        }
+        const routes = session.routes.get(pieceId);
+        if (!routes) continue;
+        for (const square of routes.threats ?? []) {
+          const key = boardLogic.squareKey(square);
+          if (highlighted.has(key)) continue;
+          if (!highlighted.size) {
+            const glow = createSvgElement("filter", { id: "lfs-route-threat-glow", x: "-25%", y: "-25%", width: "150%", height: "150%" });
+            glow.append(createSvgElement("feGaussianBlur", { stdDeviation: 0.48 }));
+            svg.append(glow);
+          }
+          highlighted.add(key);
+          const screen = screenSquare(square, blackOrientation);
+          svg.prepend(createSvgElement("rect", {
+            "data-threat": key, x: screen.col * 12.5 + 0.8, y: screen.row * 12.5 + 0.8,
+            width: 10.9, height: 10.9, rx: 2, fill: "none",
+            stroke: "var(--lfs-threat-pinned-outline-active, #ed3636)", "stroke-width": 0.8,
+            "stroke-opacity": 0.65, filter: "url(#lfs-route-threat-glow)"
+          }));
+        }
+        if (routes.edges.length) {
+          const radius = settings.userArrowCornerRadiusPercent;
+          const d = routes.turns.length
+            ? routes.turns.map(turn => getPathPointsData(turn.points, blackOrientation, radius, turn)).join(" ")
+            : getPathPointsData(routes.edges[0], blackOrientation, radius);
+          svg.append(createSvgElement("path", { ...getArrowAttributes(color, true), d }));
+        }
+        const { row, col } = screenSquare(to, blackOrientation);
+        const x = col * 12.5 + 10, y = row * 12.5 + 2.5;
+        const label = createSvgElement("text", {
+          x, y: y + 1.1, "text-anchor": "middle", fill: "white",
+          "font-size": 3.2, "font-weight": 700, "font-family": "sans-serif"
+        });
+        label.textContent = Number.isFinite(routes.distance) ? String(routes.distance) : "\u221e";
+        labels.push(createSvgElement("circle", { cx: x, cy: y, r: 2.35, fill: "#17212b", stroke: "white", "stroke-width": 0.18 }), label);
+      }
+      svg.style.setProperty("z-index", "4", "important");
+      svg.append(...labels);
+      return;
+    }
     const pathsByPiece = new Map();
     for (const move of moves) {
       let path = pathsByPiece.get(move.pieceId);
@@ -664,7 +732,7 @@
     session.svg = createSvgElement("svg", { viewBox: "0 0 100 100", "aria-hidden": "true" });
     session.svg.classList.add("lfs-move-preview-paths");
     overlay.append(session.svg);
-    renderMoves(session, overlay);
+    renderMoves(session, overlay, pieceIds, state);
 
     for (let row = 0; row < 8; row++) {
       for (let col = 0; col < 8; col++) {
@@ -847,9 +915,9 @@
     const piece = state.board[from.row][from.col];
     const pieceId = next[from.row][from.col];
     if (!pieceId) return next;
-    if (piece[1] === "P" && state.enPassant?.row === to.row && state.enPassant.col === to.col
+    if (!analysisMode && piece[1] === "P" && state.enPassant?.row === to.row && state.enPassant.col === to.col
       && !state.board[to.row][to.col] && from.col !== to.col) next[from.row][to.col] = "";
-    if (piece[1] === "K" && Math.abs(to.col - from.col) === 2) {
+    if (!analysisMode && piece[1] === "K" && Math.abs(to.col - from.col) === 2) {
       const rookFrom = to.col > from.col ? 7 : 0;
       const rookTo = to.col > from.col ? 5 : 3;
       next[from.row][rookTo] = next[from.row][rookFrom];
@@ -858,6 +926,20 @@
     next[to.row][to.col] = pieceId;
     next[from.row][from.col] = "";
     return next;
+  }
+
+  function routesFromOrigin(session, state, pieceId, target, captured) {
+    const ids = session.pieceIdStates[0];
+    const row = ids.findIndex(rank => rank.includes(pieceId));
+    if (row < 0) return null;
+    const origin = { row, col: ids[row].indexOf(pieceId) };
+    // Undo only this placement. Keep every other piece at its preview square,
+    // including blockers and attackers. Restore the victim for pawn captures.
+    const board = state.board.map(rank => [...rank]);
+    const piece = board[target.row][target.col];
+    board[target.row][target.col] = captured;
+    board[origin.row][origin.col] = piece;
+    return boardLogic.previewRoutes({ board }, origin, target);
   }
 
   function updateSessionDragPreview(drag, target) {
@@ -873,7 +955,7 @@
     }
     const state = session.states[session.index];
     const pieceIds = session.pieceIdStates[session.index];
-    const nextState = boardLogic.applyMove(state, drag.source, target);
+    const nextState = previewMove(state, drag.source, target);
     if (!nextState) {
       session.dragPreview = null;
       session.dragPreviewKey = null;
@@ -883,7 +965,8 @@
     session.dragPreview = {
       from: drag.source,
       to: target,
-      color: state.turn,
+      color: state.board[drag.source.row][drag.source.col][0],
+      captured: state.board[target.row][target.col],
       pieceId: pieceIds[drag.source.row][drag.source.col],
       state: nextState
     };
@@ -913,7 +996,7 @@
       position: preview?.state.board ?? state.board,
       source,
       target: preview?.to ?? source,
-      color: state.turn,
+      color: state.board[source.row][source.col][0],
       pieceId: session.pieceIdStates[session.index][source.row][source.col],
       basePosition: state.board,
       blackOrientation: session.blackOrientation,
@@ -934,7 +1017,7 @@
     const state = startsSession ? initial : active.states[active.index];
     const currentPieceIds = startsSession ? createPieceIds(state.board) : active.pieceIdStates[active.index];
     const pieceId = currentPieceIds[from.row][from.col];
-    const nextState = boardLogic.applyMove(state, from, to, promotion);
+    const nextState = previewMove(state, from, to, promotion);
     if (!nextState) return false;
     const nextPieceIds = movePieceIds(state, currentPieceIds, from, to);
     if (startsSession) {
@@ -948,7 +1031,7 @@
     session.moves.length = session.index;
     session.states.length = session.index + 1;
     session.pieceIdStates.length = session.index + 1;
-    session.moves.push({ from, to, color: state.turn, pieceId });
+    session.moves.push({ from, to, color: state.board[from.row][from.col][0], pieceId, captured: state.board[to.row][to.col] });
     session.states.push(nextState);
     session.pieceIdStates.push(nextPieceIds);
     session.index++;
@@ -1007,13 +1090,13 @@
     if (active && active.board !== board) restore();
     const source = getSquareAtPoint(board, event.clientX, event.clientY);
     const state = active?.board === board ? active.states[active.index] : readBaseState(board);
-    if (!source || !state?.board[source.row]?.[source.col] || state.board[source.row][source.col][0] !== state.turn) {
+    if (!source || !state?.board[source.row]?.[source.col] || (!analysisMode && state.board[source.row][source.col][0] !== state.turn)) {
       pending = null;
       return;
     }
-    const legalTargets = new Set(boardLogic.getLegalMoves(state, source).map(move => boardLogic.squareKey(move)));
+    const legalTargets = new Set(analysisMode ? [] : boardLogic.getLegalMoves(state, source).map(move => boardLogic.squareKey(move)));
     pending = { board, source, state, legalTargets, pointerId: event.pointerId, button: event.button };
-    if (!active && legalTargets.size) {
+    if (!active && (analysisMode || legalTargets.size)) {
       const session = startSession(board, state);
       if (session) session.provisional = true;
     }
@@ -1044,7 +1127,7 @@
     }
     const piece = state.board[source.row][source.col];
     const promotionRow = piece[0] === "w" ? 0 : 7;
-    if (piece[1] === "P" && target.row === promotionRow) {
+    if (!analysisMode && piece[1] === "P" && target.row === promotionRow) {
       const screen = screenSquare(target, getWrapper(board)?.classList.contains("orientation-black") ?? false);
       drag.piece.style.left = `${(screen.col + 0.5) * 12.5}%`;
       drag.piece.style.top = `${(screen.row + 0.5) * 12.5}%`;
@@ -1065,6 +1148,22 @@
   }, true);
 
   document.addEventListener("keydown", event => {
+    if (event.key?.toLowerCase() === "p" && !event.ctrlKey && !event.metaKey && !event.altKey
+      && !event.shiftKey && !event.isComposing && isPreviewEnabled()
+      && !event.target?.isContentEditable && !event.target?.closest?.("input, textarea, select, [role=textbox]")
+      && getCurrentMainBoard()) {
+      stopEvent(event);
+      if (event.repeat) return;
+      restore();
+      analysisMode = !analysisMode;
+      const notice = document.createElement("div");
+      notice.setAttribute("role", "status");
+      notice.style.cssText = "position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99999;background:#17212b;color:white;padding:6px 12px;border-radius:6px;pointer-events:none";
+      notice.textContent = analysisMode ? "P \u00b7 Wegeanalyse" : "P \u00b7 Zugvorschau";
+      document.body.append(notice);
+      setTimeout(() => notice.remove(), 1000);
+      return;
+    }
     if (!pendingPromotion) return;
     const promotion = ({ q: "Q", r: "R", b: "B", n: "N" })[event.key.toLowerCase()];
     if (promotion) {

@@ -75,3 +75,61 @@ test("malformed positions and illegal moves are rejected", () => {
   const state = chess.parseFen("4k3/8/8/8/8/8/8/4K3 w - - 0 1");
   assert.equal(chess.applyMove(state, chess.parseSquare("e1"), "e3"), null);
 });
+
+test("route analysis includes both shortest rook paths without changing the position", () => {
+  const state = chess.parseFen("4k3/8/8/8/8/8/8/R3K3 w - - 0 1");
+  const original = chess.getPlacement(state);
+  const routes = chess.shortestRoutes(state, chess.parseSquare("a1"), chess.parseSquare("c3"));
+  assert.equal(routes.distance, 2);
+  assert.deepEqual(routes.edges.map(edge => edge.map(chess.squareKey).join("")).sort(),
+    ["a1a3", "a1c1", "a3c3", "c1c3"]);
+  assert.equal(chess.getPlacement(state), original);
+});
+
+test("route analysis drops attacked stops and finds a longer safe detour", () => {
+  const routes = pawns => chess.shortestRoutes(
+    chess.parseFen("7k/8/8/8/" + pawns + "/8/8/R6K w - - 0 1"),
+    chess.parseSquare("a1"), chess.parseSquare("d3"));
+  const one = routes("1p6");
+  assert.deepEqual(one.edges.map(edge => edge.map(chess.squareKey).join("")).sort(), ["a1d1", "d1d3"]);
+  assert.equal(routes("1p2p3").distance, 4);
+  const detour = chess.parseFen("7k/8/8/8/1p6/8/4p3/R6K w - - 0 1");
+  const path = chess.shortestRoutes(detour, chess.parseSquare("a1"), chess.parseSquare("d3"));
+  assert.equal(path.distance, 3);
+  assert.ok(path.edges.every(([, to]) => !["a3", "d1"].includes(chess.squareKey(to))));
+});
+
+test("vacating the origin exposes attacks, and captured attackers stay removed", () => {
+  const route = (fen, from, to) => chess.shortestRoutes(chess.parseFen(fen),
+    chess.parseSquare(from), chess.parseSquare(to));
+  assert.equal(route("7k/8/8/8/8/8/4P3/4r2K w - - 0 1", "e2", "e4").distance, Infinity);
+  assert.equal(route("7k/8/8/8/4p3/8/8/R6K w - - 0 1", "a1", "d3").distance, 4);
+  assert.equal(route("7k/8/8/8/2p5/8/1P6/7K b - - 0 1", "c4", "c3").distance, Infinity);
+});
+
+test("route preview highlights risky stops only when safe routes are unavailable", () => {
+  const preview = (fen, from, to) => chess.previewRoutes(chess.parseFen(fen),
+    chess.parseSquare(from), chess.parseSquare(to));
+  const capture = preview("4k3/4r3/8/8/8/8/4R3/7K w - - 0 1", "e2", "e7");
+  assert.equal(capture.distance, 1);
+  assert.deepEqual(capture.threats.map(chess.squareKey), ["e7"]);
+  const pawn = preview("7k/8/8/2p5/8/8/3P4/7K w - - 0 1", "d2", "d5");
+  assert.equal(pawn.distance, 2);
+  assert.deepEqual(pawn.threats.map(chess.squareKey), ["d4"]);
+  const detour = preview("7k/8/8/8/1p6/8/4p3/R6K w - - 0 1", "a1", "d3");
+  assert.equal(detour.distance, 3);
+  assert.deepEqual(detour.threats, []);
+});
+
+test("a defended destination does not excuse extra attacked stops", () => {
+  const route = rank2 => chess.previewRoutes(
+    chess.parseFen("8/8/8/8/1p2k3/8/" + rank2 + "/R6K w - - 0 1"),
+    chess.parseSquare("a1"), chess.parseSquare("d3"));
+  const direct = route("8");
+  assert.deepEqual(direct.threats.map(chess.squareKey), ["d3"]);
+  assert.deepEqual(direct.edges.map(edge => edge.map(chess.squareKey).join("")).sort(), ["a1d1", "d1d3"]);
+  assert.deepEqual(direct.turns.map(turn => turn.points.map(chess.squareKey)), [["a1", "d1", "d3"]]);
+  const detour = route("4p3");
+  assert.equal(detour.distance, 3);
+  assert.deepEqual(detour.threats.map(chess.squareKey), ["d3"]);
+});

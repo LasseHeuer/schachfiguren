@@ -206,6 +206,88 @@ test("right-click move preview stays visual and restores the live board", {
     }
     assert.equal(await evaluate("Boolean(window.LichessMovePreview)"), true);
 
+    await t.test("P switches between free route analysis and normal moves", async () => {
+      const toggle = () => evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'p' }))");
+      await toggle();
+      try {
+        await drag("b8", "d4");
+        assert.equal(await evaluate("document.querySelector('#lfs-move-preview .lfs-move-preview-paths text')?.textContent"), "2");
+        assert.ok(await evaluate("!!document.querySelector('#lfs-move-preview path[stroke-dasharray]')"));
+        const counts = () => evaluate("[...document.querySelectorAll('#lfs-move-preview .lfs-move-preview-paths text')].map(label => label.textContent).sort()");
+        const paths = () => evaluate("document.querySelectorAll('#lfs-move-preview .lfs-move-preview-paths path[stroke-dasharray]').length");
+        await drag("b1", "a3", false, true);
+        assert.deepEqual(await counts(), ["1", "2"]);
+        assert.equal(await paths(), 2);
+        await drag("a3", "c4");
+        assert.deepEqual(await counts(), ["2", "2"]);
+        const lines = await evaluate("[...document.querySelectorAll('#lfs-move-preview .lfs-move-preview-paths path')].map(path => path.getAttribute('d'))");
+        assert.ok(lines.some(d => d.startsWith("M 18.75 93.75 ") && d.includes(" Q ")));
+        assert.ok(lines.some(d => d.startsWith("M 18.75 6.25 ") && d.includes(" Q ")));
+        assert.equal(await paths(), 2);
+        await drag("a1", "a5", false, true);
+        assert.deepEqual(await counts(), ["2", "2", "\u221e"]);
+        assert.ok(await evaluate("!!document.querySelector('#lfs-move-preview piece.rook[data-key=a5]')"));
+        await drag("a5", "c4");
+        assert.deepEqual(await counts(), ["6", "\u221e"]);
+        assert.equal(await paths(), 1);
+        await drag("d4", "e2");
+        assert.deepEqual(await counts(), ["7", "\u221e"]);
+        assert.ok(await evaluate("!!document.querySelector('#lfs-move-preview piece.black.knight[data-key=e2]')"));
+        assert.ok(await evaluate("!!document.querySelector('#lfs-move-preview rect[data-threat=e2]')"));
+        assert.equal(await evaluate("document.querySelectorAll('#lfs-move-preview piece[data-key=e2]').length"), 1);
+        const glow = await evaluate("getComputedStyle(document.querySelector('#lfs-move-preview rect[data-threat=e2]')).filter");
+        assert.match(glow, /lfs-route-threat-glow/);
+        assert.equal(await evaluate("getComputedStyle(document.querySelector('#lfs-move-preview rect[data-threat=e2]')).fill"), "none");
+      } finally {
+        await toggle();
+      }
+      assert.equal(await evaluate("!!document.querySelector('#lfs-move-preview')"), false);
+    });
+
+    await t.test("moving a blocker updates an existing rook path during drag, on drop and on return", async () => {
+      const toggle = () => evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'p' }))");
+      const rookCount = () => evaluate("document.querySelector('#lfs-move-preview .lfs-move-preview-paths text')?.textContent");
+      const rookLine = () => evaluate("document.querySelector('#lfs-move-preview .lfs-move-preview-paths path')?.getAttribute('d') ?? null");
+      await toggle();
+      try {
+        await drag("a1", "a4");
+        assert.equal(await rookCount(), "\u221e");
+        assert.equal(await rookLine(), null);
+        await mouse("mousePressed", 32, 416, "right", 2);
+        await mouse("mouseMoved", 32, 224, "right", 2);
+        await settle();
+        assert.equal(await rookCount(), "1");
+        assert.equal(await rookLine(), "M 6.25 93.75 L 6.25 56.25");
+        await mouse("mouseReleased", 32, 224, "right", 0);
+        await settle();
+        assert.equal(await rookCount(), "1");
+        await drag("a5", "a2");
+        assert.equal(await rookCount(), "\u221e");
+        assert.equal(await rookLine(), null);
+      } finally {
+        await toggle();
+      }
+    });
+
+    await t.test("route overlay omits the extra attacked corner when the goal is defended", async () => {
+      const toggle = () => evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'p' }))");
+      const original = await evaluate("JSON.parse(document.getElementById('page-init-data').textContent).cfg.data.game.fen");
+      await evaluate("setBoardFen('8/8/8/8/1p2k3/8/8/R6K w - - 0 1')");
+      await settle();
+      await toggle();
+      try {
+        await drag("a1", "d3");
+        const line = await evaluate("document.querySelector('#lfs-move-preview .lfs-move-preview-paths path').getAttribute('d')");
+        assert.equal(line.split("M ").length, 2);
+        assert.match(line, / Q 43[.]75 93[.]75 /);
+        assert.deepEqual(await evaluate("[...document.querySelectorAll('#lfs-move-preview rect[data-threat]')].map(rect => rect.dataset.threat)"), ["d3"]);
+      } finally {
+        await toggle();
+        await evaluate("setBoardFen(" + JSON.stringify(original) + ")");
+        await settle();
+      }
+    });
+
     await t.test("Alt and right-click previews match an inset board without shifting it", async () => {
       await evaluate("board.style.cssText = 'inset: 12px auto auto 24px; width: 448px; height: 448px'");
       await settle();
@@ -816,6 +898,14 @@ test("right-click move preview stays visual and restores the live board", {
 
     await t.test("right-click and Alt drags match left-click move-field indicators", async () => {
       const fen = "7k/8/3p4/8/4Q3/8/8/4R2K w - - 0 1";
+      const setup = black => evaluate(`(() => {
+        setBoardFen(${JSON.stringify(fen)});
+        document.querySelector('.cg-wrap').classList.toggle('orientation-black', ${black});
+        if (${black}) for (const piece of board.querySelectorAll('piece')) {
+          piece.style.left = (87.5 - parseFloat(piece.style.left)) + '%';
+          piece.style.top = (87.5 - parseFloat(piece.style.top)) + '%';
+        }
+      })()`);
       const capture = async boardExpression => evaluate(`(() => {
         const board = ${boardExpression};
         const interaction = LichessThreatCoding.getInteractionPreview(board);
@@ -832,7 +922,7 @@ test("right-click move preview stays visual and restores the live board", {
           { button: "right", buttons: 2, modifiers: 0, label: "right-click" },
           { button: "left", buttons: 1, modifiers: 1, label: "Alt" }
         ]) {
-          await evaluate(`setBoardFen(${JSON.stringify(fen)}); document.querySelector('.cg-wrap').classList.toggle('orientation-black', ${blackOrientation})`);
+          await setup(blackOrientation);
           await settle();
           await mouse("mousePressed", screenSource.x, screenSource.y, button, buttons, modifiers);
           await settle();
@@ -847,10 +937,9 @@ test("right-click move preview stays visual and restores the live board", {
           await settle();
         }
 
+        await setup(blackOrientation);
         await evaluate(`(() => {
-          setBoardFen(${JSON.stringify(fen)});
           const blackOrientation = ${blackOrientation};
-          document.querySelector('.cg-wrap').classList.toggle('orientation-black', blackOrientation);
           const board = document.querySelector('.cg-wrap > cg-board');
           for (const { row, col } of ${JSON.stringify(legalTargets)}) {
             const screenRow = blackOrientation ? 7 - row : row;
@@ -867,12 +956,12 @@ test("right-click move preview stays visual and restores the live board", {
         await mouse("mouseMoved", screenSource.x, screenSource.y, "left", 1);
         await settle();
         const leftClick = await capture("document.querySelector('.cg-wrap > cg-board')");
+        await mouse("mouseReleased", screenSource.x, screenSource.y, "left", 0);
+        await evaluate("LichessMovePreview.restore(); document.querySelector('.cg-wrap').classList.remove('orientation-black')");
         for (const preview of previewPaths) {
           assert.deepEqual(preview.paths, leftClick.paths,
             `${preview.label}/${blackOrientation ? "black" : "white"} should match left-click move-field indicators`);
         }
-        await mouse("mouseReleased", screenSource.x, screenSource.y, "left", 0);
-        await evaluate("LichessMovePreview.restore()");
         await settle();
       }
     });

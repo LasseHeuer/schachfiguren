@@ -205,6 +205,99 @@
     return moves;
   }
 
+  // A capture changes both attack lines and future destinations. Only merge
+  // routes that reach the same square with the same pieces remaining.
+  function shortestRoutes(state, from, to, allowThreats = false) {
+    const board = cloneBoard(state.board);
+    const piece = board[from.row][from.col];
+    const enemy = opposite(piece[0]);
+    const goal = squareKey(to);
+    const startKey = squareKey(from);
+    if (goal === startKey) return { distance: 0, edges: [] };
+    const target = board[to.row][to.col];
+    if (piece[1] === "B" && (from.row + from.col + to.row + to.col) % 2) return { distance: Infinity, edges: [] };
+    if (target && (target[0] !== enemy || target[1] === "K")) return { distance: Infinity, edges: [] };
+    board[from.row][from.col] = "";
+    const position = { turn: piece[0], castling: new Set(), enPassant: null };
+    // Dijkstra ordered by (attacked landings, moves). A step either stays
+    // in the current risk bucket or enters the next one.
+    const start = { ...from, distance: 0, risk: 0, parents: [], board, captures: 0n, key: startKey + ":0" };
+    const seen = new Map([[start.key, start]]);
+    const buckets = [[[start]]];
+    const ancestors = new Set();
+    let distance = Infinity;
+    for (const byDistance of buckets) {
+      for (const layer of byDistance) {
+        if (!layer) continue;
+        for (const current of layer) {
+          if (seen.get(current.key) !== current) continue;
+          if (squareKey(current) === goal) {
+            distance = current.distance;
+            ancestors.add(current);
+            continue;
+          }
+          if (distance !== Infinity) continue;
+          const { row, col, board } = current;
+          board[row][col] = piece;
+          const moves = getPseudoMoves({ ...position, board }, current);
+          // Check attacks after vacating the previous square.
+          board[row][col] = "";
+          for (const move of moves) {
+            const capture = board[move.row][move.col];
+            const captures = capture
+              ? current.captures | (1n << BigInt(8 * move.row + move.col))
+              : current.captures;
+            const key = squareKey(move) + ":" + captures;
+            const previous = seen.get(key);
+            const threatened = previous?.threatened ?? isSquareAttacked(board, move, enemy);
+            if (threatened && !allowThreats) continue;
+            const risk = current.risk + Number(threatened);
+            const steps = current.distance + 1;
+            if (previous && (previous.risk < risk || (previous.risk === risk && previous.distance <= steps))) {
+              if (previous.risk === risk && previous.distance === steps) previous.parents.push(current);
+              continue;
+            }
+            const remaining = capture ? cloneBoard(board) : board;
+            if (capture) remaining[move.row][move.col] = "";
+            const next = { ...move, key, threatened, risk, distance: steps, parents: [current], board: remaining, captures };
+            seen.set(key, next);
+            const bucket = buckets[risk] ??= [];
+            (bucket[steps] ??= []).push(next);
+          }
+        }
+        // All equally safe, equally short goals have now been collected.
+        if (ancestors.size) break;
+      }
+      if (ancestors.size) break;
+    }
+    const edges = new Map();
+    const threats = new Map();
+    const turns = new Map();
+    const point = ({ row, col }) => ({ row, col });
+    for (const node of ancestors) {
+      if (node.threatened) threats.set(squareKey(node), { row: node.row, col: node.col });
+      for (const parent of node.parents) {
+        edges.set(squareKey(parent) + squareKey(node), [
+          { row: parent.row, col: parent.col }, { row: node.row, col: node.col }
+        ]);
+        // Keep actual adjacent moves together even when routes branch or merge.
+        for (const previous of parent.parents) {
+          const key = squareKey(previous) + squareKey(parent) + squareKey(node);
+          turns.set(key, {
+            points: [point(previous), point(parent), point(node)],
+            first: previous === start, last: node.distance === distance
+          });
+        }
+        ancestors.add(parent);
+      }
+    }
+    return { distance, edges: [...edges.values()], turns: [...turns.values()], threats: [...threats.values()] };
+  }
+
+  function previewRoutes(state, from, to) {
+    return shortestRoutes(state, from, to, true);
+  }
+
   function getLegalMoves(state, from) {
     const piece = state.board[from?.row]?.[from?.col];
     if (!piece || piece[0] !== state.turn) return [];
@@ -284,6 +377,8 @@
     parseFen,
     parseSquare,
     squareKey,
+    shortestRoutes,
+    previewRoutes,
     getLegalMoves,
     applyMove,
     getPlacement,
