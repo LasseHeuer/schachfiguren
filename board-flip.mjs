@@ -90,16 +90,37 @@ export function boardFlipFrames(settings, width) {
   };
 }
 
-export function animateBoardFlip(face, settings, swap, finish, colors = null, fade = false) {
-  const { outgoing, incoming } = boardFlipFrames(settings, face.offsetWidth);
-  if (colors && colors.from !== colors.to) {
-    const total = outgoing.duration + incoming.duration;
-    const colorAt = time => `color-mix(in oklab, ${colors.from} ${100 * (1 - time / total)}%, ${colors.to})`;
-    for (const frame of outgoing.frames) frame.color = colorAt(frame.offset * outgoing.duration);
-    for (const frame of incoming.frames) frame.color = colorAt(outgoing.duration + frame.offset * incoming.duration);
+// Keep only the most recent geometry. The browser copies keyframes in animate().
+let lastGeometry, lastFrames;
+function rotationFrames(settings, width) {
+  const key = JSON.stringify([width, settings.boardFlipDurationMs, settings.boardFlipCurve,
+    settings.boardFlipReverse, settings.boardFlipWobblePercent, settings.boardFlipTiltDeg,
+    settings.boardFlipShrinkPercent, settings.boardFlipPerspectivePercent, settings.boardFlipSettlePercent,
+    settings.boardFlipPitchDeg, settings.boardFlipSwings, settings.boardFlipWobbleCurve,
+    settings.boardFlipDecayPercent, settings.boardFlipRollDeg, settings.boardFlipPulsePercent]);
+  if (key !== lastGeometry) {
+    lastFrames = boardFlipFrames(settings, width);
+    lastGeometry = key;
   }
+  return lastFrames;
+}
+
+export function animateBoardFlip(face, settings, swap, finish, colors = null, fade = false) {
+  const { outgoing, incoming } = rotationFrames(settings, face.offsetWidth);
   const effects = [];
   const highlighted = [];
+  function rotate(target, part, fill) {
+    // Animate the SVG alone. Inheriting animated color from the container
+    // invalidates styles on every piece and square throughout the rotation.
+    const outline = colors && colors.from !== colors.to && target.querySelector(".lfs-self-play-turn-outline");
+    if (outline) {
+      const percent = 100 * incoming.duration / (outgoing.duration + incoming.duration);
+      const edge = "color-mix(in oklab, " + colors.from + " " + percent + "%, " + colors.to + ")";
+      const color = part === outgoing ? [colors.from, edge] : [edge, colors.to];
+      effects.push(outline.animate({ color }, { duration: part.duration, fill }));
+    }
+    return target.animate(part.frames, { duration: part.duration, fill });
+  }
   let delay = 500;
   if (fade === "white" || fade === "black") {
     const pieces = [...face.querySelectorAll("cg-board > piece:not(.ghost):not(.fading)")];
@@ -143,7 +164,7 @@ export function animateBoardFlip(face, settings, swap, finish, colors = null, fa
   }
   let animation = fade
     ? face.animate([{ opacity: 1 }, { opacity: 0 }], { delay, duration: settings.boardFlipEndFadeMs ?? 700, easing: "ease-in-out", fill: "both" })
-    : face.animate(outgoing.frames, { duration: outgoing.duration, fill: "forwards" });
+    : rotate(face, outgoing, "forwards");
   function cancel() {
     clearEffects();
     animation.onfinish = null;
@@ -158,7 +179,7 @@ export function animateBoardFlip(face, settings, swap, finish, colors = null, fa
       const next = swap(incoming.duration);
       // The replacement container can be painted before its animation clock
       // starts. Apply the edge-on first frame immediately to avoid a full-size flash.
-      animation = next.animate(incoming.frames, { duration: incoming.duration, fill: "both" });
+      animation = rotate(next, incoming, "both");
       previous.cancel();
       animation.onfinish = cancel;
     } catch (error) {

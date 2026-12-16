@@ -99,16 +99,26 @@ test("the separate wobble curve changes the path and ends at rest", () => {
 });
 
 test("turn color blends continuously across the face swap", () => {
-  const face = () => ({ offsetWidth: 400, animate(frames) {
-    this.frames = frames;
-    return this.animation = { cancel() {} };
-  } });
+  const face = () => ({ offsetWidth: 400,
+    querySelector(selector) {
+      assert.equal(selector, ".lfs-self-play-turn-outline");
+      return { animate: ({ color }) => {
+        this.colors = color;
+        return { cancel() {} };
+      } };
+    },
+    animate(frames) {
+      assert.ok(frames.every(frame => !("color" in frame)));
+      return this.animation = { cancel() {} };
+    }
+  });
   const first = face(), second = face();
   animateBoardFlip(first, defaults, () => second, () => {}, { from: "red", to: "blue" });
   first.animation.onfinish();
-  assert.equal(first.frames.at(-1).color, second.frames[0].color);
-  assert.match(first.frames[0].color, /red 100%/);
-  assert.match(second.frames.at(-1).color, /red 0%/);
+  assert.equal(first.colors[1], second.colors[0]);
+  assert.match(first.colors[1], /color-mix/);
+  assert.equal(first.colors[0], "red");
+  assert.equal(second.colors[1], "blue");
 });
 
 test("replay overlaps successive moves without extending the replay", () => {

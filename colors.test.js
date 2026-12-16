@@ -5552,7 +5552,7 @@ ${marker}`));
           const base = { orientation:'white', turn:'white', dests:[], fen:'4k3/8/8/8/8/8/4P3/4K3' };
           board.update(base);
           const seen = new Set();
-          let overlap = false;
+          let overlap = false, inMotion = false;
           board.update({ ...base, flip:true, fen:'5k2/8/8/8/4P3/8/8/4K3',
             replay:[base, {...base, turn:'black', fen:'4k3/8/8/8/4P3/8/8/4K3'}] },
             undefined, LichessSettings.normalize({boardFlipReplayMoves:2, boardFlipReplayPlyMs:350, previewRewindOverlapPercent:50,disableAnimations:false}));
@@ -5561,12 +5561,18 @@ ${marker}`));
             await new Promise(resolve => requestAnimationFrame(resolve));
             const moving = wrap.querySelectorAll('piece.anim');
             if (moving.length === 2) overlap = true;
-            for (const piece of moving) seen.add(piece.cgKey);
+            for (const piece of moving) {
+              seen.add(piece.cgKey);
+              if (piece.cgKey === 'e4') {
+                const offset = parseFloat(getComputedStyle(piece).translate.split(' ')[1]);
+                if (offset > 0 && offset < 200) inMotion = true;
+              }
+            }
           }
-          return [seen.has('e4'),seen.has('f8'),overlap,wrap.inert,wrap.querySelector('piece.black.king')?.cgKey];
+          return [seen.has('e4'),seen.has('f8'),overlap,inMotion,wrap.inert,wrap.querySelector('piece.black.king')?.cgKey];
         } finally { board.destroy(); wrap.remove(); }
       })()`);
-      assert.deepEqual(result, [true,true,true,false,'f8']);
+      assert.deepEqual(result, [true,true,true,true,false,'f8']);
     });
     await t.test("Victory sequence and puzzle replay release the board", async () => {
       const result = await evaluate(`(async () => {

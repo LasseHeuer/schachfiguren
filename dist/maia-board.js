@@ -2040,16 +2040,46 @@ function boardFlipFrames(settings, width) {
     incoming: { duration: duration - away, frames: incoming }
   };
 }
-function animateBoardFlip(face, settings, swap, finish, colors2 = null, fade = false) {
-  const { outgoing, incoming } = boardFlipFrames(settings, face.offsetWidth);
-  if (colors2 && colors2.from !== colors2.to) {
-    const total = outgoing.duration + incoming.duration;
-    const colorAt = (time) => `color-mix(in oklab, ${colors2.from} ${100 * (1 - time / total)}%, ${colors2.to})`;
-    for (const frame of outgoing.frames) frame.color = colorAt(frame.offset * outgoing.duration);
-    for (const frame of incoming.frames) frame.color = colorAt(outgoing.duration + frame.offset * incoming.duration);
+var lastGeometry;
+var lastFrames;
+function rotationFrames(settings, width) {
+  const key = JSON.stringify([
+    width,
+    settings.boardFlipDurationMs,
+    settings.boardFlipCurve,
+    settings.boardFlipReverse,
+    settings.boardFlipWobblePercent,
+    settings.boardFlipTiltDeg,
+    settings.boardFlipShrinkPercent,
+    settings.boardFlipPerspectivePercent,
+    settings.boardFlipSettlePercent,
+    settings.boardFlipPitchDeg,
+    settings.boardFlipSwings,
+    settings.boardFlipWobbleCurve,
+    settings.boardFlipDecayPercent,
+    settings.boardFlipRollDeg,
+    settings.boardFlipPulsePercent
+  ]);
+  if (key !== lastGeometry) {
+    lastFrames = boardFlipFrames(settings, width);
+    lastGeometry = key;
   }
+  return lastFrames;
+}
+function animateBoardFlip(face, settings, swap, finish, colors2 = null, fade = false) {
+  const { outgoing, incoming } = rotationFrames(settings, face.offsetWidth);
   const effects = [];
   const highlighted = [];
+  function rotate(target, part, fill) {
+    const outline = colors2 && colors2.from !== colors2.to && target.querySelector(".lfs-self-play-turn-outline");
+    if (outline) {
+      const percent = 100 * incoming.duration / (outgoing.duration + incoming.duration);
+      const edge = "color-mix(in oklab, " + colors2.from + " " + percent + "%, " + colors2.to + ")";
+      const color = part === outgoing ? [colors2.from, edge] : [edge, colors2.to];
+      effects.push(outline.animate({ color }, { duration: part.duration, fill }));
+    }
+    return target.animate(part.frames, { duration: part.duration, fill });
+  }
   let delay = 500;
   if (fade === "white" || fade === "black") {
     const pieces = [...face.querySelectorAll("cg-board > piece:not(.ghost):not(.fading)")];
@@ -2092,7 +2122,7 @@ function animateBoardFlip(face, settings, swap, finish, colors2 = null, fade = f
     effects.splice(0).forEach((effect) => effect.cancel());
     highlighted.splice(0).forEach((piece) => piece.removeAttribute("data-lfs-finale"));
   }
-  let animation = fade ? face.animate([{ opacity: 1 }, { opacity: 0 }], { delay, duration: settings.boardFlipEndFadeMs ?? 700, easing: "ease-in-out", fill: "both" }) : face.animate(outgoing.frames, { duration: outgoing.duration, fill: "forwards" });
+  let animation = fade ? face.animate([{ opacity: 1 }, { opacity: 0 }], { delay, duration: settings.boardFlipEndFadeMs ?? 700, easing: "ease-in-out", fill: "both" }) : rotate(face, outgoing, "forwards");
   function cancel3() {
     clearEffects();
     animation.onfinish = null;
@@ -2104,7 +2134,7 @@ function animateBoardFlip(face, settings, swap, finish, colors2 = null, fade = f
     try {
       clearEffects();
       const next = swap(incoming.duration);
-      animation = next.animate(incoming.frames, { duration: incoming.duration, fill: "both" });
+      animation = rotate(next, incoming, "both");
       previous.cancel();
       animation.onfinish = cancel3;
     } catch (error) {
@@ -3473,7 +3503,10 @@ function createBoard(element, onMove, onSelect) {
       const turnColor = (turn) => `var(--lfs-${turn === "black" ? "black" : "white"}-piece-color)`;
       const history = settings.boardFlipReplayMoves && state.replay?.slice(-settings.boardFlipReplayMoves);
       let replayFrame, replaying = false, landed = false;
+      const tracks = /* @__PURE__ */ new Map();
       function completeReplay() {
+        for (const track of tracks.values()) track.effect?.cancel();
+        tracks.clear();
         cancelAnimationFrame(replayFrame);
         replaying = false;
         apply(state);
@@ -3487,15 +3520,39 @@ function createBoard(element, onMove, onSelect) {
         const moves = replaySchedule(settings, count, distances);
         const duration = moves.at(-1).end;
         const { animation, dom } = board.state;
-        const tracks = /* @__PURE__ */ new Map();
         const plan = { anims: /* @__PURE__ */ new Map(), fadings: /* @__PURE__ */ new Map() };
         const playback = { start: performance.now(), frequency: 1 / Math.max(1, duration), plan };
+        const direction = board.state.orientation === "white" ? 1 : -1;
+        function removeTrack(key) {
+          tracks.get(key)?.effect?.cancel();
+          tracks.delete(key);
+          plan.anims.delete(key);
+        }
+        function animatePiece(piece, track) {
+          const { vector, move: move3 } = track;
+          const offset = (amount) => direction * vector[0] * amount + "% " + -direction * vector[1] * amount + "%";
+          const effect = piece.animate([
+            { translate: offset(100), easing: "cubic-bezier(.333333,0,.666667,0)" },
+            { translate: offset(50), easing: "cubic-bezier(.333333,1,.666667,1)" },
+            { translate: "0% 0%" }
+          ], { duration: move3.end - move3.start, fill: "backwards" });
+          effect.startTime = start4 + move3.start;
+          track.effect = effect;
+        }
         let start4, index = 0;
         function tick(now) {
           start4 ??= now;
           const elapsed = now - start4;
           if (elapsed >= duration) return completeReplay();
+          let changed = false;
+          for (const [key, track] of tracks) {
+            if (elapsed >= track.move.end) {
+              removeTrack(key);
+              changed = true;
+            }
+          }
           while (index < count && elapsed >= moves[index].start) {
+            changed = true;
             const move3 = moves[index];
             const next = history[++index] ?? state;
             animation.current = playback;
@@ -3507,30 +3564,31 @@ function createBoard(element, onMove, onSelect) {
               const from = String.fromCharCode(key.charCodeAt(0) + vector[0]) + (Number(key[1]) + vector[1]);
               const prior = tracks.get(from);
               if (prior) {
-                vector[0] += prior.vector[2];
-                vector[1] += prior.vector[3];
-                tracks.delete(from);
+                const t = Math.max(0, (prior.move.end - elapsed) / (prior.move.end - prior.move.start));
+                const remaining = t < 0.5 ? 4 * t ** 3 : 1 - 4 * (1 - t) ** 3;
+                vector[0] += prior.vector[0] * remaining;
+                vector[1] += prior.vector[1] * remaining;
+                removeTrack(from);
               }
-              tracks.set(key, { vector, move: move3 });
+              removeTrack(key);
+              if (elapsed < move3.end) {
+                tracks.set(key, { vector, move: move3 });
+                plan.anims.set(key, [0, 0, 0, 0]);
+              }
             }
             for (const key of update.fadings.keys()) {
-              if (!update.anims.has(key)) tracks.delete(key);
+              if (!update.anims.has(key)) removeTrack(key);
             }
             plan.fadings = update.fadings;
           }
-          plan.anims.clear();
-          for (const [key, { vector, move: move3 }] of tracks) {
-            if (elapsed >= move3.end) {
-              tracks.delete(key);
-              continue;
+          if (changed) {
+            dom.redrawNow(true);
+            for (const piece of dom.elements.board.children) {
+              if (!piece.cgAnimating || piece.cgFading) continue;
+              const track = tracks.get(piece.cgKey);
+              if (track && !track.effect) animatePiece(piece, track);
             }
-            const t = (move3.end - elapsed) / (move3.end - move3.start);
-            const remaining = t < 0.5 ? 4 * t ** 3 : 1 - 4 * (1 - t) ** 3;
-            vector[2] = vector[0] * remaining;
-            vector[3] = vector[1] * remaining;
-            plan.anims.set(key, vector);
           }
-          dom.redrawNow(true);
           replayFrame = requestAnimationFrame(tick);
         }
         replayFrame = requestAnimationFrame(tick);

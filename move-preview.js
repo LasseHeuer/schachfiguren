@@ -760,9 +760,18 @@
         if (!element.classList.contains(typeNames[piece[1]])) element.className = className;
         const dragSquare = session.dragPreview?.to ?? (pending?.board === session.board ? pending.source : null);
         element.classList.toggle("lfs-move-preview-candidate-piece", dragSquare?.row === row && dragSquare.col === col);
-        element.dataset.key = boardLogic.squareKey({ row, col });
-        element.style.left = `${screen.col * 12.5}%`;
-        element.style.top = `${screen.row * 12.5}%`;
+        const key = boardLogic.squareKey({ row, col });
+        if (element.dataset.key !== key) element.dataset.key = key;
+        if (session.rewinding && element.style.left) {
+          // Keep the original layout box fixed. CSS interpolates the offset,
+          // including a second move of the same piece during an overlap.
+          const dx = screen.col * 100 - parseFloat(element.style.left) * 8;
+          const dy = screen.row * 100 - parseFloat(element.style.top) * 8;
+          if (dx || dy || element.style.translate) element.style.translate = dx + "% " + dy + "%";
+        } else {
+          element.style.left = screen.col * 12.5 + "%";
+          element.style.top = screen.row * 12.5 + "%";
+        }
       }
     }
     for (const element of pieces.values()) element.remove();
@@ -770,7 +779,7 @@
     overlay.dataset.position = baseKey;
     previewMaterial(session, baseKey);
     session.board.dataset.lfsMovePreviewTurn = state.turn === "w" ? "white" : "black";
-    session.board.dataset.lfsMovePreviewActive = "";
+    if (!session.board.hasAttribute("data-lfs-move-preview-active")) session.board.dataset.lfsMovePreviewActive = "";
     ensurePreviewMix(session);
     alignSessionLayers(session);
     document.dispatchEvent(new CustomEvent("lfs-hover-preview-change", { detail: overlay }));

@@ -655,13 +655,13 @@ test("right-click move preview stays visual and restores the live board", {
       await mouse("mouseReleased", 32, 32, "left", 0, 0, false);
       await evaluate("new Promise(resolve => setTimeout(resolve, 140))");
       assert.equal(await evaluate("!!document.querySelector('#lfs-move-preview piece[data-key=e7]') && !!document.querySelector('#lfs-move-preview piece[data-key=e4]')"), true);
-      assert.equal(await evaluate("document.querySelector('#lfs-move-preview piece[data-key=e7]').getAnimations().some(a => a.transitionProperty === 'top')"), true);
+      assert.equal(await evaluate("document.querySelector('#lfs-move-preview piece[data-key=e7]').getAnimations().some(a => a.transitionProperty === 'translate')"), true);
       assert.equal(await evaluate(`new Promise(resolve => {
         const check = () => {
           const board = document.querySelector('#lfs-move-preview');
           if (!board) return resolve(false);
           const moving = [...board.querySelectorAll('piece')].filter(piece =>
-            piece.getAnimations().some(animation => animation.transitionProperty === 'top'));
+            piece.getAnimations().some(animation => animation.transitionProperty === 'translate'));
           if (moving.length === 2) return resolve(true);
           requestAnimationFrame(check);
         };

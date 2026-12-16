@@ -3949,7 +3949,7 @@ html[data-lfs-zen-mode] body .lfs-maia-game-page .lfs-drop-layer * {
 .lfs-deployment-review .follow-up { display: grid; gap: .35rem; margin-top: .5rem; }
 
 html:not([data-lfs-disabled]) #lfs-move-preview[style*="--lfs-rewind-time"] > piece.lfs-move-preview-piece {
-  transition: left var(--lfs-rewind-time) ease-in-out, top var(--lfs-rewind-time) ease-in-out !important;
+  transition: translate var(--lfs-rewind-time) ease-in-out !important;
 }
 
 html:not([data-lfs-disabled]) body #lfs-preview-mode,

@@ -119,7 +119,10 @@ export function createBoard(element, onMove, onSelect) {
       const turnColor = turn => `var(--lfs-${turn === "black" ? "black" : "white"}-piece-color)`;
       const history = settings.boardFlipReplayMoves && state.replay?.slice(-settings.boardFlipReplayMoves);
       let replayFrame, replaying = false, landed = false;
+      const tracks = new Map();
       function completeReplay() {
+        for (const track of tracks.values()) track.effect?.cancel();
+        tracks.clear();
         cancelAnimationFrame(replayFrame);
         replaying = false;
         apply(state);
@@ -134,17 +137,43 @@ export function createBoard(element, onMove, onSelect) {
         const moves = replaySchedule(settings, count, distances);
         const duration = moves.at(-1).end;
         const { animation, dom } = board.state;
-        const tracks = new Map();
         const plan = { anims: new Map(), fadings: new Map() };
         // One frame loop owns all moves. Chessground still identifies the moved
         // pieces (including the rook in castling) and captures for each FEN.
         const playback = { start: performance.now(), frequency: 1 / Math.max(1, duration), plan };
+        const direction = board.state.orientation === "white" ? 1 : -1;
+        function removeTrack(key) {
+          tracks.get(key)?.effect?.cancel();
+          tracks.delete(key);
+          plan.anims.delete(key);
+        }
+        // Chessground places the piece at its destination. Animate the offset
+        // independently so intermediate frames need no board render or DOM writes.
+        function animatePiece(piece, track) {
+          const { vector, move } = track;
+          const offset = amount => (direction * vector[0] * amount) + "% " + (-direction * vector[1] * amount) + "%";
+          const effect = piece.animate([
+            { translate: offset(100), easing: "cubic-bezier(.333333,0,.666667,0)" },
+            { translate: offset(50), easing: "cubic-bezier(.333333,1,.666667,1)" },
+            { translate: "0% 0%" },
+          ], { duration: move.end - move.start, fill: "backwards" });
+          effect.startTime = start + move.start;
+          track.effect = effect;
+        }
         let start, index = 0;
         function tick(now) {
           start ??= now;
           const elapsed = now - start;
           if (elapsed >= duration) return completeReplay();
+          let changed = false;
+          for (const [key, track] of tracks) {
+            if (elapsed >= track.move.end) {
+              removeTrack(key);
+              changed = true;
+            }
+          }
           while (index < count && elapsed >= moves[index].start) {
+            changed = true;
             const move = moves[index];
             const next = history[++index] ?? state;
             animation.current = playback;
@@ -157,30 +186,31 @@ export function createBoard(element, onMove, onSelect) {
               const from = String.fromCharCode(key.charCodeAt(0) + vector[0]) + (Number(key[1]) + vector[1]);
               const prior = tracks.get(from);
               if (prior) {
-                vector[0] += prior.vector[2];
-                vector[1] += prior.vector[3];
-                tracks.delete(from);
+                const t = Math.max(0, (prior.move.end - elapsed) / (prior.move.end - prior.move.start));
+                const remaining = t < .5 ? 4 * t ** 3 : 1 - 4 * (1 - t) ** 3;
+                vector[0] += prior.vector[0] * remaining;
+                vector[1] += prior.vector[1] * remaining;
+                removeTrack(from);
               }
-              tracks.set(key, { vector, move });
+              removeTrack(key);
+              if (elapsed < move.end) {
+                tracks.set(key, { vector, move });
+                plan.anims.set(key, [0, 0, 0, 0]);
+              }
             }
             for (const key of update.fadings.keys()) {
-              if (!update.anims.has(key)) tracks.delete(key);
+              if (!update.anims.has(key)) removeTrack(key);
             }
             plan.fadings = update.fadings;
           }
-          plan.anims.clear();
-          for (const [key, { vector, move }] of tracks) {
-            if (elapsed >= move.end) {
-              tracks.delete(key);
-              continue;
+          if (changed) {
+            dom.redrawNow(true);
+            for (const piece of dom.elements.board.children) {
+              if (!piece.cgAnimating || piece.cgFading) continue;
+              const track = tracks.get(piece.cgKey);
+              if (track && !track.effect) animatePiece(piece, track);
             }
-            const t = (move.end - elapsed) / (move.end - move.start);
-            const remaining = t < .5 ? 4 * t ** 3 : 1 - 4 * (1 - t) ** 3;
-            vector[2] = vector[0] * remaining;
-            vector[3] = vector[1] * remaining;
-            plan.anims.set(key, vector);
           }
-          dom.redrawNow(true);
           replayFrame = requestAnimationFrame(tick);
         }
         replayFrame = requestAnimationFrame(tick);
