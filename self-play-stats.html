@@ -1,0 +1,60 @@
+﻿<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Self Play · Statistik</title>
+<link rel="stylesheet" href="maia-game.css">
+<script src="colors.js"></script>
+<script src="settings.js"></script>
+<style>
+body{--soft:color-mix(in srgb,var(--line) 45%,transparent);background:var(--panel);font-size:14px;min-width:0;font-variant-numeric:tabular-nums}
+article{max-width:980px;margin:auto;padding:20px clamp(14px,3vw,30px)}
+header,.toolbar,.heading,summary{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{padding-right:40px}
+h1,h2,p{margin:0}
+h1{font-size:1.45rem;letter-spacing:-.03em}
+h2,summary{font-size:1rem;font-weight:600}
+#status,footer,.legend,select,output{color:var(--muted);font-size:.84rem}
+.toolbar{margin:18px 0 12px}
+select{max-width:100%;border:1px solid var(--soft);border-radius:9px;padding:7px 10px;background:var(--panel);cursor:pointer}
+.legend,output{display:flex;gap:clamp(10px,2vw,24px);align-items:center;flex-wrap:wrap}
+.legend span,.heading h2,output span{display:inline-flex;align-items:center;gap:7px}
+i{width:24px;border-top:2px solid currentColor}
+i.mid{border-top-style:dashed}
+i.end{border-top-style:dotted}
+section,details{margin-top:12px;padding:15px 18px 9px;border-radius:15px;border:1px solid var(--soft);background:color-mix(in srgb,var(--page) 32%,var(--panel))}
+#white{--side:var(--white)}
+#black{--side:var(--black)}
+h2:before{content:"";width:11px;height:11px;border-radius:50%;background:var(--side)}
+output i{color:var(--side)}
+output span{min-width:74px}
+svg{display:block;width:100%;overflow:visible;margin-top:8px;cursor:crosshair}
+text{font:12px var(--maia-font-family,system-ui);fill:var(--muted)}
+.grid{stroke:var(--line);opacity:.37}
+.guide{stroke:var(--side);opacity:.38;stroke-dasharray:3 4}
+summary{cursor:pointer;padding-bottom:6px;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary:after{content:"＋";color:var(--muted)}
+details[open] summary:after{content:"−"}
+footer{padding:10px 0 4px}
+.empty{padding:38px 0;text-align:center;color:var(--muted)}
+@media(max-width:540px){section,details{padding:12px 10px}output span{min-width:60px}output i{width:15px}.legend{font-size:12px}}
+</style>
+<script type="module" src="self-play-stats.mjs"></script>
+</head>
+<body>
+<article>
+<header><div><p class="maia-eyebrow">Self Play</p><h1>Genauigkeit</h1></div><p id="status" role="status">Statistik wird geladen …</p></header>
+<main hidden>
+<div class="toolbar">
+<div class="legend"><span><i></i>Eröffnung</span><span><i class="mid"></i>Mittelspiel</span><span><i class="end"></i>Endspiel</span></div>
+<select id="game" aria-label="Partie"></select>
+</div>
+<section id="white"><div class="heading"><h2>Weiß</h2><output></output></div><div class="chart"></div></section>
+<section id="black"><div class="heading"><h2>Schwarz</h2><output></output></div><div class="chart"></div></section>
+<details><summary>Genauigkeit pro Zug</summary><div id="moves"></div><footer id="engine"></footer></details>
+<footer>– Keine Züge in dieser Phase</footer>
+</main>
+</article>
+</body></html>

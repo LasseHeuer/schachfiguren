@@ -429,3 +429,28 @@ test("resignation finishes only the active game and awards the opponent of the d
   resignSelfPlayGame(resumed, gameId, 0, 3000);
   assert.deepEqual(resumed.lastResult, { gameId, winner: "black", reason: "resign" });
 });
+
+import { analyzeGame, finishedGame } from "./self-play-analysis.mjs";
+test("statistics recover the dated mating line and score both colors", async () => {
+  const state = loadSelfPlay();
+  startSelfPlay(state, {}, 1);
+  for (const [nodeId, move] of ["f2f3", "e7e5", "g2g4", "d8h4"].entries()) {
+    state.active = { gameId: 1, nodeId };
+    play(state, move, 100 + nodeId);
+  }
+  const game = state.games[0];
+  const info = finishedGame(game);
+  assert.equal(info.engine, "Stockfish 19");
+  assert.equal(finishedGame({ ...game, variant: "chess960" }).engine, "Fairy-Stockfish");
+  assert.equal(info.finalNode, 4);
+  assert.equal(info.date, 103);
+  delete game.finishedAt;
+  delete game.finalNode;
+  assert.deepEqual(finishedGame(game), info);
+  const scores = [0, 0, 0, 1000];
+  const record = await analyzeGame(game, async () => ({ score: scores.shift(), unit: "cp" }));
+  assert.equal(record.white.moves.length, 2);
+  assert.equal(record.black.phases.opening, 100);
+  assert.ok(record.white.accuracy < 50);
+  assert.equal(record.black.phases.endgame, undefined);
+});

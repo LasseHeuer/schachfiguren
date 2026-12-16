@@ -4,11 +4,12 @@ export function createDeploymentEngine(engine, config) {
   engine.FS.writeFile("/deploymentchess.ini", config);
   let activeVariant;
 
-  function variantCommands(noCheckDrops) {
-    const variant = noCheckDrops ? "deploymentnocheck" : "deploymentchess";
+  function variantCommands(noCheckDrops, mode = "deploymentchess") {
+    const variant = mode !== "deploymentchess" ? mode : noCheckDrops ? "deploymentnocheck" : "deploymentchess";
     if (variant === activeVariant) return [];
     activeVariant = variant;
-    return ["setoption name UCI_Variant value " + variant];
+    return ["setoption name UCI_Variant value " + (variant === "standard" || variant === "chess960" ? "chess" : variant),
+        "setoption name UCI_Chess960 value " + (variant === "chess960")];
   }
 
   function request(commands, match, timeout = 10000) {
@@ -56,14 +57,14 @@ export function createDeploymentEngine(engine, config) {
       ], line => line.startsWith("bestmove "));
       return result.split(" ")[1];
     },
-    async analyze(fen, history, deep = false, noCheckDrops = false) {
+    async analyze(fen, history, deep = false, noCheckDrops = false, quickVariant) {
       let evaluation;
       const best = await request([
         "setoption name UCI_LimitStrength value false",
         "setoption name Skill Level value 20",
-        ...variantCommands(noCheckDrops),
+        ...variantCommands(noCheckDrops, quickVariant),
         "position fen " + fen + (history.length ? " moves " + history.join(" ") : ""),
-        "go movetime " + (deep ? 2500 : 100),
+        quickVariant ? "go nodes 5000" : "go movetime " + (deep ? 2500 : 100),
       ], line => {
         const match = line.match(/^info depth (\d+).*? score (cp|mate) (-?\d+).*? pv (.+)$/);
         if (match && !/\b(?:upperbound|lowerbound)\b/.test(line)) {

@@ -30,6 +30,8 @@ export function gameDivision(nodes) {
   let end;
   for (const { fen, ply } of nodes) {
     const { board } = parseFen(fen).unwrap();
+    const reserve = fen.match(/\[([^\]]*)\]/)?.[1];
+    if (reserve && /[kqrbn]/i.test(reserve)) continue;
     const pieces = board.occupied.diff(board.king.union(board.pawn)).size();
     if (pieces <= 6) {
       end = ply;

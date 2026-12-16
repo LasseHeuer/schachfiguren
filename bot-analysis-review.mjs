@@ -104,6 +104,7 @@ export function makeReview(nodes, evaluations, name, modelBased, id, options = {
     return {
       acpl: Math.round(values.reduce((sum, entry) => sum + entry.cpLoss, 0) / (values.length || 1)),
       accuracy: accuracy(values),
+      ...(options.includeMoves && { moves: values }),
       phases,
       inaccuracy: values.filter(item => item.glyph === 6).length,
       mistake: values.filter(item => item.glyph === 2).length,

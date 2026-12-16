@@ -1,4 +1,4 @@
-importScripts("colors.js", "settings.js");
+﻿importScripts("colors.js", "settings.js");
 
 function liveRoundFieldStyle(settings) {
   const { boardFieldShape, boardRoundPercent, boardBevelPercent } = settings;
@@ -70,7 +70,8 @@ async function applyLiveRoundStyle(sender) {
 let offscreenCreation;
 
 async function ensureOffscreenDocument() {
-  if (await chrome.offscreen.hasDocument()) return;
+  if (offscreenCreation) return offscreenCreation;
+  if (await chrome.offscreen.hasDocument()) return offscreenCreation;
   if (!offscreenCreation) {
     offscreenCreation = chrome.offscreen.createDocument({
       url: "offscreen.html",
@@ -141,5 +142,36 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     console.warn("Lichess-Sound konnte nicht fortgesetzt werden", error);
     sendResponse({ ok: false });
   });
+  return true;
+});
+
+async function queueSelfPlay(games) {
+  if (!games.length) return;
+  await ensureOffscreenDocument();
+  await chrome.runtime.sendMessage({ type: "self-play-analysis", games });
+}
+
+function resumeSelfPlay() {
+  return chrome.storage.local.get("localSelfPlay").then(({ localSelfPlay }) =>
+    queueSelfPlay(localSelfPlay?.games?.filter(game => game.finished) ?? []));
+}
+
+chrome.storage.onChanged.addListener(({ localSelfPlay }, area) => {
+  if (area !== "local" || !localSelfPlay?.newValue?.games) return;
+  const previous = localSelfPlay.oldValue?.games;
+  void queueSelfPlay(localSelfPlay.newValue.games.filter((game, i) => game.finished && !previous?.[i]?.finished));
+});
+chrome.runtime.onStartup.addListener(resumeSelfPlay);
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (message?.type !== "self-play-backfill" || !sender.url?.startsWith(chrome.runtime.getURL("maia-game.html"))) return;
+  resumeSelfPlay().then(() => respond(true), () => respond(false));
+  return true;
+});
+
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (message?.type !== "self-play-records" || sender.url !== chrome.runtime.getURL("self-play-stats.html")) return;
+  const ready = message.resume ? resumeSelfPlay() : Promise.resolve();
+  ready.then(ensureOffscreenDocument).then(() => chrome.runtime.sendMessage({ type: "self-play-read" }))
+    .then(respond, error => respond({ error: error.message }));
   return true;
 });

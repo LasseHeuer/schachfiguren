@@ -2045,7 +2045,7 @@
     }
     const captures = line.history.at(-1).captures;
     child.capturesCount = captures.white.length + captures.black.length + Number(position.board.occupied.size() < piecesBefore);
-    advanceSelfPlay(state, game2, node, line.moves.length, outcome, now);
+    advanceSelfPlay(state, game2, node, line.moves.length, outcome, now, child);
     return san;
   }
   function resignSelfPlayGame(state, gameId, nodeId, now) {
@@ -2059,11 +2059,13 @@
     advanceSelfPlay(state, game2, node, line.moves.length, { ended: true, winner, endReason: "resign" }, now);
     return true;
   }
-  function advanceSelfPlay(state, game2, node, depth, outcome, now) {
+  function advanceSelfPlay(state, game2, node, depth, outcome, now, finalNode = node) {
     const gameId = game2.id;
     state.reviewPending = false;
     if (outcome.ended) {
       game2.finished = true;
+      game2.finishedAt = now;
+      game2.finalNode = game2.nodes.indexOf(finalNode);
       const completed = state.games.filter((item) => item.finished).length;
       state.reviewPending = completed % state.settings.reviewEvery === 0;
     }
@@ -3142,6 +3144,7 @@
     document.querySelector("#self-play-fallback-nav").hidden = false;
     document.querySelector("#self-play-root").onclick = () => viewMove(0);
     document.querySelector("#self-play-remove").onclick = () => void saveSelfPlayMove();
+    document.querySelector("#self-play-statistics").onclick = () => window.open("self-play-stats.html", "_blank");
     document.querySelector("#self-play-add-task").onclick = () => openSelfPlayTaskEditor();
     document.querySelector("#self-play-edit-task").onclick = () => openSelfPlayTaskEditor(selfPlayState.active);
     for (const button of document.querySelectorAll(".maia-session-restart")) button.onclick = restartSelfPlaySession;
@@ -3210,6 +3213,7 @@
     }
     void loadSettings().then(async (state) => {
       selfPlayState = state;
+      if (state.games.some((game2) => game2.finished)) void chrome.runtime.sendMessage({ type: "self-play-backfill" });
       await updateSelfPlay((current) => {
         startSelfPlay(current, current.settings, Date.now(), true);
         current.sessionStartedAt = current.settings.sessionTimer ? Date.now() : null;

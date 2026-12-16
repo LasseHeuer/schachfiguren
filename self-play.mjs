@@ -278,7 +278,7 @@ export function playSelfPlayMove(state, gameId, nodeId, uci, now) {
   const captures = line.history.at(-1).captures;
   child.capturesCount = captures.white.length + captures.black.length +
     Number(position.board.occupied.size() < piecesBefore);
-  advanceSelfPlay(state, game, node, line.moves.length, outcome, now);
+  advanceSelfPlay(state, game, node, line.moves.length, outcome, now, child);
   return san;
 }
 
@@ -294,11 +294,13 @@ export function resignSelfPlayGame(state, gameId, nodeId, now) {
   return true;
 }
 
-function advanceSelfPlay(state, game, node, depth, outcome, now) {
+function advanceSelfPlay(state, game, node, depth, outcome, now, finalNode = node) {
   const gameId = game.id;
   state.reviewPending = false;
   if (outcome.ended) {
     game.finished = true;
+    game.finishedAt = now;
+    game.finalNode = game.nodes.indexOf(finalNode);
     const completed = state.games.filter(item => item.finished).length;
     state.reviewPending = completed % state.settings.reviewEvery === 0;
   }

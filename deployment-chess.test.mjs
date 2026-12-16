@@ -161,6 +161,12 @@ test("Fairy-Stockfish UCI search and perft agree with the plugin", { timeout: 30
     const counter = await command(["position fen 4k3/8/8/8/8/8/8/4K3[Rn] w - - 17 1 moves R@e2", "d"],
       line => line.includes("Fen:"));
     assert.ok(counter.some(line => line.includes("4k3/8/8/8/8/8/4R3/4K3[n] b - - 0 1")));
+    for (const variant of ["standard", "chess960", "deploymentchess"]) {
+      const fen = variant === "deploymentchess" ? DEPLOYMENT_START_FEN :
+        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+      const quick = await engine.analyze(fen, [], false, false, variant);
+      assert.ok(Number.isFinite(quick.score), variant);
+    }
     const review = await engine.analyze(DEPLOYMENT_START_FEN, []);
     assert.match(review.bestMove, /^K@[a-h][1-4]$/);
     assert.ok(review.depth > 0 && review.pv.length > 0);

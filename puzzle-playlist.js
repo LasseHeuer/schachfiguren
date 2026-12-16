@@ -772,13 +772,13 @@
     if (maiaFrame.dataset.maiaLoaded === "true") sendMaiaTheme();
   }
 
-  function sendMaiaTheme() {
+  function sendMaiaTheme(target = maiaFrame) {
     const themedElement = document.querySelector("main.lobby") ?? document.body;
     const computedStyle = window.getComputedStyle(themedElement);
     const variables = Object.fromEntries(maiaThemeProperties
       .map(name => [name, computedStyle.getPropertyValue(name).trim()])
       .filter(([, value]) => value));
-    maiaFrame.contentWindow.postMessage({
+    target.contentWindow.postMessage({
       type: "lfs-maia-theme",
       light: document.documentElement.classList.contains("light"),
       fontFamily: computedStyle.fontFamily,
@@ -986,7 +986,26 @@
         const addTask = button("Aufgabe hinzufügen", "add-task");
         addTask.onclick = openMaiaTaskDialog;
         addTask.classList.add("lfs-self-play-add-task");
-        controls.append(remove, addTask, button("Startseite", "close"));
+        const stats = button("Statistik", "statistics");
+        stats.onclick = () => {
+          const dialog = document.createElement("dialog");
+          dialog.className = "lfs-maia-task-dialog";
+          dialog.style.cssText = "width:min(880px,94vw);padding:0;border-radius:18px;overflow:hidden";
+          const frame = document.createElement("iframe");
+          frame.title = "Self Play · Statistik";
+          frame.src = chrome.runtime.getURL("self-play-stats.html");
+          frame.style.cssText = "display:block;width:100%;height:min(86dvh,780px);border:0";
+          frame.onload = () => sendMaiaTheme(frame);
+          const close = button("×", "dismiss");
+          close.setAttribute("aria-label", "Statistik schließen");
+          close.style.cssText = "position:absolute;top:15px;right:20px;border:0;background:transparent;color:inherit;opacity:.65;font-size:24px;cursor:pointer";
+          close.onclick = () => dialog.close();
+          dialog.onclose = () => dialog.remove();
+          dialog.append(close, frame);
+          document.body.append(dialog);
+          dialog.showModal();
+        };
+        controls.append(remove, addTask, stats, button("Startseite", "close"));
         if (!selfPlayZenRemove) {
           selfPlayZenRemove = button("Stellung entfernen", "remove-position");
           selfPlayZenRemove.classList.add("lfs-self-play-zen-remove");

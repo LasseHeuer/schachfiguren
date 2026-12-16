@@ -3,14 +3,15 @@
   "private": true,
   "scripts": {
     "prebuild": "esbuild maia-board.mjs --bundle --format=esm --target=chrome120 --outfile=dist/maia-board.js",
-    "build": "esbuild bot-analysis-main.mjs --bundle --format=iife --target=chrome120 --outfile=dist/bot-analysis-main.js && esbuild maia-game-app.mjs --bundle --format=iife --target=chrome120 --outfile=dist/maia-game.js && esbuild maia-engine-worker.mjs --bundle --format=iife --target=chrome120 --outfile=dist/maia-engine-worker.js && node -e \"const fs = require('node:fs'); for (const file of ['ort-wasm-simd-threaded.jsep.mjs', 'ort-wasm-simd-threaded.jsep.wasm']) fs.copyFileSync('node_modules/onnxruntime-web/dist/' + file, 'dist/' + file)\" && esbuild deployment-game.mjs --bundle --format=iife --target=chrome120 --outfile=dist/deployment-game.js && node scripts/copy-fairy-stockfish.cjs",
+    "build": "esbuild bot-analysis-main.mjs --bundle --format=iife --target=chrome120 --outfile=dist/bot-analysis-main.js && esbuild maia-game-app.mjs --bundle --format=iife --target=chrome120 --outfile=dist/maia-game.js && esbuild maia-engine-worker.mjs --bundle --format=iife --target=chrome120 --outfile=dist/maia-engine-worker.js && node -e \"const fs = require('node:fs'); for (const file of ['ort-wasm-simd-threaded.jsep.mjs', 'ort-wasm-simd-threaded.jsep.wasm']) fs.copyFileSync('node_modules/onnxruntime-web/dist/' + file, 'dist/' + file)\" && esbuild deployment-game.mjs --bundle --format=iife --target=chrome120 --outfile=dist/deployment-game.js && esbuild self-play-host.mjs --bundle --format=esm --target=chrome120 --outfile=dist/self-play-host.js && node scripts/copy-fairy-stockfish.cjs",
     "test": "node --test"
   },
   "dependencies": {
     "chessground": "^9.2.1",
     "chessops": "0.15.2",
     "fairy-stockfish-nnue.wasm": "1.1.12",
-    "onnxruntime-web": "1.23.0"
+    "onnxruntime-web": "1.23.0",
+    "stockfish": "19.0.2"
   },
   "devDependencies": {
     "esbuild": "0.28.2"

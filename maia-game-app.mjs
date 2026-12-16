@@ -1040,6 +1040,7 @@ function initializeSelfPlay() {
   document.querySelector("#self-play-fallback-nav").hidden = false;
   document.querySelector("#self-play-root").onclick = () => viewMove(0);
   document.querySelector("#self-play-remove").onclick = () => void saveSelfPlayMove();
+  document.querySelector("#self-play-statistics").onclick = () => window.open("self-play-stats.html", "_blank");
   document.querySelector("#self-play-add-task").onclick = () => openSelfPlayTaskEditor();
   document.querySelector("#self-play-edit-task").onclick = () => openSelfPlayTaskEditor(selfPlayState.active);
   for (const button of document.querySelectorAll(".maia-session-restart")) button.onclick = restartSelfPlaySession;
@@ -1103,6 +1104,7 @@ function initializeSelfPlay() {
   }
   void loadSettings().then(async state => {
     selfPlayState = state;
+    if (state.games.some(game => game.finished)) void chrome.runtime.sendMessage({ type: "self-play-backfill" });
     await updateSelfPlay(current => {
       startSelfPlay(current, current.settings, Date.now(), true);
       current.sessionStartedAt = current.settings.sessionTimer ? Date.now() : null;
