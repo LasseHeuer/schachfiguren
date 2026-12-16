@@ -2116,13 +2116,21 @@ function animateBoardFlip(face, settings, swap, finish, colors2 = null, fade = f
   return cancel3;
 }
 function replayTiming(settings, count) {
-  const base = replayBoundary(settings, count, settings.boardFlipReplayBaseMs);
-  const boundary = (i) => base(i) + i * settings.boardFlipReplayPlyMs;
-  return { duration: settings.boardFlipReplayBaseMs + count * settings.boardFlipReplayPlyMs, boundary };
+  const first = settings.boardFlipReplayPlyMs;
+  const increase = count > 1 ? first * settings.boardFlipReplaySlowdownPercent / (100 * (count - 1)) : 0;
+  const boundary = (i) => i * first + i * (i - 1) / 2 * increase;
+  return { duration: boundary(count), boundary };
 }
-function replayBoundary(settings, count, duration) {
-  const falloff = (settings.boardFlipReplayFalloffPercent ?? 100) / 100;
-  return (i) => duration * (i + falloff * i * (i - 1) / (2 * Math.max(1, count - 1))) / (count * (1 + (count > 1 ? falloff / 2 : 0)));
+function replaySchedule(settings, count) {
+  const { duration, boundary } = replayTiming(settings, count);
+  if (!count) return [];
+  const overlap = (settings.previewRewindOverlapPercent ?? 0) / 100;
+  const windowMs = duration * overlap / (count * (1 - overlap) + overlap);
+  const scale = duration ? (duration - windowMs) / duration : 1;
+  return Array.from({ length: count }, (_, i) => ({
+    start: boundary(i) * scale,
+    end: i === count - 1 ? duration : boundary(i + 1) * scale + windowMs
+  }));
 }
 
 // node_modules/@badrap/result/dist/mjs/index.mjs
@@ -3458,19 +3466,53 @@ function createBoard(element, onMove, onSelect) {
       function replay() {
         replaying = true;
         const count = history.length;
-        const { duration, boundary } = replayTiming(settings, count);
+        const moves = replaySchedule(settings, count);
+        const duration = moves.at(-1).end;
+        const { animation, dom } = board.state;
+        const tracks = /* @__PURE__ */ new Map();
+        const plan = { anims: /* @__PURE__ */ new Map(), fadings: /* @__PURE__ */ new Map() };
+        const playback = { start: performance.now(), frequency: 1 / Math.max(1, duration), plan };
         let start4, index = 0;
         function tick(now) {
           start4 ??= now;
           const elapsed = now - start4;
           if (elapsed >= duration) return completeReplay();
-          if (index < count && elapsed >= boundary(index)) {
-            while (index + 1 < count && elapsed >= boundary(index + 1)) index++;
+          while (index < count && elapsed >= moves[index].start) {
+            const move3 = moves[index];
             const next = history[++index] ?? state;
+            animation.current = playback;
             board.set({ fen: next.fen, turnColor: next.turn, check: next.check, lastMove: next.lastMove });
-            const animation = board.state.animation.current;
-            if (animation) animation.frequency = 1 / Math.max(1, boundary(index) - elapsed);
+            const update = animation.current?.plan;
+            animation.current = playback;
+            if (!update || update === plan) continue;
+            for (const [key, vector] of update.anims) {
+              const from = String.fromCharCode(key.charCodeAt(0) + vector[0]) + (Number(key[1]) + vector[1]);
+              const prior = tracks.get(from);
+              if (prior) {
+                vector[0] += prior.vector[2];
+                vector[1] += prior.vector[3];
+                tracks.delete(from);
+              }
+              tracks.set(key, { vector, move: move3 });
+            }
+            for (const key of update.fadings.keys()) {
+              if (!update.anims.has(key)) tracks.delete(key);
+            }
+            plan.fadings = update.fadings;
           }
+          plan.anims.clear();
+          for (const [key, { vector, move: move3 }] of tracks) {
+            if (elapsed >= move3.end) {
+              tracks.delete(key);
+              continue;
+            }
+            const t = (move3.end - elapsed) / (move3.end - move3.start);
+            const remaining = t < 0.5 ? 4 * t ** 3 : 1 - 4 * (1 - t) ** 3;
+            vector[2] = vector[0] * remaining;
+            vector[3] = vector[1] * remaining;
+            plan.anims.set(key, vector);
+          }
+          dom.redrawNow(true);
           replayFrame = requestAnimationFrame(tick);
         }
         replayFrame = requestAnimationFrame(tick);

@@ -413,17 +413,24 @@
       </section>
 
       <section class="panel" id="panel-zugzeiten" role="tabpanel" aria-labelledby="tab-zugzeiten" data-panel="zugzeiten" hidden>
-        <strong>Self Play, Puzzle und Zugvorschau</strong>
+        <div class="timing-preview">
+          <div class="flip-board timing-board" aria-hidden="true"></div>
+          <div class="flip-actions">
+            <strong>Zugvorschau</strong>
+            <span id="timing-length"></span>
+            <div class="timing-track" aria-hidden="true"><div></div></div>
+            <button type="button" data-replay="forward">▶ Vorwärts</button>
+            <button type="button" data-replay="reverse">◀ Rücklauf</button>
+          </div>
+        </div>
         <div class="range-grid single-range">
-          <label class="range-setting"><span>Grundzeit</span><output data-value-for="boardFlipReplayBaseMs"></output><input type="range" min="0" max="3000" step="1" data-setting="boardFlipReplayBaseMs"></label>
-          <label class="range-setting"><span>Zeit pro Halbzug</span><output data-value-for="boardFlipReplayPlyMs"></output><input type="range" min="0" max="1500" step="1" data-setting="boardFlipReplayPlyMs"></label>
-          <small>Gesamtdauer = Grundzeit + Anzahl der Halbzüge × Zeit pro Halbzug</small>
+          <label class="range-setting"><span>Halbzugzeit</span><output data-value-for="boardFlipReplayPlyMs"></output><input type="range" min="0" max="500" step="1" data-setting="boardFlipReplayPlyMs"></label>
+          <label class="range-setting"><span>Verlangsamung</span><output data-value-for="boardFlipReplaySlowdownPercent"></output><input type="range" min="0" max="300" step="1" data-setting="boardFlipReplaySlowdownPercent"></label>
+          <small>Die Dauer steigt gleichmäßig. Bei 100 % dauert der letzte Halbzug doppelt so lange wie der erste, bei 300 % viermal so lange.</small>
           <div class="replay-times" aria-live="polite"></div>
-          <label class="range-setting"><span>Verlangsamung</span><output data-value-for="boardFlipReplayFalloffPercent"></output><input type="range" min="0" max="300" step="1" data-setting="boardFlipReplayFalloffPercent"></label>
-          <small>Die Grundzeit verteilt sich gleichmäßig bei 0 %. Bei 100 % erhält der letzte Zug doppelt so viel Grundzeit wie der erste.</small>
           <small id="replay-breakdown"></small>
-          <label class="range-setting"><span>Überlappung beim Rücklauf</span><output data-value-for="previewRewindOverlapPercent"></output><input type="range" min="0" max="90" step="1" data-setting="previewRewindOverlapPercent"></label>
-          <small>Bei 50 % startet der nächste Zug nach der halben Bewegung. Die Gesamtdauer bleibt gleich.</small>
+          <label class="range-setting"><span>Überlappung</span><output data-value-for="previewRewindOverlapPercent"></output><input type="range" min="0" max="90" step="1" data-setting="previewRewindOverlapPercent"></label>
+          <small>Der Wert gilt für einen durchschnittlichen Halbzug. Schnelle Züge überlappen sich stärker, langsame weniger. Die Gesamtdauer bleibt gleich.</small>
           <label class="select-setting"><span>Halbzüge im Self Play</span><select data-setting="boardFlipReplayMoves">
             <option value="0">Aus</option>
             <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option>
@@ -476,7 +483,7 @@
           </details>
         </div>
         <label class="switch-setting"><span><strong>Zeit beim Häufigkeitsslider anzeigen</strong><small>Zeigt das berechnete Intervall unter dem Häufigkeitsslider an.</small></span><input type="checkbox" data-setting="showPuzzleRatingInterval" role="switch"></label>
-        <label class="switch-setting"><span><strong>Zenmodus bei Spiel- oder Rätselstart aktivieren</strong><small>Schaltet den Zenmodus ein, sobald ein Spiel oder Rätselbrett bereit ist.</small></span><input type="checkbox" data-setting="autoZenOnSessionStart" role="switch"></label>
+        <label class="switch-setting"><span><strong>Zenmodus bei Spiel- oder Rätselstart aktivieren</strong><small>Gilt beim ersten Start. Danach merkt sich jeder Modus deine letzte Wahl mit Z oder dem Zen-Button.</small></span><input type="checkbox" data-setting="autoZenOnSessionStart" role="switch"></label>
         <label class="switch-setting"><span>Gesamtspielzeit nur in Stunden</span><input type="checkbox" data-setting="showPlayTimeInHours" role="switch"></label>
         <label class="switch-setting"><span><strong>Nutzerpartien ausblenden</strong><small>Ersetzt die Zeitkontrollen der Schnellpaarung durch Maia, Nova und Self Play.</small></span><input type="checkbox" data-setting="hideUserGames" role="switch"></label>
         <label class="switch-setting"><span><strong>Elo verbergen</strong><small>Alle Elo-Werte inkl. Gewinn und Verlust nach Spielen und Rätseln ausblenden.</small></span><input type="checkbox" data-setting="hideEloRatings" role="switch"></label>

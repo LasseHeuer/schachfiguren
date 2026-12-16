@@ -1,4 +1,6 @@
-import { animateBoardFlip } from "./board-flip.mjs";
+import { animateBoardFlip, replayTiming, replaySchedule } from "./board-flip.mjs";
+
+export { replayTiming };
 
 const positions = [
   ["r.bqkbnr", "pppp.ppp", "..n.....", "....p...", "....P...", ".....N..", "PPPP.PPP", "RNBQKB.R"],
@@ -53,6 +55,82 @@ export function createFlipPreview(panel) {
         : reduced ? "Das System reduziert Bewegungen."
         : "Regler bewegen, um die Drehung zu testen.";
       if (enabled) play();
+    },
+  };
+}
+
+// Each piece moves at most once, so even strongly overlapping moves have
+// independent animation tracks and can be played in either direction.
+const opening = ["e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "f8c5", "d2d3", "d7d6", "b1c3", "g8f6"];
+
+export function createTimingPreview(panel) {
+  const board = panel.querySelector(".timing-board");
+  const track = panel.querySelector(".timing-track div");
+  const buttons = panel.querySelectorAll("[data-replay]");
+  const pieces = new Map();
+  const cells = Array.from({ length: 64 }, (_, index) => {
+    const cell = board.appendChild(document.createElement("span"));
+    const row = Math.floor(index / 8), col = index % 8;
+    const role = ["rnbqkbnr", "pppppppp", "", "", "", "", "pppppppp", "rnbqkbnr"][row][col];
+    if (role) {
+      const square = "abcdefgh"[col] + (8 - row);
+      pieces.set(square, { node: cell.appendChild(document.createElement("i")), role, white: row > 3 });
+    }
+    return cell;
+  });
+  let settings, timer;
+  let reverse = false;
+  const animations = [];
+  function stop() {
+    clearTimeout(timer);
+    for (const animation of animations.splice(0)) animation.cancel();
+  }
+
+  function play(backwards, automatic = false) {
+    stop();
+    reverse = backwards;
+    const count = settings.boardFlipReplayMoves || 3;
+    const { duration } = replayTiming(settings, count);
+    const moves = opening.slice(0, count);
+    const schedule = replaySchedule(settings, count);
+    if (reverse) moves.reverse();
+    buttons.forEach(button => button.setAttribute("aria-pressed", String((button.dataset.replay === "reverse") === reverse)));
+    panel.querySelector("#timing-length").textContent = count + (count === 1 ? " Halbzug" : " Halbz\u00fcge") + " \u00b7 " + Math.round(duration) + " ms";
+    const paused = automatic && (settings.disableAnimations || matchMedia("(prefers-reduced-motion: reduce)").matches);
+    const tracks = moves.map((move, i) => {
+      const { node } = pieces.get(move.slice(0, 2));
+      const x = move.charCodeAt(2) - move.charCodeAt(0);
+      const y = Number(move[1]) - Number(move[3]);
+      const frames = ["translate(0%, 0%)", "translate(" + x * 100 + "%, " + y * 100 + "%)"];
+      if (reverse) frames.reverse();
+      node.style.transform = frames[0];
+      return { node, frames, ...schedule[i] };
+    });
+    function start() {
+      for (const { node, frames, start, end } of tracks) {
+        animations.push(node.animate({ transform: frames, zIndex: [1, 1] }, {
+          delay: start, duration: end - start, fill: "forwards", easing: "ease-in-out",
+        }));
+      }
+      animations.push(track.animate({ transform: ["scaleX(0)", "scaleX(1)"] }, { duration, fill: "forwards" }));
+    }
+    if (!paused) timer = setTimeout(start, automatic ? 180 : 0);
+  }
+  buttons.forEach(button => button.addEventListener("click", () => play(button.dataset.replay === "reverse")));
+  return {
+    stop,
+    show(values) {
+      settings = values;
+      cells.forEach((cell, index) => {
+        cell.style.backgroundColor = (Math.floor(index / 8) + index) % 2 ? settings.boardDarkDark : settings.boardLightDark;
+      });
+      for (const { node, white, role } of pieces.values()) {
+        node.style.transform = "";
+        const asset = globalThis.LichessSettings.getPieceAsset(settings, white ? "w" : "b", role);
+        node.style.setProperty("--piece-image", 'url("' + chrome.runtime.getURL(asset) + '")');
+        node.style.setProperty("--piece-color", white ? settings.whitePieceColor : settings.blackPieceColor);
+      }
+      play(reverse, true);
     },
   };
 }

@@ -2123,6 +2123,8 @@ test("auto zen activates once per game or puzzle route", () => {
   const calls = [];
   const context = vm.createContext({
     location: { pathname: "/game-one" },
+    zenModePreferences: {},
+    activeZenMode: null,
     autoZenPath: "/game-one",
     autoZenPageKey: null,
     zenBoard: {},
@@ -2157,6 +2159,49 @@ test("auto zen activates once per game or puzzle route", () => {
   context.location.pathname = "/training/puzzle-two";
   context.runAutoZen(board("puzzle"));
   assert.deepEqual(calls, [true, true, true, true], "playlist Zen restoration should not be overridden");
+  context.restorePlaylistZenMode = false;
+  context.location.pathname = "/";
+  const localBoard = mode => ({ closest: selector => selector === "[data-lfs-local-mode]" ? { getAttribute: () => mode } : null });
+  context.zenModePreferences = { "self-play:standard": false, "maia:standard": true };
+  context.runAutoZen(localBoard("self-play:standard"));
+  context.settings.autoZenOnSessionStart = false;
+  context.runAutoZen(localBoard("maia:standard"));
+  context.runAutoZen(localBoard("self-play:standard"));
+  assert.deepEqual(calls.slice(-3), [false, true, false]);
+
+});
+
+test("Zen restores both manual choices per mode after reopening, ignoring automatic exits", () => {
+  const vm = require("node:vm");
+  const source = require("node:fs").readFileSync(require("node:path").join(__dirname, "content.js"), "utf8");
+  const functions = ["autoEnableZenForSession", "setZenMode"].map(name => {
+    const start = source.indexOf("  function " + name + "(");
+    return source.slice(start, source.indexOf("\n  }", start) + 4);
+  }).join("\n");
+  let stored = {};
+  const noop = () => {};
+  function open(mode, autoZen) {
+    const attributes = {};
+    const context = vm.createContext({
+      settings: { enabled: true, autoZenOnSessionStart: autoZen }, zenBoard: {},
+      autoZenPath: "", autoZenPageKey: null, activeZenMode: null, zenModePreferences: { ...stored },
+      restoreZenRound: false, restorePlaylistZenMode: false,
+      chrome: { storage: { local: { set: value => { stored = { ...value.lfsZenByMode }; } } } },
+      zenToggle: { setAttribute: (name, value) => { attributes[name] = value; } },
+      document: { documentElement: { toggleAttribute: noop, removeAttribute: noop } },
+      syncBoardSizeCap: noop, persistBoardSizeCap: noop, scheduleZenCenter: noop, clearZenOffset: noop,
+      syncBoardAnchoredElements: noop, syncNormalRoundLayout: noop, scheduleZenClockUpdate: noop,
+    });
+    vm.runInContext(functions, context);
+    context.autoEnableZenForSession({ closest: () => ({ getAttribute: () => mode }) });
+    return { pressed: attributes["aria-pressed"], set: context.setZenMode };
+  }
+  open("self-play:standard", false).set(true, true);
+  open("self-play:standard", false).set(false);
+  open("maia:standard", true).set(false, true);
+  assert.equal(open("self-play:standard", false).pressed, "true");
+  assert.equal(open("maia:standard", true).pressed, "false");
+  assert.equal(open("lc0:chess960", true).pressed, "true");
 });
 
 test("user arrow settings use stable defaults and supported limits", () => {
@@ -5507,19 +5552,21 @@ ${marker}`));
           const base = { orientation:'white', turn:'white', dests:[], fen:'4k3/8/8/8/8/8/4P3/4K3' };
           board.update(base);
           const seen = new Set();
+          let overlap = false;
           board.update({ ...base, flip:true, fen:'5k2/8/8/8/4P3/8/8/4K3',
             replay:[base, {...base, turn:'black', fen:'4k3/8/8/8/4P3/8/8/4K3'}] },
-            undefined, LichessSettings.normalize({boardFlipReplayMoves:2, boardFlipReplayBaseMs:500,disableAnimations:false}));
+            undefined, LichessSettings.normalize({boardFlipReplayMoves:2, boardFlipReplayPlyMs:350, previewRewindOverlapPercent:50,disableAnimations:false}));
           const limit = performance.now() + 3000;
           while (wrap.inert && performance.now() < limit) {
             await new Promise(resolve => requestAnimationFrame(resolve));
-            const moving = wrap.querySelector('piece.anim');
-            if (moving) seen.add(moving.cgKey);
+            const moving = wrap.querySelectorAll('piece.anim');
+            if (moving.length === 2) overlap = true;
+            for (const piece of moving) seen.add(piece.cgKey);
           }
-          return [seen.has('e4'),seen.has('f8'),wrap.inert,wrap.querySelector('piece.black.king')?.cgKey];
+          return [seen.has('e4'),seen.has('f8'),overlap,wrap.inert,wrap.querySelector('piece.black.king')?.cgKey];
         } finally { board.destroy(); wrap.remove(); }
       })()`);
-      assert.deepEqual(result, [true,true,false,'f8']);
+      assert.deepEqual(result, [true,true,true,false,'f8']);
     });
     await t.test("Victory sequence and puzzle replay release the board", async () => {
       const result = await evaluate(`(async () => {
@@ -5532,7 +5579,7 @@ ${marker}`));
           const start = { fen: '4k3/8/8/8/8/8/8/R2QK3', orientation: 'white', turn: 'white', dests: [] };
           board.update(start);
           await new Promise(resolve => requestAnimationFrame(resolve));
-          const settings = { ...LichessSettings.defaults, boardFlipDurationMs: 200, boardFlipReplayBaseMs: 150 };
+          const settings = { ...LichessSettings.defaults, boardFlipDurationMs: 200, boardFlipReplayPlyMs: 150 };
           board.update({ ...start, flip: true, finishedTransition: 'black' }, null, settings);
           const timing = selector => wrap.querySelector(selector).getAnimations().find(a =>
             a.effect.getKeyframes().some(k => k.opacity === '0')).effect.getTiming();

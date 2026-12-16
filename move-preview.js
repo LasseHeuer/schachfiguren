@@ -1098,10 +1098,10 @@
       document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return restore();
     session.rewinding = true;
     try {
-      const { rewindSchedule } = await import(chrome.runtime.getURL("board-flip.mjs"));
+      const { replaySchedule } = await import(chrome.runtime.getURL("board-flip.mjs"));
       if (active !== session) return;
       const count = session.index;
-      const moves = rewindSchedule(settings, count);
+      const moves = replaySchedule(settings, count);
       const duration = moves.at(-1).end;
       let start, index = 0;
       function tick(now) {

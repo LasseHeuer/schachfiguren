@@ -170,28 +170,24 @@ export function animateBoardFlip(face, settings, swap, finish, colors = null, fa
   return cancel;
 }
 
-// Each ply gets the same time plus its weighted share of the base time.
+// Sum the first i plies of the arithmetic progression.
 export function replayTiming(settings, count) {
-  const base = replayBoundary(settings, count, settings.boardFlipReplayBaseMs);
-  const boundary = i => base(i) + i * settings.boardFlipReplayPlyMs;
-  return { duration: settings.boardFlipReplayBaseMs + count * settings.boardFlipReplayPlyMs, boundary };
+  const first = settings.boardFlipReplayPlyMs;
+  const increase = count > 1 ? first * settings.boardFlipReplaySlowdownPercent / (100 * (count - 1)) : 0;
+  const boundary = i => i * first + i * (i - 1) / 2 * increase;
+  return { duration: boundary(count), boundary };
 }
 
-export function replayBoundary(settings, count, duration) {
-  const falloff = (settings.boardFlipReplayFalloffPercent ?? 100) / 100;
-  return i => duration * (i + falloff * i * (i - 1) / (2 * Math.max(1, count - 1))) /
-    (count * (1 + (count > 1 ? falloff / 2 : 0)));
-}
-
-// Keep Self Play's relative move lengths. Only the last move has no successor.
-export function rewindSchedule(settings, count) {
+// A shared overlap window can span several short plies. For an average
+// ply the window is exactly the selected fraction of its movement time.
+export function replaySchedule(settings, count) {
   const { duration, boundary } = replayTiming(settings, count);
-  if (!duration) return Array.from({ length: count }, () => ({ start: 0, end: 0 }));
+  if (!count) return [];
   const overlap = (settings.previewRewindOverlapPercent ?? 0) / 100;
-  const scale = duration / (duration - overlap * boundary(count - 1));
-  return Array.from({ length: count }, (_, i) => {
-    const start = boundary(i) * (1 - overlap) * scale;
-    const end = start + (boundary(i + 1) - boundary(i)) * scale;
-    return { start, end: i === count - 1 ? duration : end };
-  });
+  const windowMs = duration * overlap / (count * (1 - overlap) + overlap);
+  const scale = duration ? (duration - windowMs) / duration : 1;
+  return Array.from({ length: count }, (_, i) => ({
+    start: boundary(i) * scale,
+    end: i === count - 1 ? duration : boundary(i + 1) * scale + windowMs,
+  }));
 }

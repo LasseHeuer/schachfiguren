@@ -173,7 +173,7 @@
   let homeTickTimer = null;
   let pieceSettings = settings.normalize({});
   const flipKeys = Object.keys(settings.defaults).filter(key => key.startsWith("boardFlip") || key === "disableAnimations");
-  flipKeys.push("boardFlipEasePercent", "defenseHighlightDurationMs", "defenseHighlightWhiteMixPercent");
+  flipKeys.push("previewRewindOverlapPercent", "boardFlipEasePercent", "defenseHighlightDurationMs", "defenseHighlightWhiteMixPercent");
   let flipSettings = settings.defaults;
   const timelinePieceElements = new Map();
   const timelineStartPx = 40;
@@ -1145,6 +1145,8 @@
     maiaLobby = lobby;
     maiaPage = document.createElement("section");
     maiaPage.id = "lfs-maia-game-page";
+    const variant = new URL(maiaFrame.src).searchParams.get("variant") || "standard";
+    maiaPage.setAttribute("data-lfs-local-mode", (localGameMode || "maia") + ":" + variant);
     maiaPage.className = "lfs-maia-game-page";
     if (localGameMode !== "self-play") maiaPage.setAttribute("data-lfs-local-bot", "");
     else maiaPage.setAttribute("data-lfs-self-play", "");

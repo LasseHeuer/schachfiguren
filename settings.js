@@ -155,9 +155,8 @@
     boardFlipEnabled: true,
     boardFlipDurationMs: 510,
     boardFlipReplayMoves: 3,
-    boardFlipReplayBaseMs: 529,
     boardFlipReplayPlyMs: 150,
-    boardFlipReplayFalloffPercent: 100,
+    boardFlipReplaySlowdownPercent: 100,
     boardFlipEndFadeMs: 700,
     boardFlipCurve: [.42, 0, .58, -90],
     boardFlipWobbleCurve: [.42, 0, .58, -90],
@@ -416,9 +415,8 @@
     moveAnimationDuration: [0, 500],
     boardFlipDurationMs: [150, 1800],
     boardFlipReplayMoves: [0, 10],
-    boardFlipReplayBaseMs: [0, 3000],
-    boardFlipReplayPlyMs: [0, 1500],
-    boardFlipReplayFalloffPercent: [0, 300],
+    boardFlipReplayPlyMs: [0, 500],
+    boardFlipReplaySlowdownPercent: [0, 300],
     boardFlipEndFadeMs: [100, 3000],
     boardFlipPitchDeg: [-12, 12],
     boardFlipSettlePercent: [0, 60],
@@ -443,6 +441,9 @@
   function normalize(values = {}) {
     const result = { ...defaults, ...values };
     // Retired replay settings must not affect later imports or exports.
+    delete result.boardFlipReplayBaseMs;
+    delete result.boardFlipReplayFalloffPercent;
+    delete result.boardFlipReplaySlowdownMs;
     delete result.boardFlipReplaySpeedPercent;
     delete result.boardFlipReplayMs;
     delete result.boardFlipReplayMoveMs;

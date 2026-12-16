@@ -1,7 +1,7 @@
 import { Chessground } from "chessground";
 import { memo } from "chessground/util";
 import { endgameShapes } from "./maia-endgame-glyphs.mjs";
-import { animateBoardFlip, replayTiming } from "./board-flip.mjs";
+import { animateBoardFlip, replaySchedule } from "./board-flip.mjs";
 
 export function createBoard(element, onMove, onSelect) {
   const board = Chessground(element, {
@@ -129,20 +129,56 @@ export function createBoard(element, onMove, onSelect) {
       function replay() {
         replaying = true;
         const count = history.length;
-        const { duration, boundary } = replayTiming(settings, count);
+        const moves = replaySchedule(settings, count);
+        const duration = moves.at(-1).end;
+        const { animation, dom } = board.state;
+        const tracks = new Map();
+        const plan = { anims: new Map(), fadings: new Map() };
+        // One frame loop owns all moves. Chessground still identifies the moved
+        // pieces (including the rook in castling) and captures for each FEN.
+        const playback = { start: performance.now(), frequency: 1 / Math.max(1, duration), plan };
         let start, index = 0;
         function tick(now) {
           start ??= now;
           const elapsed = now - start;
           if (elapsed >= duration) return completeReplay();
-          if (index < count && elapsed >= boundary(index)) {
-            while (index + 1 < count && elapsed >= boundary(index + 1)) index++;
+          while (index < count && elapsed >= moves[index].start) {
+            const move = moves[index];
             const next = history[++index] ?? state;
-            // Chessground eases each move in and out, including captures and castling.
+            animation.current = playback;
             board.set({ fen: next.fen, turnColor: next.turn, check: next.check, lastMove: next.lastMove });
-            const animation = board.state.animation.current;
-            if (animation) animation.frequency = 1 / Math.max(1, boundary(index) - elapsed);
+            const update = animation.current?.plan;
+            animation.current = playback;
+            if (!update || update === plan) continue;
+            for (const [key, vector] of update.anims) {
+              // A piece can move again before reaching its previous destination.
+              const from = String.fromCharCode(key.charCodeAt(0) + vector[0]) + (Number(key[1]) + vector[1]);
+              const prior = tracks.get(from);
+              if (prior) {
+                vector[0] += prior.vector[2];
+                vector[1] += prior.vector[3];
+                tracks.delete(from);
+              }
+              tracks.set(key, { vector, move });
+            }
+            for (const key of update.fadings.keys()) {
+              if (!update.anims.has(key)) tracks.delete(key);
+            }
+            plan.fadings = update.fadings;
           }
+          plan.anims.clear();
+          for (const [key, { vector, move }] of tracks) {
+            if (elapsed >= move.end) {
+              tracks.delete(key);
+              continue;
+            }
+            const t = (move.end - elapsed) / (move.end - move.start);
+            const remaining = t < .5 ? 4 * t ** 3 : 1 - 4 * (1 - t) ** 3;
+            vector[2] = vector[0] * remaining;
+            vector[3] = vector[1] * remaining;
+            plan.anims.set(key, vector);
+          }
+          dom.redrawNow(true);
           replayFrame = requestAnimationFrame(tick);
         }
         replayFrame = requestAnimationFrame(tick);

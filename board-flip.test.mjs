@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import "./colors.js";
 import "./settings.js";
-import { boardFlipFrames, animateBoardFlip, rewindSchedule, replayBoundary, replayTiming } from "./board-flip.mjs";
+import { boardFlipFrames, animateBoardFlip, replaySchedule, replayTiming } from "./board-flip.mjs";
 
 const { defaults, normalize } = globalThis.LichessSettings;
 
@@ -100,47 +100,50 @@ test("turn color blends continuously across the face swap", () => {
   assert.match(second.frames.at(-1).color, /red 0%/);
 });
 
-test("rewind overlaps successive moves without extending the replay", () => {
+test("replay overlaps successive moves without extending the replay", () => {
   for (const count of [1, 2, 5, 12]) {
     for (const percent of [0, 35, 90]) {
-      const moves = rewindSchedule({ ...defaults, boardFlipReplayBaseMs: 900, boardFlipReplayPlyMs: 0, previewRewindOverlapPercent: percent }, count);
-      const boundary = replayBoundary(defaults, count, 900);
+      const moves = replaySchedule({ ...defaults, previewRewindOverlapPercent: percent }, count);
+      const { duration, boundary } = replayTiming(defaults, count);
       assert.equal(moves[0].start, 0);
-      assert.equal(moves.at(-1).end, 900);
+      assert.equal(moves.at(-1).end, duration);
+      const average = moves.reduce((sum, move) => sum + move.end - move.start, 0) / count;
       moves.forEach(({ start, end }, i) => {
         if (!percent) assert.ok(Math.abs(start - boundary(i)) < 1e-8);
         if (percent && count > 1) assert.ok(end - start > boundary(i + 1) - boundary(i));
-        if (i + 1 < count) assert.ok(Math.abs((end - moves[i + 1].start) / (end - start) - percent / 100) < 1e-8);
+        if (i + 1 < count) assert.ok(Math.abs((end - moves[i + 1].start) / average - percent / 100) < 1e-8);
       });
     }
   }
 });
 
-test("only visible milliseconds and slowdown determine replay timing", () => {
-  const settings = normalize({ boardFlipReplayBaseMs: 600, boardFlipReplayPlyMs: 150,
-    boardFlipReplayFalloffPercent: 200, boardFlipReplaySpeedPercent: 250,
-    boardFlipReplayMixPercent: 30, boardFlipReplayMs: 1100, boardFlipReplayMoveMs: 400 });
+test("slowdown increases ply duration linearly from the first to the last", () => {
+  const settings = normalize({ boardFlipReplayPlyMs: 150, boardFlipReplaySlowdownPercent: 100,
+    boardFlipReplayBaseMs: 600, boardFlipReplayFalloffPercent: 200 });
   const { duration, boundary } = replayTiming(settings, 3);
-  assert.equal(duration, 1050);
-  assert.deepEqual([0, 1, 2, 3].map(boundary), [0, 250, 600, 1050]);
-  const even = replayTiming({ ...settings, boardFlipReplayFalloffPercent: 0 }, 3);
-  assert.deepEqual([0, 1, 2, 3].map(even.boundary), [0, 350, 700, 1050]);
-  for (const count of [1, 3, 7, 12]) {
-    const ms = 600 + count * 150;
-    assert.equal(replayTiming(settings, count).duration, ms);
-    assert.equal(rewindSchedule(settings, count).at(-1).end, ms);
-  }
-  const instant = { ...settings, boardFlipReplayBaseMs: 0, boardFlipReplayPlyMs: 0 };
-  assert.deepEqual(rewindSchedule(instant, 1), [{ start: 0, end: 0 }]);
+  assert.equal(duration, 675);
+  assert.deepEqual([0, 1, 2, 3].map(boundary), [0, 150, 375, 675]);
+  assert.equal(replayTiming(settings, 7).duration, 1575);
+  const max = normalize({ boardFlipReplaySlowdownPercent: 350, boardFlipReplayPlyMs: 150 });
+  assert.equal(max.boardFlipReplaySlowdownPercent, 300);
+  assert.equal(replayTiming(max, 1).duration, 150);
+  assert.deepEqual([0, 1, 2, 3].map(replayTiming(max, 3).boundary), [0, 150, 525, 1125]);
+  assert.equal(replayTiming({ ...settings, boardFlipReplaySlowdownPercent: 0 }, 7).duration, 1050);
+  assert.equal(replaySchedule(settings, 7).at(-1).end, 1575);
+  assert.deepEqual(replaySchedule({ ...settings, boardFlipReplayPlyMs: 0 }, 1), [{ start: 0, end: 0 }]);
 });
 
-test("saved seven-ply timing is preserved to the nearest millisecond", () => {
-  const settings = normalize({ boardFlipReplayFalloffPercent: 200, previewRewindOverlapPercent: 50 });
-  for (const count of [1, 3, 7, 10]) {
-    const old = replayBoundary(settings, count, 757.3203737976924 + 300);
-    const { boundary } = replayTiming(settings, count);
-    for (let i = 0; i <= count; i++) {
-      assert.ok(Math.abs(boundary(i) - (old(i) / 2 + i * 150)) < 0.5);
-    }
-  }
+test("short plies can overlap multiple successors while slow plies separate smoothly", () => {
+  const settings = normalize({ boardFlipReplayPlyMs: 150, boardFlipReplaySlowdownPercent: 100, previewRewindOverlapPercent: 50 });
+  const moves = replaySchedule(settings, 7);
+  assert.ok(moves[0].end > moves[2].start);
+  assert.ok(moves[4].end < moves[6].start);
+  const fractions = moves.slice(0, -1).map(({ start, end }, i) => (end - moves[i+1].start) / (end - start));
+  assert.ok(fractions[0] > .5 && fractions.at(-1) < .5);
+  assert.ok(fractions.every((fraction, i) => !i || fraction < fractions[i - 1]));
+  assert.equal(moves.at(-1).end, 1575);
+  assert.equal(normalize({ boardFlipReplayPlyMs: 1500 }).boardFlipReplayPlyMs, 500);
+  assert.deepEqual(replaySchedule(settings, 0), []);
+  const even = replaySchedule({ ...settings, boardFlipReplaySlowdownPercent: 0 }, 7);
+  assert.equal(even[0].end, 2 * even[1].start);
 });

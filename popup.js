@@ -103,16 +103,23 @@
   });
 
   const timingPanel = document.getElementById("panel-zugzeiten");
+  let timingPreview;
+  let timingRevision = 0;
   async function updateReplayTimes() {
+    const revision = ++timingRevision;
+    timingPreview?.stop();
     if (!timingPanel || timingPanel.hidden) return;
-    const { replayTiming } = await import("./board-flip.mjs");
+    const { replayTiming, createTimingPreview } = await import("./board-flip-preview.mjs");
+    if (revision !== timingRevision) return;
+    timingPreview ??= createTimingPreview(timingPanel);
+    timingPreview.show(currentSettings);
     const counts = [1, 3, currentSettings.boardFlipReplayMoves > 3 ? currentSettings.boardFlipReplayMoves : 7];
     timingPanel.querySelector(".replay-times").replaceChildren(...counts.map(count => {
       const item = document.createElement("span");
       item.textContent = count === 1 ? "1 Halbzug" : count + " Halbz\u00fcge";
       const time = document.createElement("strong");
       const ms = replayTiming(currentSettings, count).duration;
-      time.textContent = ms + " ms";
+      time.textContent = Math.round(ms) + " ms";
       item.append(time);
       return item;
     }));
@@ -120,8 +127,7 @@
     const { duration, boundary } = replayTiming(currentSettings, count);
     const lengths = Array.from({ length: count }, (_, i) => Math.round(boundary(i + 1)) - Math.round(boundary(i)));
     document.getElementById("replay-breakdown").textContent =
-      "Ohne \u00dcberlappung: " + (currentSettings.boardFlipReplayFalloffPercent && currentSettings.boardFlipReplayBaseMs
-        ? lengths.join(" + ") : count + " \u00d7 " + (duration / count).toLocaleString("de-DE", { maximumFractionDigits: 2 })) + " ms";
+      lengths.join(" + ") + " = " + Math.round(duration) + " ms";
   }
   timingPanel?.addEventListener("input", updateReplayTimes);
   timingPanel?.addEventListener("change", updateReplayTimes);
@@ -159,7 +165,7 @@
     if (["wedgeOpacity", "movePreviewOriginOpacity"].includes(control.dataset.setting)) return `${Math.round(Number(control.value) * 100)}%`;
     if (control.dataset.setting === "boardFlipSwings") return control.value;
     if (control.dataset.setting.startsWith("boardFlip") && control.dataset.setting.endsWith("Deg")) return `${control.value}\u00b0`;
-    if (["boardFlipDurationMs", "boardFlipReplayBaseMs", "boardFlipReplayPlyMs", "boardFlipEndFadeMs", "moveAnimationDuration"].includes(control.dataset.setting)) return `${control.value} ms`;
+    if (["boardFlipDurationMs", "boardFlipReplayPlyMs", "boardFlipEndFadeMs", "moveAnimationDuration"].includes(control.dataset.setting)) return `${control.value} ms`;
     if (control.dataset.setting === "moveAnimationDistanceFactor") return `${Number(control.value).toFixed(2)}x`;
     if (control.dataset.setting === "zenClockBlinkFrequency") return `${Number(control.value).toFixed(1)} Hz`;
     if (control.dataset.setting === "threatCenterHatchSpeed") return `${Number(control.value).toFixed(2)} Felder/s`;

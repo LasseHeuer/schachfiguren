@@ -220,7 +220,7 @@ input[type="range"]::-moz-range-thumb { width: 10px; height: 10px; border: 0; bo
   overflow: hidden;
 }
 .flip-board > span { display: grid; }
-.flip-board > span::after {
+.flip-board:not(.timing-board) > span::after, .timing-board i {
   content: "";
   background: var(--piece-color, transparent);
   mask: var(--piece-image, none) center / 94% 94% no-repeat;
@@ -255,3 +255,23 @@ input[type="range"]::-moz-range-thumb { width: 10px; height: 10px; border: 0; bo
 .replay-times span { flex: 1; text-align: center; font-size: 10px; }
 .replay-times span + span { border-left: 1px solid #80808050; }
 .replay-times strong { display: block; margin-top: 3px; font-size: 13px; font-variant-numeric: tabular-nums; }
+
+.timing-preview {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: 144px 1fr;
+  align-items: center;
+  gap: 14px;
+  padding: 9px;
+  margin-bottom: 10px;
+  background: #20241f;
+  border-radius: 8px;
+}
+.timing-board { isolation: isolate; }
+.timing-board i { position: relative; }
+.timing-preview button[aria-pressed="true"] { background: #c4dbb8; color: #1d3120; }
+#timing-length { font-size: 10px; font-variant-numeric: tabular-nums; }
+.timing-track { height: 4px; background: #414a3e; border-radius: 4px; overflow: hidden; }
+.timing-track div { height: 100%; background: #c4dbb8; transform-origin: left; }

@@ -210,6 +210,8 @@
   let boardLayout;
   let zenBoard;
   let autoZenPageKey = null;
+  let zenModePreferences;
+  let activeZenMode;
   let autoZenPath = globalThis.location?.pathname ?? "";
   let zenOrientationObserver;
   let zenOrientationBoard;
@@ -487,7 +489,7 @@
       zenToggle.setAttribute("aria-pressed", "false");
       zenToggle.addEventListener("click", event => {
         if (!zenBoard) return;
-        setZenMode(!document.documentElement.hasAttribute("data-lfs-zen-mode"));
+        setZenMode(!document.documentElement.hasAttribute("data-lfs-zen-mode"), true);
         if (event.detail) zenToggle.blur();
       });
 
@@ -539,15 +541,20 @@
       autoZenPath = path;
       autoZenPageKey = null;
     }
-    const type = /^\/training(?:\/|$)/i.test(path) ? "puzzle"
-      : board?.closest(".round__app, .bot-game") ? "game"
-        : board?.closest(".puzzle") ? "puzzle"
-          : /^\/(?:game\/)?[a-zA-Z0-9]{8,12}\/?$/.test(path) ? "game" : null;
-    if (!type || !zenBoard || !settings.enabled || !settings.autoZenOnSessionStart) return;
-    const pageKey = `${type}:${path}`;
+    if (!board || !zenBoard || !settings.enabled || !zenModePreferences) return;
+    const local = board.closest("[data-lfs-local-mode]")?.getAttribute("data-lfs-local-mode");
+    const type = local || (/^\/training(?:\/|$)/i.test(path) || board.closest(".puzzle") ? "puzzle"
+      : board.closest(".study__board") ? "study"
+      : board.closest(".analyse__board") ? "analysis"
+      : board.closest(".round__app, .bot-game") || /^\/(?:game\/)?[a-zA-Z0-9]{8,12}\/?$/.test(path) ? "game" : null);
+    activeZenMode = type;
+    if (!type) return;
+    const pageKey = type + "@" + path;
     if (pageKey === autoZenPageKey) return;
     autoZenPageKey = pageKey;
-    if (!restorePlaylistZenMode && !restoreZenRound) setZenMode(true);
+    const saved = zenModePreferences[type];
+    const enabled = saved ?? (settings.autoZenOnSessionStart && type !== "study" && type !== "analysis");
+    if (saved === false || (!restorePlaylistZenMode && !restoreZenRound)) setZenMode(enabled);
   }
 
   function syncBoardLayout() {
@@ -677,9 +684,13 @@
     scheduleBoardAnchoredElements();
   }
 
-  function setZenMode(enabled) {
+  function setZenMode(enabled, remember = false) {
     if (!settings.enabled) return;
     if (!zenBoard) return;
+    if (remember && activeZenMode) {
+      zenModePreferences = { ...zenModePreferences, [activeZenMode]: enabled };
+      chrome.storage.local.set({ lfsZenByMode: zenModePreferences });
+    }
     if (enabled) syncBoardSizeCap();
     const root = document.documentElement;
     root.toggleAttribute("data-lfs-zen-mode", enabled);
@@ -692,6 +703,11 @@
       return;
     }
 
+    if (restoreZenRound) {
+      globalThis.sessionStorage?.removeItem(zenRoundTransitionKey);
+      root.removeAttribute("data-lfs-zen-round-transition");
+      restoreZenRound = false;
+    }
     restorePlaylistZenMode = false;
     zenRestoreLayoutSnapshot = undefined;
     zenRestoreStableFrames = 0;
@@ -711,8 +727,12 @@
   });
 
   document.addEventListener("lfs-self-play-zen-start", () => {
+    autoZenPageKey = null;
     syncBoardLayout();
-    setZenMode(true);
+  });
+  document.addEventListener("lfs-maia-round-layout-end", () => {
+    autoZenPageKey = null;
+    activeZenMode = null;
   });
   document.addEventListener("lfs-self-play-zen-end", () => setZenMode(false));
   document.addEventListener("lfs-maia-setup-open", () => setZenMode(false));
@@ -728,7 +748,7 @@
       if (!zenBoard) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (!event.repeat) setZenMode(!document.documentElement.hasAttribute("data-lfs-zen-mode"));
+      if (!event.repeat) setZenMode(!document.documentElement.hasAttribute("data-lfs-zen-mode"), true);
       return;
     }
     if (isAnalysisAutoDisabled()) return;
@@ -2483,14 +2503,17 @@
     });
   }
 
-  chrome.storage.local.get(Object.keys(defaults), stored => {
-    settings = normalize(stored);
+  chrome.storage.local.get([...Object.keys(defaults), "lfsZenByMode"], stored => {
+    const { lfsZenByMode, ...values } = stored;
+    zenModePreferences = lfsZenByMode ?? {};
+    settings = normalize(values);
     applyWhenReady();
     syncSoundSettings();
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
+    if (changes.lfsZenByMode) zenModePreferences = changes.lfsZenByMode.newValue ?? {};
     const changedKeys = Object.keys(changes);
     if (changedKeys.some(key => key === "soundSettings" || key === "lfsCustomSoundFiles" || key.startsWith("lfsCustomSound:"))) {
       for (const key of changedKeys.filter(key => key.startsWith("lfsCustomSound:"))) {
@@ -2499,7 +2522,9 @@
       syncSoundSettings();
     }
     if (!changedKeys.some(key => key !== "soundSettings" && Object.prototype.hasOwnProperty.call(defaults, key))) return;
-    for (const [key, change] of Object.entries(changes)) settings[key] = change.newValue;
+    for (const [key, change] of Object.entries(changes)) {
+      if (key !== "lfsZenByMode") settings[key] = change.newValue;
+    }
     settings = normalize(settings);
     applyWhenReady();
     queuePlayTimeUpdate();
