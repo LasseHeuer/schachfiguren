@@ -105,8 +105,43 @@ function rotationFrames(settings, width) {
   return lastFrames;
 }
 
+export function canFlipBoard(face, settings) {
+  return Boolean(face?.animate && settings.boardFlipEnabled && !settings.disableAnimations &&
+    !document.hidden && !matchMedia("(prefers-reduced-motion: reduce)").matches);
+}
+
+// Native puzzle boards normally have a fixed viewport outline. During
+// rotation the same outline geometry belongs to the moving container.
+function attachBoardOutline(face) {
+  if (!face.closest?.(".puzzle__board") || face.closest("[data-lfs-puzzle-intro]")) return () => {};
+  face.setAttribute("data-lfs-rotating-puzzle", "");
+  document.dispatchEvent(new Event("lfs-self-play-turn-change"));
+  return () => {
+    face.removeAttribute("data-lfs-rotating-puzzle");
+    face.querySelector(".lfs-self-play-turn-outline")?.remove();
+    document.dispatchEvent(new Event("lfs-self-play-turn-change"));
+  };
+}
+
+function rotateFace(face, part, fill) {
+  return face.animate(part.frames, { duration: part.duration, fill });
+}
+
+export function animateBoardDeparture(face, settings) {
+  const detach = attachBoardOutline(face);
+  try {
+    const { outgoing } = rotationFrames(settings, face.offsetWidth);
+    const effect = rotateFace(face, outgoing, "forwards");
+    return { finished: effect.finished, cancel() { effect.cancel(); detach(); } };
+  } catch (error) {
+    detach();
+    throw error;
+  }
+}
+
 export function animateBoardFlip(face, settings, swap, finish, colors = null, fade = false) {
   const { outgoing, incoming } = rotationFrames(settings, face.offsetWidth);
+  const detach = attachBoardOutline(face);
   const effects = [];
   const highlighted = [];
   function rotate(target, part, fill) {
@@ -119,7 +154,7 @@ export function animateBoardFlip(face, settings, swap, finish, colors = null, fa
       const color = part === outgoing ? [colors.from, edge] : [edge, colors.to];
       effects.push(outline.animate({ color }, { duration: part.duration, fill }));
     }
-    return target.animate(part.frames, { duration: part.duration, fill });
+    return rotateFace(target, part, fill);
   }
   let delay = 500;
   if (fade === "white" || fade === "black") {
@@ -164,14 +199,20 @@ export function animateBoardFlip(face, settings, swap, finish, colors = null, fa
   }
   let animation = fade
     ? face.animate([{ opacity: 1 }, { opacity: 0 }], { delay, duration: settings.boardFlipEndFadeMs ?? 700, easing: "ease-in-out", fill: "both" })
-    : rotate(face, outgoing, "forwards");
+    : settings.incomingOnly ? null : rotate(face, outgoing, "forwards");
+  let finished = false;
   function cancel() {
+    if (finished) return;
+    finished = true;
+    detach();
     clearEffects();
-    animation.onfinish = null;
-    animation.cancel();
+    if (animation) {
+      animation.onfinish = null;
+      animation.cancel();
+    }
     finish();
   }
-  animation.onfinish = () => {
+  function openFace() {
     const previous = animation;
     try {
       // Chessground may replace the face when the orientation changes.
@@ -180,14 +221,16 @@ export function animateBoardFlip(face, settings, swap, finish, colors = null, fa
       // The replacement container can be painted before its animation clock
       // starts. Apply the edge-on first frame immediately to avoid a full-size flash.
       animation = rotate(next, incoming, "both");
-      previous.cancel();
+      previous?.cancel();
       animation.onfinish = cancel;
     } catch (error) {
-      previous.cancel();
+      previous?.cancel();
       cancel();
       throw error;
     }
-  };
+  }
+  if (animation) animation.onfinish = openFace;
+  else openFace();
   return cancel;
 }
 

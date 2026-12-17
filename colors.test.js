@@ -4520,7 +4520,7 @@ ${marker}`);
       response.end(html);
       return;
     }
-    if (["/dist/maia-board.js", "/board-overlay.js", "/highlight-line-preview.js", "/colors.js", "/settings.js", "/king-movement-fields.js", "/threat-coding.js", "/board-hover-cursor.js"].includes(path)) {
+    if (["/board-flip.mjs", "/dist/maia-board.js", "/board-overlay.js", "/highlight-line-preview.js", "/colors.js", "/settings.js", "/king-movement-fields.js", "/threat-coding.js", "/board-hover-cursor.js"].includes(path)) {
       response.setHeader("Content-Type", "text/javascript; charset=utf-8");
       response.end(readFileSync(join(root, path.slice(1))));
       return;
@@ -5574,6 +5574,82 @@ ${marker}`));
       })()`);
       assert.deepEqual(result, [true,true,true,true,false,'f8']);
     });
+    await t.test("Self Play statistics icon opens and closes the dialog in the Zen menu", async () => {
+      const source = readFileSync(join(root, "puzzle-playlist.js"), "utf8");
+      const actions = source.slice(source.indexOf("        const openStatistics ="), source.indexOf("        if (resign) selfPlayZenActions.append"));
+      const result = await evaluate(`(() => {
+        const root = document.documentElement;
+        const zen = root.hasAttribute("data-lfs-zen-mode");
+        root.setAttribute("data-lfs-zen-mode", "");
+        const chrome = { runtime: { getURL: () => 'about:blank' } };
+        const controls = document.createElement('div');
+        const button = () => document.createElement('button');
+        const remove = button(), addTask = button(), createRemoveButton = button;
+        const sendMaiaTheme = () => {}, maiaTaskActive = false;
+        let selfPlayZenActions;
+        try {
+          ${actions}
+          const icon = document.querySelector('#lfs-board-icon-menu .lfs-self-play-statistics svg');
+          const appearance = getComputedStyle(icon);
+          icon.parentElement.click();
+          const modal = document.querySelector('dialog.lfs-maia-task-dialog[open]');
+          const close = modal.querySelector('button');
+          const visible = getComputedStyle(close).visibility;
+          close.click();
+          return [appearance.visibility, appearance.opacity, visible, modal.open, !!controls.querySelector('svg')];
+        } finally {
+          selfPlayZenActions?.remove();
+          root.toggleAttribute("data-lfs-zen-mode", zen);
+        }
+      })()`);
+      assert.deepEqual(result, ['visible', '0.25', 'visible', false, true]);
+    });
+
+    await t.test("custom playlist turns out before navigation and turns in after Zen restore", async () => {
+      const playlist = readFileSync(join(root, "puzzle-playlist.js"), "utf8").split("  chrome.storage.local.get([storageKey,")[0] +
+        "globalThis.playlistFixture = { navigateToPlaylistPuzzle, startPuzzleIntro }; })(); });";
+      const result = await evaluate(`(async () => {
+        const fixture = document.createElement('main');
+        fixture.className = 'puzzle';
+        fixture.innerHTML = '<div class="puzzle__board cg-wrap"><cg-container><cg-board style="display:block;width:400px;height:400px"></cg-board></cg-container></div><div class="puzzle__moves"><move>e4</move><move>e5</move></div>';
+        document.body.prepend(fixture);
+        const board = fixture.querySelector('cg-board');
+        const root = document.documentElement;
+        const key = 'data-lfs-zen-restore-pending';
+        let resolve;
+        const navigation = new Promise(done => resolve = done);
+        const location = { pathname: '/training/First', assign(path) { location.pathname = path; resolve(); } };
+        const chrome = { runtime: { getURL: path => '/' + path } };
+        const mount = () => { ${playlist} };
+        try {
+          mount();
+          playlistFixture.navigateToPlaylistPuzzle('AbC12');
+          await Promise.race([navigation, new Promise(done => setTimeout(done, 2000))]);
+          const outgoing = board.parentElement.getAnimations().some(a => a.playState === 'finished');
+          const attached = !!board.parentElement.querySelector(':scope > .lfs-self-play-turn-outline path');
+          board.parentElement.removeAttribute('data-lfs-rotating-puzzle');
+          board.parentElement.querySelector('.lfs-self-play-turn-outline')?.remove();
+          board.parentElement.getAnimations().forEach(a => a.cancel());
+          mount();
+          root.setAttribute(key, '');
+          await playlistFixture.startPuzzleIntro('AbC12', board, fixture);
+          const waiting = root.hasAttribute('data-lfs-playlist-entering');
+          root.removeAttribute(key);
+          await playlistFixture.startPuzzleIntro('AbC12', board, fixture);
+          const overlay = fixture.querySelector('[data-lfs-puzzle-intro]');
+          const incoming = !!overlay?.hasAttribute('data-lfs-self-play-flipping');
+          if (overlay) await Promise.race([new Promise(done => overlay.addEventListener('lfs-self-play-flip-end', done)), new Promise(done => setTimeout(done, 2500))]);
+          return [location.pathname, outgoing, attached, waiting, incoming, !!overlay?.querySelector("cg-container > .lfs-self-play-turn-outline path"), !overlay?.isConnected, board.parentElement.style.opacity];
+        } finally {
+          root.removeAttribute(key);
+          root.removeAttribute('data-lfs-playlist-entering');
+          fixture.remove();
+          delete window.playlistFixture;
+        }
+      })()`);
+      assert.deepEqual(result, ['/training/AbC12', true, true, true, true, true, true, '']);
+    });
+
     await t.test("Victory sequence and puzzle replay release the board", async () => {
       const result = await evaluate(`(async () => {
         const { createBoard, puzzleHistory } = await import('/dist/maia-board.js');
@@ -5598,19 +5674,46 @@ ${marker}`));
           const rook = timing('piece.rook'), white = timing('piece.white.king'), black = timing('piece.black.king');
           board.cancelFlip();
           const done = new Promise(resolve => wrap.addEventListener('lfs-self-play-flip-end', resolve, { once: true }));
-          const line = puzzleHistory('1. e4 e5 2. Nf3 Nc6', 2);
+          const line = puzzleHistory('1. e4 d5 2. exd5 Qxd5', 3);
+          let approach = false;
+          const ranks = [];
+          const sample = () => {
+            if (!wrap.inert) return;
+            const queen = wrap.querySelector('cg-board piece.black.queen');
+            const pawn = [...wrap.querySelectorAll('cg-board piece.white.pawn')].find(p => p.cgKey === 'd5');
+            if (queen && (queen.cgKey === 'd8' || queen.cgKey === 'd5')) {
+              // Black orientation: rank grows down the screen. Measure in
+              // board coordinates so perspective cannot mask a reversal.
+              const translate = getComputedStyle(queen).translate;
+              const offset = parseFloat(translate.split(" ")[1]) || 0;
+              const rank = Number(queen.cgKey[1]) + offset / 100;
+              ranks.push(rank);
+              if (pawn && rank < 7.99 && rank > 5.01) approach = true;
+            }
+            requestAnimationFrame(sample);
+          };
+          let duplicate = false;
+          const observer = new MutationObserver(() => {
+            const pieces = [...wrap.querySelectorAll('cg-board piece:not(.ghost)')];
+            if (new Set(pieces.map(piece => piece.cgKey)).size < pieces.length) duplicate = true;
+          });
+          observer.observe(wrap, { childList: true, subtree: true });
           wrap.dataset.lfsPuzzleIntro = '';
           const sync = () => document.dispatchEvent(new Event('lfs-self-play-turn-change'));
           sync();
           const hasOutline = () => !!wrap.querySelector('cg-container > .lfs-self-play-turn-outline path');
           const outgoing = hasOutline();
           board.update({ ...start, ...line, orientation: 'black', flip: true }, sync, { ...settings, selfPlayTurnOutline: true });
+          sample();
           await Promise.race([done, new Promise(resolve => setTimeout(resolve, 2000))]);
-          return [peak === settings.defenseHighlightWhiteMixPercent, queen.delay < rook.delay + rook.duration && rook.duration >= 1200, !target.hasAttribute('data-lfs-finale'), rook.delay + rook.duration < white.delay, white.delay + white.duration < black.delay,
+          observer.disconnect();
+          const continuous = ranks.every((rank, i) => rank >= 4.99 && rank <= 8.01 &&
+            (!i || rank <= ranks[i - 1] + .01));
+          return [continuous, approach, duplicate, peak === settings.defenseHighlightWhiteMixPercent, queen.delay < rook.delay + rook.duration && rook.duration >= 1200, !target.hasAttribute('data-lfs-finale'), rook.delay + rook.duration < white.delay, white.delay + white.duration < black.delay,
             line.replay.length, line.lastMove.join(''), wrap.inert, wrap.querySelectorAll('piece.pawn').length, outgoing, hasOutline()];
         } finally { board.destroy(); wrap.remove(); }
       })()`);
-      assert.deepEqual(result, [true, true, true, true, true, 3, "g1f3", false, 16, true, true]);
+      assert.deepEqual(result, [true, true, false, true, true, true, true, true, 4, "d8d5", false, 14, true, true]);
     });
 
     await t.test("Self Play keeps the new Zen board visible when resizing mid-flip", async () => {

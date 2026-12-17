@@ -201,3 +201,19 @@ test("rewind changes only the base time and keeps the same sequence limit", () =
   assert.equal(replaySchedule(rewindSettings(settings), 2, [5, 1]).at(-1).end, 500);
   assert.equal(replayTiming(rewindSettings({ ...settings, boardFlipRewindPlyMs: 0 }), 2).duration, 0);
 });
+
+test("playlist arrival starts edge-on without another outgoing rotation", () => {
+  const effects = [];
+  const face = { offsetWidth: 400, animate(frames, options) {
+    const effect = { frames, options, cancel() {} };
+    effects.push(effect);
+    return effect;
+  } };
+  let finished = false;
+  animateBoardFlip(face, { ...defaults, incomingOnly: true }, () => face, () => { finished = true; });
+  assert.equal(effects.length, 1);
+  assert.match(effects[0].frames[0].transform, /rotateY\(-90deg\)/);
+  assert.ok(effects[0].options.duration > 0);
+  effects[0].onfinish();
+  assert.ok(finished);
+});

@@ -454,3 +454,27 @@ test("statistics recover the dated mating line and score both colors", async () 
   assert.ok(record.white.accuracy < 50);
   assert.equal(record.black.phases.endgame, undefined);
 });
+
+import { analyzePlayed } from "./self-play-analysis.mjs";
+import { dailyAccuracy, playedMoves } from "./self-play-days.mjs";
+
+test("daily statistics retain repeated and branching moves across midnight while playing", async () => {
+  const state = loadSelfPlay();
+  startSelfPlay(state, {}, 1);
+  const game = state.games[0];
+  const midnight = new Date(2026, 11, 17).getTime();
+  let calls = 0;
+  const search = async () => ({ score: ++calls * 50, unit: "cp" });
+  let saved;
+  for (const [i, [nodeId, move]] of [[0, "e2e4"], [1, "e7e5"], [0, "d2d4"], [0, "e2e4"]].entries()) {
+    state.active = { gameId: 1, nodeId };
+    play(state, move, midnight + i - 1);
+    saved = await analyzePlayed(game, playedMoves(game), search, saved);
+  }
+  assert.equal(calls, 4);
+  const days = dailyAccuracy([{ id: 1, ...saved }]);
+  assert.deepEqual(days.map(day => day.moves.length), [1, 3]);
+  assert.equal(days[1].moves.filter(move => move.color === "black").length, 1);
+  assert.equal(days[0].accuracy, days[1].moves[2].accuracy);
+  assert.equal(days[1].accuracy, days[1].moves.reduce((n, m) => n + m.accuracy, 0) / 3);
+});

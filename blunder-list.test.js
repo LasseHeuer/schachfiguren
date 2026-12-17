@@ -1143,3 +1143,25 @@ test("revealing the solution makes the exercise available for spaced-repetition 
   assert.equal(states.at(-1), "solved");
   assert.equal(ctrl.node.uci, "e1h1");
 });
+
+test("custom puzzle playlist rotates the old board before navigating and marks the target", async () => {
+  const { api, assigned, context } = loadList("puzzle-playlist.js", "leavePlaylistBoard", {
+    window: { addEventListener() {} }
+  });
+  const geometry = await import("./board-flip.mjs");
+  const { promise, resolve } = Promise.withResolvers();
+  let outgoing;
+  const face = { offsetWidth: 480, animate(frames, options) {
+    outgoing = { frames, options };
+    return { finished: promise };
+  } };
+  const change = api.leavePlaylistBoard("abc12", face, () => ({ ...geometry, canFlipBoard: () => true }));
+  await Promise.resolve();
+  assert.deepEqual(assigned, []);
+  assert.ok(outgoing.options.duration > 0);
+  assert.match(outgoing.frames.at(-1).transform, /rotateY\(-?90deg\)/);
+  resolve();
+  await change;
+  assert.equal(context.testSession.get("lfsPuzzlePlaylistFlipTarget"), "abc12");
+  assert.deepEqual(assigned, ["/training/abc12"]);
+});

@@ -1271,7 +1271,11 @@ html:not([data-lfs-zen-mode]) #lfs-zen-clock-overlay .lfs-zen-clock-time {
   --lfs-zen-clock-player-color: var(--lfs-black-piece-color, oklch(0.674238427247811 0.120655575344413 228.510181577896));
 }
 
-html:has([data-lfs-puzzle-intro]) #lfs-zen-clock-overlay .lfs-zen-puzzle-outline,
+html[data-lfs-playlist-entering] .puzzle__board cg-container {
+  opacity: 0 !important;
+}
+
+html:is([data-lfs-playlist-entering], :has([data-lfs-rotating-puzzle], [data-lfs-puzzle-intro])) #lfs-zen-clock-overlay .lfs-zen-puzzle-outline,
 #lfs-zen-clock-overlay .lfs-zen-puzzle-outline[hidden] {
   display: none !important;
 }
@@ -1741,7 +1745,7 @@ html:not([data-lfs-disabled]) #promotion-choice[data-lfs-board-promotion-anchor]
   translate: none !important;
 }
 
-html:not([data-lfs-disabled])[data-lfs-zen-mode] body :is(button, a[href], input, select, textarea, [role="button"]):not(.lfs-zen-next-opponent, .lfs-self-play-zen-actions button, :where(#lfs-preview-mode)),
+html:not([data-lfs-disabled])[data-lfs-zen-mode] body :is(button, a[href], input, select, textarea, [role="button"]):not(.lfs-zen-next-opponent, .lfs-self-play-zen-actions button, :where(#lfs-preview-mode, .lfs-maia-task-dialog *)),
 html:not([data-lfs-disabled])[data-lfs-zen-mode] [data-lfs-zen-board] :is(button, a[href], input, select, textarea, [role="button"]):not(.lfs-zen-next-opponent) {
   visibility: hidden !important;
 }
@@ -3455,6 +3459,11 @@ html[data-lfs-zen-mode] .lfs-maia-game-page .lfs-maia-style-panel { visibility: 
 .lfs-self-play-zen-actions { display: none !important; }
 
 #lfs-board-icon-menu { display: contents; }
+.lfs-self-play-statistics svg { vertical-align: middle; }
+.lfs-self-play-statistics:not(:hover, :focus-visible) svg,
+#lfs-board-icon-menu button svg { opacity: .25; }
+#lfs-board-icon-menu button:is(:hover, :focus-visible) svg { opacity: 1; }
+html:not([data-lfs-zen-mode]) #lfs-zen-toggle:not(:hover, :focus-visible) svg { opacity: .25; }
 
 html:not([data-lfs-disabled])[data-lfs-zen-mode] #lfs-board-icon-menu {
   position: fixed;
@@ -3611,6 +3620,7 @@ html[data-lfs-zen-mode] #lfs-board-icon-menu .resign:not(:disabled):hover { back
 }
 .lfs-maia-board-stack[hidden] { display: none; }
 html:not([data-lfs-disabled]) .lfs-self-play-turn-outline {
+  visibility: visible !important;
   position: absolute;
   display: block;
   overflow: visible;

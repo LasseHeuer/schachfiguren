@@ -1,7 +1,7 @@
 import { Chessground } from "chessground";
 import { memo } from "chessground/util";
 import { endgameShapes } from "./maia-endgame-glyphs.mjs";
-import { animateBoardFlip, replayDistance, replaySchedule } from "./board-flip.mjs";
+import { animateBoardFlip, canFlipBoard, replayDistance, replaySchedule } from "./board-flip.mjs";
 
 export function createBoard(element, onMove, onSelect) {
   const board = Chessground(element, {
@@ -70,7 +70,7 @@ export function createBoard(element, onMove, onSelect) {
     transitionTo(swap, settings = globalThis.LichessSettings.defaults, fade = false) {
       cancelFlip();
       const face = board.state.dom.elements.container;
-      if (!settings.boardFlipEnabled || settings.disableAnimations || document.hidden || !face.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      if (!canFlipBoard(face, settings)) {
         swap();
         return;
       }
@@ -105,7 +105,7 @@ export function createBoard(element, onMove, onSelect) {
         return;
       }
       cancelFlip();
-      if (!state.flip || !settings.boardFlipEnabled || settings.disableAnimations || document.hidden || !element.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      if (!state.flip || !canFlipBoard(element, settings)) {
         apply(state, onPosition);
         return;
       }
@@ -120,7 +120,10 @@ export function createBoard(element, onMove, onSelect) {
       const history = settings.boardFlipReplayMoves && state.replay?.slice(-settings.boardFlipReplayMoves);
       let replayFrame, replaying = false, landed = false;
       const tracks = new Map();
+      let approach;
       function completeReplay() {
+        element.removeAttribute("data-lfs-replaying");
+        approach?.effect.cancel();
         for (const track of tracks.values()) track.effect?.cancel();
         tracks.clear();
         cancelAnimationFrame(replayFrame);
@@ -131,6 +134,7 @@ export function createBoard(element, onMove, onSelect) {
       }
       function replay() {
         replaying = true;
+        element.setAttribute("data-lfs-replaying", "");
         const count = history.length;
         // Each destination frame records the move that led to it.
         const distances = history.map((_, i) => replayDistance((history[i + 1] ?? state).lastMove));
@@ -149,16 +153,33 @@ export function createBoard(element, onMove, onSelect) {
         }
         // Chessground places the piece at its destination. Animate the offset
         // independently so intermediate frames need no board render or DOM writes.
-        function animatePiece(piece, track) {
+        function animatePiece(piece, track, origin = 0) {
           const { vector, move } = track;
-          const offset = amount => (direction * vector[0] * amount) + "% " + (-direction * vector[1] * amount) + "%";
+          const offset = amount => (direction * vector[0] * (amount - origin)) + "% " + (-direction * vector[1] * (amount - origin)) + "%";
           const effect = piece.animate([
             { translate: offset(100), easing: "cubic-bezier(.333333,0,.666667,0)" },
             { translate: offset(50), easing: "cubic-bezier(.333333,1,.666667,1)" },
-            { translate: "0% 0%" },
+            { translate: offset(0) },
           ], { duration: move.end - move.start, fill: "backwards" });
           effect.startTime = start + move.start;
           track.effect = effect;
+          track.piece = piece;
+        }
+        // Keep the victim on the board until contact. Both halves of the
+        // motion use the same timeline, first relative to the source square,
+        // then to the destination after Chessground commits the capture.
+        function beginCapture(next, move, elapsed) {
+          const [from, to] = next.lastMove ?? [];
+          const mover = board.state.pieces.get(from);
+          const target = board.state.pieces.get(to);
+          if (!mover || !target || mover.color === target.color || tracks.has(from)) return;
+          const contact = Math.min(moves[index + 1]?.start ?? Infinity, move.start + .65 * (move.end - move.start));
+          if (elapsed >= contact) return;
+          const piece = Array.from(dom.elements.board.children).find(el => el.cgKey === from && el.cgPiece);
+          if (!piece) return;
+          const vector = [from.charCodeAt(0) - to.charCodeAt(0), Number(from[1]) - Number(to[1])];
+          approach = { vector, move, contact };
+          animatePiece(piece, approach, 100);
         }
         let start, index = 0;
         function tick(now) {
@@ -173,9 +194,14 @@ export function createBoard(element, onMove, onSelect) {
             }
           }
           while (index < count && elapsed >= moves[index].start) {
-            changed = true;
             const move = moves[index];
-            const next = history[++index] ?? state;
+            const next = history[index + 1] ?? state;
+            if (!approach) beginCapture(next, move, elapsed);
+            if (approach && elapsed < approach.contact) break;
+            approach?.effect.cancel();
+            approach = undefined;
+            index++;
+            changed = true;
             animation.current = playback;
             board.set({ fen: next.fen, turnColor: next.turn, check: next.check, lastMove: next.lastMove });
             const update = animation.current?.plan;
@@ -201,14 +227,16 @@ export function createBoard(element, onMove, onSelect) {
             for (const key of update.fadings.keys()) {
               if (!update.anims.has(key)) removeTrack(key);
             }
-            plan.fadings = update.fadings;
           }
           if (changed) {
             dom.redrawNow(true);
             for (const piece of dom.elements.board.children) {
               if (!piece.cgAnimating || piece.cgFading) continue;
               const track = tracks.get(piece.cgKey);
-              if (track && !track.effect) animatePiece(piece, track);
+              if (track && track.piece !== piece) {
+                track.effect?.cancel();
+                animatePiece(piece, track);
+              }
             }
           }
           replayFrame = requestAnimationFrame(tick);
@@ -242,4 +270,5 @@ export function createBoard(element, onMove, onSelect) {
     },
   };
 }
+export { animateBoardFlip, canFlipBoard };
 export { puzzleHistory } from "./puzzle-history.mjs";

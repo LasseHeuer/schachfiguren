@@ -184,6 +184,11 @@
     }
 
     for (const [piece, pieceRecords] of changes) {
+      if (piece.closest?.("[data-lfs-replaying], [data-lfs-puzzle-intro]")) {
+        const previous = moves.get(piece);
+        if (previous) cancelMove(piece, previous);
+        continue;
+      }
       const classRecords = pieceRecords.filter(record => record.attributeName === "class");
       let animationClassChanged = false;
       if (classRecords.length) {

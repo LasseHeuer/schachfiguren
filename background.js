@@ -153,13 +153,13 @@ async function queueSelfPlay(games) {
 
 function resumeSelfPlay() {
   return chrome.storage.local.get("localSelfPlay").then(({ localSelfPlay }) =>
-    queueSelfPlay(localSelfPlay?.games?.filter(game => game.finished) ?? []));
+    queueSelfPlay(localSelfPlay?.games?.filter(game => game.nodes.length > 1 || game.finished) ?? []));
 }
 
 chrome.storage.onChanged.addListener(({ localSelfPlay }, area) => {
   if (area !== "local" || !localSelfPlay?.newValue?.games) return;
   const previous = localSelfPlay.oldValue?.games;
-  void queueSelfPlay(localSelfPlay.newValue.games.filter((game, i) => game.finished && !previous?.[i]?.finished));
+  void queueSelfPlay(localSelfPlay.newValue.games.filter((game, i) => game.lastStep !== previous?.[i]?.lastStep && (game.finished || game.nodes.length > 1)));
 });
 chrome.runtime.onStartup.addListener(resumeSelfPlay);
 chrome.runtime.onMessage.addListener((message, sender, respond) => {

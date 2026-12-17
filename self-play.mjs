@@ -1,3 +1,4 @@
+import { playedMoves } from "./self-play-days.mjs";
 import { Chess, normalizeMove } from "chessops/chess";
 import { makeSan } from "chessops/san";
 import { parseUci } from "chessops/util";
@@ -267,6 +268,7 @@ export function playSelfPlayMove(state, gameId, nodeId, uci, now) {
   const key = positionKey(position);
   line.repetition.set(key, (line.repetition.get(key) ?? 0) + 1);
   const outcome = selfPlayOutcome(position, line.repetition);
+  game.played ??= playedMoves(game);
   const continuations = game.nodes.filter(child => child.parent === nodeId);
   if (continuations.length) node.reviews += 1;
   let child = continuations.find(item => item.uci === canonical);
@@ -278,6 +280,7 @@ export function playSelfPlayMove(state, gameId, nodeId, uci, now) {
   const captures = line.history.at(-1).captures;
   child.capturesCount = captures.white.length + captures.black.length +
     Number(position.board.occupied.size() < piecesBefore);
+  game.played.push({ nodeId: game.nodes.indexOf(child), at: now });
   advanceSelfPlay(state, game, node, line.moves.length, outcome, now, child);
   return san;
 }
@@ -290,6 +293,7 @@ export function resignSelfPlayGame(state, gameId, nodeId, now) {
   }
   const line = selfPlayLine(game, nodeId);
   const winner = line.history.at(-1).position.turn === "white" ? "black" : "white";
+  game.played ??= playedMoves(game);
   advanceSelfPlay(state, game, node, line.moves.length, { ended: true, winner, endReason: "resign" }, now);
   return true;
 }

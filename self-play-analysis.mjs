@@ -12,9 +12,9 @@ export function finishedGame(game) {
   return { engine, key: date + ":" + game.id, date, id: game.id, finalNode, variant: game.variant ?? "standard" };
 }
 
-export async function analyzeGame(game, search) {
+export async function analyzeGame(game, search, target) {
   const record = finishedGame(game);
-  const line = selfPlayLine(game, record.finalNode);
+  const line = selfPlayLine(game, target ?? record.finalNode);
   const nodes = line.history.map(({ position, nodeId }, ply) => ({
     ply, fen: positionToFen(position), uci: game.nodes[nodeId].uci, san: line.moves[ply - 1]?.san,
   }));
@@ -31,4 +31,16 @@ export async function analyzeGame(game, search) {
   const { white, black } = makeReview(nodes, evaluations, record.engine, false, record.key,
     { includeMoves: true }).analysis;
   return { ...record, white, black, san: line.moves.map(move => move.san) };
+}
+
+export async function analyzePlayed(game, events, search, saved) {
+  const scores = saved?.scores ?? {};
+  const moves = saved?.moves?.slice() ?? [];
+  const cached = async (fen, variant) => scores[fen] ??= await search(fen, variant);
+  for (const { nodeId, at } of events.slice(moves.length)) {
+    const row = await analyzeGame(game, cached, nodeId);
+    const color = row.san.length % 2 ? "white" : "black";
+    moves.push({ ...row[color].moves.at(-1), color, at, nodeId, san: row.san.at(-1) });
+  }
+  return { scores, moves };
 }

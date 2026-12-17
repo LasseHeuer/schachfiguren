@@ -2066,8 +2066,26 @@ function rotationFrames(settings, width) {
   }
   return lastFrames;
 }
+function canFlipBoard(face, settings) {
+  return Boolean(face?.animate && settings.boardFlipEnabled && !settings.disableAnimations && !document.hidden && !matchMedia("(prefers-reduced-motion: reduce)").matches);
+}
+function attachBoardOutline(face) {
+  if (!face.closest?.(".puzzle__board") || face.closest("[data-lfs-puzzle-intro]")) return () => {
+  };
+  face.setAttribute("data-lfs-rotating-puzzle", "");
+  document.dispatchEvent(new Event("lfs-self-play-turn-change"));
+  return () => {
+    face.removeAttribute("data-lfs-rotating-puzzle");
+    face.querySelector(".lfs-self-play-turn-outline")?.remove();
+    document.dispatchEvent(new Event("lfs-self-play-turn-change"));
+  };
+}
+function rotateFace(face, part, fill) {
+  return face.animate(part.frames, { duration: part.duration, fill });
+}
 function animateBoardFlip(face, settings, swap, finish, colors2 = null, fade = false) {
   const { outgoing, incoming } = rotationFrames(settings, face.offsetWidth);
+  const detach = attachBoardOutline(face);
   const effects = [];
   const highlighted = [];
   function rotate(target, part, fill) {
@@ -2078,7 +2096,7 @@ function animateBoardFlip(face, settings, swap, finish, colors2 = null, fade = f
       const color = part === outgoing ? [colors2.from, edge] : [edge, colors2.to];
       effects.push(outline.animate({ color }, { duration: part.duration, fill }));
     }
-    return target.animate(part.frames, { duration: part.duration, fill });
+    return rotateFace(target, part, fill);
   }
   let delay = 500;
   if (fade === "white" || fade === "black") {
@@ -2122,27 +2140,35 @@ function animateBoardFlip(face, settings, swap, finish, colors2 = null, fade = f
     effects.splice(0).forEach((effect) => effect.cancel());
     highlighted.splice(0).forEach((piece) => piece.removeAttribute("data-lfs-finale"));
   }
-  let animation = fade ? face.animate([{ opacity: 1 }, { opacity: 0 }], { delay, duration: settings.boardFlipEndFadeMs ?? 700, easing: "ease-in-out", fill: "both" }) : rotate(face, outgoing, "forwards");
+  let animation = fade ? face.animate([{ opacity: 1 }, { opacity: 0 }], { delay, duration: settings.boardFlipEndFadeMs ?? 700, easing: "ease-in-out", fill: "both" }) : settings.incomingOnly ? null : rotate(face, outgoing, "forwards");
+  let finished = false;
   function cancel3() {
+    if (finished) return;
+    finished = true;
+    detach();
     clearEffects();
-    animation.onfinish = null;
-    animation.cancel();
+    if (animation) {
+      animation.onfinish = null;
+      animation.cancel();
+    }
     finish();
   }
-  animation.onfinish = () => {
+  function openFace() {
     const previous = animation;
     try {
       clearEffects();
       const next = swap(incoming.duration);
       animation = rotate(next, incoming, "both");
-      previous.cancel();
+      previous?.cancel();
       animation.onfinish = cancel3;
     } catch (error) {
-      previous.cancel();
+      previous?.cancel();
       cancel3();
       throw error;
     }
-  };
+  }
+  if (animation) animation.onfinish = openFace;
+  else openFace();
   return cancel3;
 }
 function replayDistance(squares) {
@@ -3462,7 +3488,7 @@ function createBoard(element, onMove, onSelect) {
     transitionTo(swap, settings = globalThis.LichessSettings.defaults, fade = false) {
       cancelFlip();
       const face = board.state.dom.elements.container;
-      if (!settings.boardFlipEnabled || settings.disableAnimations || document.hidden || !face.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      if (!canFlipBoard(face, settings)) {
         swap();
         return;
       }
@@ -3491,7 +3517,7 @@ function createBoard(element, onMove, onSelect) {
         return;
       }
       cancelFlip();
-      if (!state.flip || !settings.boardFlipEnabled || settings.disableAnimations || document.hidden || !element.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      if (!state.flip || !canFlipBoard(element, settings)) {
         apply(state, onPosition);
         return;
       }
@@ -3504,7 +3530,10 @@ function createBoard(element, onMove, onSelect) {
       const history = settings.boardFlipReplayMoves && state.replay?.slice(-settings.boardFlipReplayMoves);
       let replayFrame, replaying = false, landed = false;
       const tracks = /* @__PURE__ */ new Map();
+      let approach;
       function completeReplay() {
+        element.removeAttribute("data-lfs-replaying");
+        approach?.effect.cancel();
         for (const track of tracks.values()) track.effect?.cancel();
         tracks.clear();
         cancelAnimationFrame(replayFrame);
@@ -3515,6 +3544,7 @@ function createBoard(element, onMove, onSelect) {
       }
       function replay() {
         replaying = true;
+        element.setAttribute("data-lfs-replaying", "");
         const count = history.length;
         const distances = history.map((_, i) => replayDistance((history[i + 1] ?? state).lastMove));
         const moves = replaySchedule(settings, count, distances);
@@ -3528,16 +3558,30 @@ function createBoard(element, onMove, onSelect) {
           tracks.delete(key);
           plan.anims.delete(key);
         }
-        function animatePiece(piece, track) {
+        function animatePiece(piece, track, origin = 0) {
           const { vector, move: move3 } = track;
-          const offset = (amount) => direction * vector[0] * amount + "% " + -direction * vector[1] * amount + "%";
+          const offset = (amount) => direction * vector[0] * (amount - origin) + "% " + -direction * vector[1] * (amount - origin) + "%";
           const effect = piece.animate([
             { translate: offset(100), easing: "cubic-bezier(.333333,0,.666667,0)" },
             { translate: offset(50), easing: "cubic-bezier(.333333,1,.666667,1)" },
-            { translate: "0% 0%" }
+            { translate: offset(0) }
           ], { duration: move3.end - move3.start, fill: "backwards" });
           effect.startTime = start4 + move3.start;
           track.effect = effect;
+          track.piece = piece;
+        }
+        function beginCapture(next, move3, elapsed) {
+          const [from, to] = next.lastMove ?? [];
+          const mover = board.state.pieces.get(from);
+          const target = board.state.pieces.get(to);
+          if (!mover || !target || mover.color === target.color || tracks.has(from)) return;
+          const contact = Math.min(moves[index + 1]?.start ?? Infinity, move3.start + 0.65 * (move3.end - move3.start));
+          if (elapsed >= contact) return;
+          const piece = Array.from(dom.elements.board.children).find((el) => el.cgKey === from && el.cgPiece);
+          if (!piece) return;
+          const vector = [from.charCodeAt(0) - to.charCodeAt(0), Number(from[1]) - Number(to[1])];
+          approach = { vector, move: move3, contact };
+          animatePiece(piece, approach, 100);
         }
         let start4, index = 0;
         function tick(now) {
@@ -3552,9 +3596,14 @@ function createBoard(element, onMove, onSelect) {
             }
           }
           while (index < count && elapsed >= moves[index].start) {
-            changed = true;
             const move3 = moves[index];
-            const next = history[++index] ?? state;
+            const next = history[index + 1] ?? state;
+            if (!approach) beginCapture(next, move3, elapsed);
+            if (approach && elapsed < approach.contact) break;
+            approach?.effect.cancel();
+            approach = void 0;
+            index++;
+            changed = true;
             animation.current = playback;
             board.set({ fen: next.fen, turnColor: next.turn, check: next.check, lastMove: next.lastMove });
             const update = animation.current?.plan;
@@ -3579,14 +3628,16 @@ function createBoard(element, onMove, onSelect) {
             for (const key of update.fadings.keys()) {
               if (!update.anims.has(key)) removeTrack(key);
             }
-            plan.fadings = update.fadings;
           }
           if (changed) {
             dom.redrawNow(true);
             for (const piece of dom.elements.board.children) {
               if (!piece.cgAnimating || piece.cgFading) continue;
               const track = tracks.get(piece.cgKey);
-              if (track && !track.effect) animatePiece(piece, track);
+              if (track && track.piece !== piece) {
+                track.effect?.cancel();
+                animatePiece(piece, track);
+              }
             }
           }
           replayFrame = requestAnimationFrame(tick);
@@ -3621,6 +3672,8 @@ function createBoard(element, onMove, onSelect) {
   };
 }
 export {
+  animateBoardFlip,
+  canFlipBoard,
   createBoard,
   puzzleHistory
 };

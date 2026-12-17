@@ -1813,6 +1813,19 @@
     return svgForGlyph(glyph);
   }
 
+  // self-play-days.mjs
+  function playedMoves(game2) {
+    if (game2.played) return game2.played;
+    const older = [];
+    for (const [nodeId, node] of game2.nodes.entries()) {
+      if (!nodeId) continue;
+      const parent = game2.nodes[node.parent];
+      if (parent.reviews || game2.nodes.filter((n) => n.parent === node.parent).length !== 1) continue;
+      if (Number.isFinite(parent.lastAt)) older.push({ nodeId, at: parent.lastAt });
+    }
+    return older;
+  }
+
   // self-play.mjs
   var MAX_SELF_PLAY_GAMES = 100;
   var SELF_PLAY_SETTINGS = {
@@ -2036,6 +2049,7 @@
     const key = positionKey(position);
     line.repetition.set(key, (line.repetition.get(key) ?? 0) + 1);
     const outcome = selfPlayOutcome(position, line.repetition);
+    game2.played ??= playedMoves(game2);
     const continuations = game2.nodes.filter((child2) => child2.parent === nodeId);
     if (continuations.length) node.reviews += 1;
     let child = continuations.find((item) => item.uci === canonical);
@@ -2045,6 +2059,7 @@
     }
     const captures = line.history.at(-1).captures;
     child.capturesCount = captures.white.length + captures.black.length + Number(position.board.occupied.size() < piecesBefore);
+    game2.played.push({ nodeId: game2.nodes.indexOf(child), at: now });
     advanceSelfPlay(state, game2, node, line.moves.length, outcome, now, child);
     return san;
   }
@@ -2056,6 +2071,7 @@
     }
     const line = selfPlayLine(game2, nodeId);
     const winner = line.history.at(-1).position.turn === "white" ? "black" : "white";
+    game2.played ??= playedMoves(game2);
     advanceSelfPlay(state, game2, node, line.moves.length, { ended: true, winner, endReason: "resign" }, now);
     return true;
   }

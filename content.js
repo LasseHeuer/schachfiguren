@@ -484,7 +484,7 @@
       zenToggle = document.createElement("button");
       zenToggle.id = "lfs-zen-toggle";
       zenToggle.type = "button";
-      zenToggle.textContent = "Zen";
+      zenToggle.innerHTML = '<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/><circle cx="12" cy="12" r="3"/></svg>';
       zenToggle.setAttribute("aria-label", "Zenmodus aktivieren");
       zenToggle.setAttribute("aria-pressed", "false");
       zenToggle.addEventListener("click", event => {
@@ -1285,9 +1285,15 @@
     const page = document.querySelector(".lfs-maia-game-page[data-lfs-self-play]");
     syncTurnOutline(page?.querySelector(".round__app cg-container"));
     syncTurnOutline(document.querySelector("[data-lfs-puzzle-intro] cg-container"));
+    const puzzle = document.querySelector("[data-lfs-rotating-puzzle]");
+    if (puzzle) {
+      const wrap = puzzle.closest(".cg-wrap");
+      const color = wrap?.dataset.lfsPuzzleTurn ?? (wrap?.classList.contains("orientation-black") ? "black" : "white");
+      syncTurnOutline(puzzle, color);
+    }
   }
 
-  function syncTurnOutline(face) {
+  function syncTurnOutline(face, turn) {
     const board = face?.querySelector("cg-board");
     if (!board || !settings.enabled) return;
     let outline = face.querySelector(".lfs-self-play-turn-outline");
@@ -1298,7 +1304,7 @@
       outline.append(document.createElementNS("http://www.w3.org/2000/svg", "path"));
       face.append(outline);
     }
-    const previewTurn = board.dataset.lfsMovePreviewTurn;
+    const previewTurn = board.dataset.lfsMovePreviewTurn ?? turn;
     outline.style.color = previewTurn === "white" || previewTurn === "black"
       ? `var(--lfs-${previewTurn}-piece-color)` : "";
     ensureZenClockOverlay();

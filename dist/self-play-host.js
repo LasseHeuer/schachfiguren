@@ -121,6 +121,19 @@ async function statistics(operation, value) {
   });
 }
 
+// self-play-days.mjs
+function playedMoves(game) {
+  if (game.played) return game.played;
+  const older = [];
+  for (const [nodeId, node] of game.nodes.entries()) {
+    if (!nodeId) continue;
+    const parent = game.nodes[node.parent];
+    if (parent.reviews || game.nodes.filter((n) => n.parent === node.parent).length !== 1) continue;
+    if (Number.isFinite(parent.lastAt)) older.push({ nodeId, at: parent.lastAt });
+  }
+  return older;
+}
+
 // node_modules/@badrap/result/dist/mjs/index.mjs
 var _Result = class {
   unwrap(ok, err) {
@@ -1946,9 +1959,9 @@ function finishedGame(game) {
   const engine2 = (game.variant ?? "standard") === "standard" ? "Stockfish 19" : "Fairy-Stockfish";
   return { engine: engine2, key: date + ":" + game.id, date, id: game.id, finalNode, variant: game.variant ?? "standard" };
 }
-async function analyzeGame(game, search2) {
+async function analyzeGame(game, search2, target) {
   const record = finishedGame(game);
-  const line = selfPlayLine(game, record.finalNode);
+  const line = selfPlayLine(game, target ?? record.finalNode);
   const nodes = line.history.map(({ position, nodeId }, ply) => ({
     ply,
     fen: positionToFen(position),
@@ -1974,6 +1987,17 @@ async function analyzeGame(game, search2) {
     { includeMoves: true }
   ).analysis;
   return { ...record, white, black, san: line.moves.map((move) => move.san) };
+}
+async function analyzePlayed(game, events, search2, saved) {
+  const scores = saved?.scores ?? {};
+  const moves = saved?.moves?.slice() ?? [];
+  const cached = async (fen, variant) => scores[fen] ??= await search2(fen, variant);
+  for (const { nodeId, at } of events.slice(moves.length)) {
+    const row = await analyzeGame(game, cached, nodeId);
+    const color = row.san.length % 2 ? "white" : "black";
+    moves.push({ ...row[color].moves.at(-1), color, at, nodeId, san: row.san.at(-1) });
+  }
+  return { scores, moves };
 }
 
 // stockfish19.mjs
@@ -2037,12 +2061,16 @@ function current(record) {
 var pending = Promise.resolve();
 async function processGame(game) {
   const record = finishedGame(game);
+  const events = playedMoves(game);
+  if (!events.length) return;
+  record.key = "moves:" + events[0].at + ":" + game.id;
   const saved = await statistics("get", record.key);
-  if (saved?.white && current(saved)) return;
+  if (saved?.moves?.length >= events.length && current(saved)) return;
   try {
-    await statistics("put", await analyzeGame(game, record.variant === "standard" ? standardScore : quickScore));
+    const result = await analyzePlayed(game, events, record.variant === "standard" ? standardScore : quickScore, saved);
+    await statistics("put", { ...record, ...result });
   } catch (error) {
-    await statistics("put", { ...record, error: error.message });
+    await statistics("put", { ...record, ...saved, error: error.message });
   }
 }
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
@@ -2054,6 +2082,6 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
 });
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (message?.type !== "self-play-read" || sender.url !== chrome.runtime.getURL("background.js")) return;
-  statistics("getAll").then((records) => respond({ records: records.filter(current) }), (error) => respond({ error: error.message }));
+  statistics("getAll").then((records) => respond({ records: records.filter((row) => current(row) && row.key.startsWith("moves:")).map(({ scores, ...row }) => row) }), (error) => respond({ error: error.message }));
   return true;
 });

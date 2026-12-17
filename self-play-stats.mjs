@@ -1,12 +1,12 @@
+import { dailyAccuracy, playedMoves } from "./self-play-days.mjs";
 ﻿const find = selector => document.querySelector(selector);
 const games = find("#game");
 const colors = ["white", "black"];
 const phases = ["opening", "middlegame", "endgame"];
 const names = ["Eröffnung", "Mittelspiel", "Endspiel"];
 const styles = ["", "8 5", "1 5"];
-const variants = { standard: "Standard", chess960: "Chess960", deploymentchess: "Platzierschach" };
 const date = item => new Date(item.date).toLocaleDateString("de-DE");
-const label = item => date(item) + " · #" + item.id + " · " + variants[item.variant];
+const label = item => date(item) + " · " + percent(item.accuracy) + " (" + item.moves.length + ")";
 const percent = value => value == null ? "–" : Math.round(value) + " %";
 const root = document.documentElement;
 let rows = [];
@@ -84,11 +84,15 @@ function plot(box, labels, series, side) {
     return Math.round(Math.max(0, Math.min(1, fraction)) * (labels.length - 1));
   };
   if (!side) {
-    const title = draw("title", {});
+    const footer = find("#engine");
+    const day = rows.find(row => row.key === selectedKey);
+    const summary = footer.textContent;
     svg.onpointermove = event => {
       const i = indexAt(event);
-      title.textContent = "Zug " + (i + 1) + " · Weiß " + percent(series[0][i]) + " · Schwarz " + percent(series[1][i]);
+      const move = day.moves[i];
+      footer.textContent = new Date(move.at).toLocaleTimeString("de-DE") + "   #" + move.gameId + " · " + move.san + " · " + percent(move.accuracy);
     };
+    svg.onpointerleave = () => { footer.textContent = summary; };
     return;
   }
   const output = find("#" + side + " output");
@@ -135,11 +139,9 @@ function detail() {
   if (!row) return;
   selectedKey = row.key;
   highlight(i);
-  const labels = Array.from({ length: row.white.moves.length }, (_, i) => String(i + 1));
-  if (labels.length) plot(find("#moves"), labels, colors.map(color => row[color].moves.map(move => move.accuracy)));
-  else find("#moves").textContent = "Keine bewerteten Züge.";
-  find("#engine").textContent = "Weiß " + percent(row.white.accuracy) + " · Schwarz " +
-    percent(row.black.accuracy) + " · " + (row.engine ?? "Fairy-Stockfish");
+  const labels = row.moves.map((_, i) => String(i + 1));
+  find("#engine").textContent = "Weiß " + percent(row.white.accuracy) + " · Schwarz " + percent(row.black.accuracy);
+  plot(find("#moves"), labels, colors.map(color => row.moves.map(move => move.color === color ? move.accuracy : null)));
 }
 
 function trend() {
@@ -150,27 +152,31 @@ function trend() {
 }
 games.onchange = detail;
 window.addEventListener("resize", trend);
-let resume = true;
+let resume = true, timer;
 async function refresh() {
   const { localSelfPlay } = await chrome.storage.local.get("localSelfPlay");
-  const total = localSelfPlay?.games.filter(game => game.finished).length ?? 0;
   const { records, error } = await chrome.runtime.sendMessage({ type: "self-play-records", resume });
   resume = false;
   if (error) throw Error(error);
   const failed = records.filter(record => record.error);
-  rows = records.filter(record => record.white).sort((a,b) => a.date - b.date);
-  const pending = Math.max(0, total - records.length);
-  find("#status").textContent = (total || rows.length ? rows.length === 1 ? "1 Partie analysiert" : rows.length + " Partien analysiert" : "Noch keine beendeten Partien.") +
-    (pending ? " · " + pending + " in Bearbeitung …" : "") +
-    (failed.length ? " · Analyse fehlgeschlagen bei " + failed.map(row => "#" + row.id).join(", ") : "");
+  rows = dailyAccuracy(records);
+  const pending = localSelfPlay?.games.some(game => {
+    const events = playedMoves(game);
+    if (!events.length) return false;
+    const saved = records.find(row => row.key === "moves:" + events[0].at + ":" + game.id);
+    return !saved || (!saved.error && saved.moves.length < events.length);
+  });
+  find("#status").textContent = failed.length ? "Analyse fehlgeschlagen bei " + failed.map(row => "#" + row.id).join(", ")
+    : pending ? "Analyse läuft …" : rows.length ? "" : "Noch keine Züge.";
   if (rows.length) {
     find("main").hidden = false;
     const previous = selectedKey;
     games.replaceChildren(...rows.slice().reverse().map(row => new Option(label(row), row.key)));
-    if (previous) games.value = previous;
+    if (rows.some(row => row.key === previous)) games.value = previous;
     trend();
   }
-  if (pending) setTimeout(load, 1500);
+  clearTimeout(timer);
+  if (pending) timer = setTimeout(load, 1500);
 }
 function load() {
   refresh().catch(error => { find("#status").textContent = error.message; });
@@ -178,3 +184,7 @@ function load() {
 load();
 
 
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.localSelfPlay) load();
+});

@@ -7,6 +7,16 @@
     document.documentElement.setAttribute("data-lfs-zen-restore-pending", "");
     sessionStorage.removeItem(zenModeStorageKey);
   }
+  const flipTargetKey = "lfsPuzzlePlaylistFlipTarget";
+  const flipTarget = sessionStorage.getItem(flipTargetKey);
+  sessionStorage.removeItem(flipTargetKey);
+  const incomingPlaylist = flipTarget && location.pathname === "/training/" + flipTarget;
+  const revealBoard = () => document.documentElement?.removeAttribute("data-lfs-playlist-entering");
+  if (incomingPlaylist) {
+    document.documentElement?.setAttribute("data-lfs-playlist-entering", "");
+    setTimeout(revealBoard, 3500);
+    window.addEventListener("pageshow", event => { if (event.persisted) revealBoard(); });
+  }
   const homePanelId = "lfs-puzzle-playlist-home";
   const puzzleToolbarId = "lfs-puzzle-playlist-toolbar";
   const ratingMaxPositionSetting = "puzzleRatingMaxPosition";
@@ -279,6 +289,27 @@
       sessionStorage.setItem(zenModeStorageKey, "true");
     } else {
       sessionStorage.removeItem(zenModeStorageKey);
+    }
+    const face = document.querySelector(".puzzle__board cg-board")?.closest?.("cg-container");
+    if (!face?.animate) {
+      location.assign(trainingPath(id));
+      return;
+    }
+    stopIntro?.();
+    void leavePlaylistBoard(id, face);
+  }
+
+  async function leavePlaylistBoard(id, face, load = () => import(chrome.runtime.getURL("board-flip.mjs"))) {
+    let effect;
+    try {
+      const { animateBoardDeparture, canFlipBoard } = await load();
+      if (!canFlipBoard(face, flipSettings)) return location.assign(trainingPath(id));
+      effect = animateBoardDeparture(face, flipSettings);
+      window.addEventListener("pagehide", () => effect.cancel(), { once: true });
+      await effect.finished;
+      sessionStorage.setItem(flipTargetKey, id);
+    } catch {
+      effect?.cancel();
     }
     location.assign(trainingPath(id));
   }
@@ -1009,11 +1040,10 @@
         const addTask = button("Aufgabe hinzufügen", "add-task");
         addTask.onclick = openMaiaTaskDialog;
         addTask.classList.add("lfs-self-play-add-task");
-        const stats = button("Statistik", "statistics");
-        stats.onclick = () => {
+        const openStatistics = () => {
           const dialog = document.createElement("dialog");
           dialog.className = "lfs-maia-task-dialog";
-          dialog.style.cssText = "width:min(880px,94vw);padding:0;border-radius:18px;overflow:hidden";
+          dialog.style.cssText = "width:min(880px,94vw);padding:0;border:0;outline:0;border-radius:0;overflow:hidden";
           const frame = document.createElement("iframe");
           frame.title = "Self Play · Statistik";
           frame.src = chrome.runtime.getURL("self-play-stats.html");
@@ -1028,7 +1058,16 @@
           document.body.append(dialog);
           dialog.showModal();
         };
-        controls.append(remove, addTask, stats, button("Startseite", "close"));
+        const statisticsButton = () => {
+          const stats = button("", "statistics");
+          stats.classList.add("lfs-self-play-statistics");
+          stats.title = "Statistik";
+          stats.setAttribute("aria-label", stats.title);
+          stats.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v17h18M7 17v-4m6 4V9m6 8V5"/></svg>';
+          stats.onclick = openStatistics;
+          return stats;
+        };
+        controls.append(remove, addTask, statisticsButton(), button("Startseite", "close"));
         if (!selfPlayZenActions) {
           selfPlayZenActions = document.createElement("div");
           selfPlayZenActions.className = "lfs-self-play-zen-actions";
@@ -1036,7 +1075,7 @@
           globalThis.LichessBoardOverlay.getIconMenu().append(selfPlayZenActions);
         }
         selfPlayZenActions.classList.remove("confirm");
-        selfPlayZenActions.replaceChildren(createRemoveButton());
+        selfPlayZenActions.replaceChildren(statisticsButton(), createRemoveButton());
         if (resign) selfPlayZenActions.append(createResignButton(selfPlayZenActions));
       }
       if (selfPlay && variations?.length) {
@@ -1687,26 +1726,34 @@
     savePlaylist({ ...playlist, items, activeQueue: activeIndex === null ? [] : activeQueue, activeIndex });
   }
 
-  let lastIntroId, stopIntro, previousPuzzle;
+  let lastIntroId, stopIntro, previousPuzzle, waitingForSize;
   async function startPuzzleIntro(id, board, root) {
-    if (lastIntroId === id || !board.closest(".cg-wrap")) return;
+    if (lastIntroId === id || !board.closest?.(".cg-wrap")) return;
+    waitingForSize?.disconnect();
+    if (!board.offsetWidth) {
+      waitingForSize = new ResizeObserver(() => {
+        if (board.offsetWidth) scheduleRender();
+      });
+      waitingForSize.observe(board);
+      return;
+    }
+    if (document.documentElement.hasAttribute("data-lfs-zen-restore-pending") || document.hidden) return;
     lastIntroId = id;
     delete board.closest(".cg-wrap").dataset.lfsPuzzleTurn;
     stopIntro?.();
-    const config = flipSettings;
-    if (!config.boardFlipEnabled || config.disableAnimations || document.hidden ||
-        !board.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const config = incomingPlaylist && flipTarget === id ? { ...flipSettings, incomingOnly: true } : flipSettings;
 
     const controller = new AbortController();
     const { signal } = controller;
     stopIntro = () => controller.abort();
+    signal.addEventListener("abort", revealBoard, { once: true });
     const stop = stopIntro;
     document.addEventListener("keydown", stop, { capture: true, signal });
     document.addEventListener("pointerdown", stop, { capture: true, signal });
     document.addEventListener("visibilitychange", stop, { signal });
     try {
-      const { createBoard, puzzleHistory } = await import(chrome.runtime.getURL("dist/maia-board.js"));
-      if (signal.aborted) return;
+      const { createBoard, puzzleHistory, animateBoardFlip, canFlipBoard } = await import(chrome.runtime.getURL("dist/maia-board.js"));
+      if (signal.aborted || !canFlipBoard(board, config)) return stop();
       let data;
       try { data = JSON.parse(document.querySelector("#page-init-data")?.textContent || "{}").data; }
       catch { /* The move list is also available after in-page navigation. */ }
@@ -1715,20 +1762,30 @@
         position = puzzleHistory(data.game.pgn, data.puzzle.initialPly);
       }
       if (!position) {
-        const moves = [...root.querySelectorAll(".puzzle__tools move, .puzzle__moves move, .puzzle__moves kwdb, .puzzle__tools san")];
+        const moves = [...root.querySelectorAll(".puzzle__tools move, .puzzle__moves move, .puzzle__moves kwdb, .puzzle__tools san")]
+          .filter(el => !el.querySelector("move, kwdb, san"));
         if (moves.length) position = puzzleHistory(moves.map(el => el.textContent.trim()).join(" "));
       }
       if (!position && /^[a-zA-Z0-9]{5}$/.test(id)) {
-        const response = await fetch("/api/puzzle/" + id, { signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]) });
-        if (response.ok) {
-          const info = await response.json();
-          if (info.puzzle?.id === id && info.game?.pgn) position = puzzleHistory(info.game.pgn, info.puzzle.initialPly);
-        }
+        try {
+          const response = await fetch("/api/puzzle/" + id, { signal: AbortSignal.any([signal, AbortSignal.timeout(450)]) });
+          if (response.ok) {
+            const info = await response.json();
+            if (info.puzzle?.id === id && info.game?.pgn) position = puzzleHistory(info.game.pgn, info.puzzle.initialPly);
+          }
+        } catch { /* Rotate the live board when no history is available. */ }
       }
-      if (!position || signal.aborted || !board.isConnected || puzzleId() !== id || !pluginEnabled) return stop();
+      if (signal.aborted || !board.isConnected || puzzleId() !== id || !pluginEnabled) return stop();
       const wrap = board.closest(".cg-wrap");
       const face = board.closest("cg-container");
       if (!wrap || !face || !board.offsetWidth) return stop();
+      if (!position) {
+        previousPuzzle = null;
+        const cancel = animateBoardFlip(face, config, () => face, stop);
+        revealBoard();
+        signal.addEventListener("abort", cancel, { once: true });
+        return;
+      }
       const overlay = document.createElement("div");
       overlay.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5";
       overlay.setAttribute("aria-hidden", "true");
@@ -1755,6 +1812,7 @@
       overlay.addEventListener("lfs-self-play-flip-end", stop, { once: true });
       face.style.opacity = "0";
       preview.update({ ...state, flip: true }, syncOutline, { ...config, selfPlayTurnOutline: true });
+      revealBoard();
       if (!overlay.hasAttribute("data-lfs-self-play-flipping")) stop();
     } catch (error) {
       stop();
@@ -1765,7 +1823,7 @@
   function renderPuzzleToolbar() {
     const id = puzzleId();
     const board = document.querySelector(".puzzle__board cg-board");
-    const puzzleRoot = document.querySelector("main.puzzle");
+    const puzzleRoot = document.querySelector("main.puzzle") ?? board?.closest?.(".puzzle, main");
     if (id && board && puzzleRoot) void startPuzzleIntro(id, board, puzzleRoot);
     const toolbarParent = document.querySelector(".puzzle__session") ?? board?.closest(".puzzle") ?? puzzleRoot;
     if (!id || !toolbarParent || !puzzleRoot) {
@@ -1957,6 +2015,7 @@
 
   function render() {
     if (!pluginEnabled) {
+      revealBoard();
       teardown();
       return;
     }
@@ -2109,7 +2168,9 @@
       // Lichess swaps the feedback element itself (fail -> good -> after) on a
       // refutation/answer. Watching only ".puzzle" misses that transition, so
       // the rating slider never appears when a puzzle is solved after a wrong move.
-      if (target?.closest?.(".puzzle__feedback, .puzzle__session")) return true;
+      if (target?.closest?.(".puzzle__feedback, .puzzle__session, .puzzle__side__metas, .puzzle__moves")) return true;
+      if (onPuzzlePage && record.type === "childList" && [...record.addedNodes].some(node =>
+        node.matches?.("cg-board") || node.querySelector?.("cg-board"))) return true;
       if (atHome && target?.matches(selector)) return true;
       if (!atHome && target?.matches(".puzzle__feedback")) return true;
       return [...record.addedNodes, ...record.removedNodes].some(node => node.nodeType === Node.ELEMENT_NODE
@@ -2118,8 +2179,10 @@
     if (relevant) scheduleRender();
   }).observe(document, { attributes: true, attributeFilter: ["class", "href"], characterData: true, childList: true, subtree: true });
   if (document.documentElement) {
-    new MutationObserver(scheduleRender).observe(document.documentElement, { attributes: true, attributeFilter: ["data-lfs-zen-mode"] });
+    new MutationObserver(scheduleRender).observe(document.documentElement, { attributes: true, attributeFilter: ["data-lfs-zen-mode", "data-lfs-zen-restore-pending"] });
   }
+  document.addEventListener("visibilitychange", scheduleRender);
+  window.addEventListener("load", scheduleRender);
   window.addEventListener("popstate", scheduleRender);
   window.addEventListener("hashchange", scheduleRender);
   window.addEventListener("resize", scheduleZenToolbarPosition);
