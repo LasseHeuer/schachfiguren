@@ -283,9 +283,15 @@
   document.addEventListener("pointermove", updateHoveredPiece, true);
   document.addEventListener("pointerout", updateHoveredPiece, true);
   new MutationObserver(records => {
+    if ((suppressedPieces.size || activePieces.size || hoveredPiece) &&
+      records.some(record => record.removedNodes.length)) {
+      for (const piece of suppressedPieces) if (!piece.isConnected) suppressedPieces.delete(piece);
+      for (const [piece, state] of activePieces) if (!piece.isConnected) stop(piece, state);
+      if (hoveredPiece && !hoveredPiece.isConnected) hoveredPiece = null;
+    }
     for (const record of records) {
       const piece = record.target;
-      if (piece.localName !== "piece") continue;
+      if (record.type !== "attributes" || piece.localName !== "piece" || !piece.isConnected) continue;
       const wasAnimating = (` ${record.oldValue ?? ""} `).includes(" anim ");
       const isAnimating = piece.classList.contains("anim");
       if (!wasAnimating && isAnimating) suppressedPieces.add(piece);
@@ -298,7 +304,7 @@
       finishCurrentStep(piece);
       if (hoveredPiece === piece) hoveredPiece = null;
     }
-  }).observe(document.documentElement, { attributes: true, attributeFilter: ["class"], attributeOldValue: true, subtree: true });
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["class"], attributeOldValue: true, childList: true, subtree: true });
   window.addEventListener("blur", () => {
     clearPendingPointerMove();
     if (!hoveredPiece) return;

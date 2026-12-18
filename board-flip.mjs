@@ -22,7 +22,7 @@ export function splitFlipCurve([x1, v1, x2, v2]) {
   return { cut: x[4], out: easing(0), back: easing(2) };
 }
 
-export function boardFlipFrames(settings, width) {
+export function boardFlipFrames(settings, width, edgeAngle = 90) {
   const duration = settings.boardFlipDurationMs;
   const curve = splitFlipCurve(settings.boardFlipCurve);
   const direction = settings.boardFlipReverse ? -1 : 1;
@@ -58,11 +58,11 @@ export function boardFlipFrames(settings, width) {
   const samples = 32;
   const outgoing = Array.from({ length: samples + 1 }, (_, i) => {
     const offset = i / samples;
-    return mainPose(i === 0 ? 0 : i === samples ? 90 : 180 * progress(curve.cut * offset), offset);
+    return mainPose(i === 0 ? 0 : i === samples ? edgeAngle : 180 * progress(curve.cut * offset), offset);
   });
   const incoming = Array.from({ length: samples + 1 }, (_, i) => {
     const part = i / samples;
-    const angle = i === 0 ? -90 : i === samples ? 0 :
+    const angle = i === 0 ? -edgeAngle : i === samples ? 0 :
       180 * progress(curve.cut + (1 - curve.cut) * part) - 180;
     return mainPose(angle, landing * part);
   });
@@ -92,14 +92,14 @@ export function boardFlipFrames(settings, width) {
 
 // Keep only the most recent geometry. The browser copies keyframes in animate().
 let lastGeometry, lastFrames;
-function rotationFrames(settings, width) {
-  const key = JSON.stringify([width, settings.boardFlipDurationMs, settings.boardFlipCurve,
+function rotationFrames(settings, width, edgeAngle = 90) {
+  const key = JSON.stringify([width, edgeAngle, settings.boardFlipDurationMs, settings.boardFlipCurve,
     settings.boardFlipReverse, settings.boardFlipWobblePercent, settings.boardFlipTiltDeg,
     settings.boardFlipShrinkPercent, settings.boardFlipPerspectivePercent, settings.boardFlipSettlePercent,
     settings.boardFlipPitchDeg, settings.boardFlipSwings, settings.boardFlipWobbleCurve,
     settings.boardFlipDecayPercent, settings.boardFlipRollDeg, settings.boardFlipPulsePercent]);
   if (key !== lastGeometry) {
-    lastFrames = boardFlipFrames(settings, width);
+    lastFrames = boardFlipFrames(settings, width, edgeAngle);
     lastGeometry = key;
   }
   return lastFrames;
@@ -110,38 +110,57 @@ export function canFlipBoard(face, settings) {
     !document.hidden && !matchMedia("(prefers-reduced-motion: reduce)").matches);
 }
 
-// Native puzzle boards normally have a fixed viewport outline. During
-// rotation the same outline geometry belongs to the moving container.
-function attachBoardOutline(face) {
-  if (!face.closest?.(".puzzle__board") || face.closest("[data-lfs-puzzle-intro]")) return () => {};
-  face.setAttribute("data-lfs-rotating-puzzle", "");
-  document.dispatchEvent(new Event("lfs-self-play-turn-change"));
-  return () => {
-    face.removeAttribute("data-lfs-rotating-puzzle");
-    face.querySelector(".lfs-self-play-turn-outline")?.remove();
-    document.dispatchEvent(new Event("lfs-self-play-turn-change"));
-  };
-}
-
 function rotateFace(face, part, fill) {
   return face.animate(part.frames, { duration: part.duration, fill });
 }
 
-export function animateBoardDeparture(face, settings) {
-  const detach = attachBoardOutline(face);
-  try {
-    const { outgoing } = rotationFrames(settings, face.offsetWidth);
-    const effect = rotateFace(face, outgoing, "forwards");
-    return { finished: effect.finished, cancel() { effect.cancel(); detach(); } };
-  } catch (error) {
-    detach();
-    throw error;
-  }
+// Both faces are ready before the clock starts. Switching at the edge must
+// work even when the main thread cannot deliver an animation event there.
+export function animateBufferedBoardFlip(first, second, settings, finish, replay = []) {
+  // Keep a narrow edge visible even when a refresh lands exactly at the swap.
+  const { outgoing, incoming } = rotationFrames(settings, second.offsetWidth, 89.5);
+  const opacity = second.style.opacity;
+  second.style.opacity = "0";
+  const closing = outgoing.frames.at(-1);
+  const opening = incoming.frames[0];
+  const away = first.animate([
+    ...outgoing.frames.slice(0, -1),
+    { ...closing, opacity: 1 },
+    { ...closing, opacity: 0 },
+  ], { duration: outgoing.duration, fill: "both" });
+  const back = second.animate([{ ...opening, opacity: 1 }, ...incoming.frames.slice(1, -1),
+    { ...incoming.frames.at(-1), opacity: 1 }],
+    { delay: outgoing.duration, duration: incoming.duration, fill: "forwards" });
+  const start = document.timeline.currentTime;
+  away.startTime = back.startTime = start;
+  let end = back;
+  let duration = incoming.duration;
+  const moves = replay.map(effect => {
+    const animation = new Animation(effect, document.timeline);
+    animation.startTime = start + outgoing.duration;
+    const length = effect.getComputedTiming().endTime;
+    if (length > duration) {
+      end = animation;
+      duration = length;
+    }
+    return animation;
+  });
+  const cancel = () => {
+    end.onfinish = null;
+    away.cancel();
+    back.cancel();
+    moves.forEach(animation => animation.cancel());
+    second.style.opacity = opacity;
+  };
+  end.onfinish = () => {
+    cancel();
+    finish();
+  };
+  return cancel;
 }
 
 export function animateBoardFlip(face, settings, swap, finish, colors = null, fade = false) {
   const { outgoing, incoming } = rotationFrames(settings, face.offsetWidth);
-  const detach = attachBoardOutline(face);
   const effects = [];
   const highlighted = [];
   function rotate(target, part, fill) {
@@ -199,12 +218,11 @@ export function animateBoardFlip(face, settings, swap, finish, colors = null, fa
   }
   let animation = fade
     ? face.animate([{ opacity: 1 }, { opacity: 0 }], { delay, duration: settings.boardFlipEndFadeMs ?? 700, easing: "ease-in-out", fill: "both" })
-    : settings.incomingOnly ? null : rotate(face, outgoing, "forwards");
+    : rotate(face, outgoing, "forwards");
   let finished = false;
   function cancel() {
     if (finished) return;
     finished = true;
-    detach();
     clearEffects();
     if (animation) {
       animation.onfinish = null;
@@ -229,8 +247,7 @@ export function animateBoardFlip(face, settings, swap, finish, colors = null, fa
       throw error;
     }
   }
-  if (animation) animation.onfinish = openFace;
-  else openFace();
+  animation.onfinish = openFace;
   return cancel;
 }
 

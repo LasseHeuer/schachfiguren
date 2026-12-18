@@ -1,6 +1,6 @@
 (globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
-  const boardSelector = "cg-board";
+  const boardSelector = "cg-board:not([data-lfs-puzzle-buffer])";
   const observedBoards = new Map();
   let settings = null;
 
@@ -54,7 +54,7 @@
   }
 
   function containsBoard(node) {
-    return node.nodeType === Node.ELEMENT_NODE && (node.matches("cg-board") || Boolean(node.querySelector("cg-board")));
+    return node.nodeType === Node.ELEMENT_NODE && (node.matches(boardSelector) || Boolean(node.querySelector(boardSelector)));
   }
 
   function scanBoards() {

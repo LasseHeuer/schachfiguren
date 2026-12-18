@@ -1,6 +1,6 @@
 (globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
-  const boardSelector = "body[data-board] .cg-wrap cg-board, .mini-game cg-board, cg-board#lfs-pv-preview, cg-board#lfs-move-preview";
+  const boardSelector = ":is(body[data-board] .cg-wrap, .mini-game) cg-board:not([data-lfs-puzzle-buffer]), cg-board#lfs-pv-preview, cg-board#lfs-move-preview";
   const svgNamespace = "http://www.w3.org/2000/svg";
   const roundPieceSets = new Set(["system_rund", "system_rund_2", "system_rund_3", "system_rund_4"]);
   const kingRingInnerRadius = 5 / 14;
@@ -475,7 +475,7 @@
     if (!documentObserver) {
       documentObserver = new MutationObserver(mutations => {
         const boardChanged = mutations.some(mutation => [...mutation.addedNodes, ...mutation.removedNodes].some(node =>
-          node.nodeType === Node.ELEMENT_NODE && (node.matches("cg-board") || node.querySelector("cg-board"))
+          node.nodeType === Node.ELEMENT_NODE && (node.matches("cg-board:not([data-lfs-puzzle-buffer])") || node.querySelector("cg-board:not([data-lfs-puzzle-buffer])"))
         ));
         if (boardChanged) observeBoards([...document.querySelectorAll(boardSelector)]);
       });

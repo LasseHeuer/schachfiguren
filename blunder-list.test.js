@@ -1144,24 +1144,23 @@ test("revealing the solution makes the exercise available for spaced-repetition 
   assert.equal(ctrl.node.uci, "e1h1");
 });
 
-test("custom puzzle playlist rotates the old board before navigating and marks the target", async () => {
-  const { api, assigned, context } = loadList("puzzle-playlist.js", "leavePlaylistBoard", {
-    window: { addEventListener() {} }
+test("custom puzzle playlist buffers the visible position before navigating", () => {
+  require("./move-preview-board.js");
+  const rect = { left: 0, top: 0, width: 400, height: 400 };
+  const piece = { dataset: { key: "e1" }, classList: { contains: name => name === "king" } };
+  const board = {
+    closest: () => ({ classList: { contains: () => false }, dataset: {} }),
+    getBoundingClientRect: () => rect,
+    querySelectorAll: () => [piece],
+  };
+  const { api, assigned, context } = loadList("puzzle-playlist.js", "navigateToPlaylistPuzzle", {
+    document: { querySelector: () => board },
+    LichessMovePreviewBoard: globalThis.LichessMovePreviewBoard,
   });
-  const geometry = await import("./board-flip.mjs");
-  const { promise, resolve } = Promise.withResolvers();
-  let outgoing;
-  const face = { offsetWidth: 480, animate(frames, options) {
-    outgoing = { frames, options };
-    return { finished: promise };
-  } };
-  const change = api.leavePlaylistBoard("abc12", face, () => ({ ...geometry, canFlipBoard: () => true }));
-  await Promise.resolve();
-  assert.deepEqual(assigned, []);
-  assert.ok(outgoing.options.duration > 0);
-  assert.match(outgoing.frames.at(-1).transform, /rotateY\(-?90deg\)/);
-  resolve();
-  await change;
-  assert.equal(context.testSession.get("lfsPuzzlePlaylistFlipTarget"), "abc12");
+  api.navigateToPlaylistPuzzle("abc12");
   assert.deepEqual(assigned, ["/training/abc12"]);
+  const buffer = JSON.parse(context.testSession.get("lfsPuzzlePlaylistFlipBuffer"));
+  assert.equal(buffer.id, "abc12");
+  assert.equal(buffer.state.fen, "8/8/8/8/8/8/8/4K3");
+  assert.equal(buffer.state.orientation, "white");
 });

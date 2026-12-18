@@ -1271,11 +1271,30 @@ html:not([data-lfs-zen-mode]) #lfs-zen-clock-overlay .lfs-zen-clock-time {
   --lfs-zen-clock-player-color: var(--lfs-black-piece-color, oklch(0.674238427247811 0.120655575344413 228.510181577896));
 }
 
-html[data-lfs-playlist-entering] .puzzle__board cg-container {
-  opacity: 0 !important;
+[data-lfs-puzzle-intro] {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
 }
 
-html:is([data-lfs-playlist-entering], :has([data-lfs-rotating-puzzle], [data-lfs-puzzle-intro])) #lfs-zen-clock-overlay .lfs-zen-puzzle-outline,
+html:not([data-lfs-disabled]) body [data-lfs-puzzle-intro] > .cg-wrap {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+[data-lfs-puzzle-intro] > .cg-wrap > cg-container {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: translateZ(0);
+  will-change: transform, opacity;
+}
+
+html:has([data-lfs-puzzle-playing]) #lfs-zen-clock-overlay .lfs-zen-puzzle-outline,
 #lfs-zen-clock-overlay .lfs-zen-puzzle-outline[hidden] {
   display: none !important;
 }

@@ -1284,12 +1284,8 @@
   function syncSelfPlayTurnOutline() {
     const page = document.querySelector(".lfs-maia-game-page[data-lfs-self-play]");
     syncTurnOutline(page?.querySelector(".round__app cg-container"));
-    syncTurnOutline(document.querySelector("[data-lfs-puzzle-intro] cg-container"));
-    const puzzle = document.querySelector("[data-lfs-rotating-puzzle]");
-    if (puzzle) {
-      const wrap = puzzle.closest(".cg-wrap");
-      const color = wrap?.dataset.lfsPuzzleTurn ?? (wrap?.classList.contains("orientation-black") ? "black" : "white");
-      syncTurnOutline(puzzle, color);
+    for (const face of document.querySelectorAll("[data-lfs-puzzle-intro] cg-container")) {
+      syncTurnOutline(face, face.dataset.lfsPuzzleTurn);
     }
   }
 
@@ -2549,8 +2545,9 @@
     "lfs-move-promotion-choice",
     "lfs-pv-preview"
   ]);
-  const isTransientOverlayNode = node => node.nodeType === Node.ELEMENT_NODE && transientOverlayIds.has(node.id);
-  const isInsideTransientOverlay = element => Boolean(element?.closest?.("#lfs-move-preview, #lfs-move-preview-drag, #lfs-move-preview-mix, #lfs-move-promotion-choice, #lfs-pv-preview"));
+  const isTransientOverlayNode = node => node.nodeType === Node.ELEMENT_NODE &&
+    (transientOverlayIds.has(node.id) || node.hasAttribute?.("data-lfs-puzzle-intro"));
+  const isInsideTransientOverlay = element => Boolean(element?.closest?.("#lfs-move-preview, #lfs-move-preview-drag, #lfs-move-preview-mix, #lfs-move-promotion-choice, #lfs-pv-preview, [data-lfs-puzzle-intro]"));
 
   new MutationObserver(records => {
     const targetElement = record => record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement;
@@ -2573,9 +2570,10 @@
     const zenMode = document.documentElement.hasAttribute("data-lfs-zen-mode");
     const hasPreviewMutation = records.some(record => {
       const target = targetElement(record);
+      if (isInsideTransientOverlay(target)) return false;
       if (target?.closest(".pv_box")) return true;
       if (record.type === "attributes" && record.attributeName === "class" && target?.matches(".cg-wrap")) return true;
-      return [...record.addedNodes, ...record.removedNodes].some(node => containsMatchingElement(node, `${boardMountSelector}, .pv_box`));
+      return [...record.addedNodes, ...record.removedNodes].some(node => !isTransientOverlayNode(node) && containsMatchingElement(node, `${boardMountSelector}, .pv_box`));
     });
     if (hasPreviewMutation) schedulePvPreviewSync();
     const hasLayoutMutation = records.some(record => {

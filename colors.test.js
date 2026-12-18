@@ -5605,49 +5605,88 @@ ${marker}`));
       assert.deepEqual(result, ['visible', '0.25', 'visible', false, true]);
     });
 
-    await t.test("custom playlist turns out before navigation and turns in after Zen restore", async () => {
+    await t.test("Puzzle buffering turns and replays on one timeline under load", async () => {
       const playlist = readFileSync(join(root, "puzzle-playlist.js"), "utf8").split("  chrome.storage.local.get([storageKey,")[0] +
-        "globalThis.playlistFixture = { navigateToPlaylistPuzzle, startPuzzleIntro }; })(); });";
+        "globalThis.playlistFixture = { navigateToPlaylistPuzzle, startPuzzleIntro, stop: () => stopIntro?.(), seed: state => { previousPuzzle = state; }, configure: values => { flipSettings = { ...flipSettings, ...values }; } }; })(); });";
       const result = await evaluate(`(async () => {
-        const fixture = document.createElement('main');
-        fixture.className = 'puzzle';
-        fixture.innerHTML = '<div class="puzzle__board cg-wrap"><cg-container><cg-board style="display:block;width:400px;height:400px"></cg-board></cg-container></div><div class="puzzle__moves"><move>e4</move><move>e5</move></div>';
+        const fixture = document.createElement("main");
+        fixture.className = "puzzle is2d";
+        fixture.innerHTML = '<div class="puzzle__board cg-wrap orientation-white" style="width:400px;height:400px"><cg-container><cg-board style="display:block;width:400px;height:400px"></cg-board></cg-container></div><div class="puzzle__moves"><move>e4</move><move>e5</move><move>Nf3</move></div>';
         document.body.prepend(fixture);
-        const board = fixture.querySelector('cg-board');
+        const board = fixture.querySelector("cg-board");
         const root = document.documentElement;
-        const key = 'data-lfs-zen-restore-pending';
-        let resolve;
-        const navigation = new Promise(done => resolve = done);
-        const location = { pathname: '/training/First', assign(path) { location.pathname = path; resolve(); } };
-        const chrome = { runtime: { getURL: path => '/' + path } };
+        const key = "data-lfs-zen-restore-pending";
+        const location = { pathname: "/training/First", assign(path) { location.pathname = path; } };
+        const chrome = { runtime: { getURL: path => "/" + path } };
         const mount = () => { ${playlist} };
+        const ResizeObserver = window.ResizeObserver;
+        const active = new Set();
+        let observed = 0;
+        window.ResizeObserver = class extends ResizeObserver {
+          observe(target, options) {
+            if (target.closest("[data-lfs-puzzle-intro]")) { active.add(this); observed++; }
+            return super.observe(target, options);
+          }
+          disconnect() { active.delete(this); return super.disconnect(); }
+        };
         try {
           mount();
-          playlistFixture.navigateToPlaylistPuzzle('AbC12');
-          await Promise.race([navigation, new Promise(done => setTimeout(done, 2000))]);
-          const outgoing = board.parentElement.getAnimations().some(a => a.playState === 'finished');
-          const attached = !!board.parentElement.querySelector(':scope > .lfs-self-play-turn-outline path');
-          board.parentElement.removeAttribute('data-lfs-rotating-puzzle');
-          board.parentElement.querySelector('.lfs-self-play-turn-outline')?.remove();
-          board.parentElement.getAnimations().forEach(a => a.cancel());
+          playlistFixture.seed({ fen: "4k3/8/8/8/8/8/8/R3K3", orientation: "black", turn: "white", dests: [], instant: true });
+          playlistFixture.navigateToPlaylistPuzzle("AbC12");
+          const immediate = location.pathname === "/training/AbC12" && board.parentElement.getAnimations().length === 0;
           mount();
-          root.setAttribute(key, '');
-          await playlistFixture.startPuzzleIntro('AbC12', board, fixture);
-          const waiting = root.hasAttribute('data-lfs-playlist-entering');
+          playlistFixture.configure({ boardFlipDurationMs: 900, boardFlipReplayPlyMs: 260 });
+          root.setAttribute(key, "");
+          await playlistFixture.startPuzzleIntro("AbC12", board, fixture);
+          const waiting = !fixture.querySelector("[data-lfs-puzzle-intro]");
           root.removeAttribute(key);
-          await playlistFixture.startPuzzleIntro('AbC12', board, fixture);
-          const overlay = fixture.querySelector('[data-lfs-puzzle-intro]');
-          const incoming = !!overlay?.hasAttribute('data-lfs-self-play-flipping');
-          if (overlay) await Promise.race([new Promise(done => overlay.addEventListener('lfs-self-play-flip-end', done)), new Promise(done => setTimeout(done, 2500))]);
-          return [location.pathname, outgoing, attached, waiting, incoming, !!overlay?.querySelector("cg-container > .lfs-self-play-turn-outline path"), !overlay?.isConnected, board.parentElement.style.opacity];
+          await playlistFixture.startPuzzleIntro("AbC12", board, fixture);
+          const overlay = fixture.querySelector("[data-lfs-puzzle-playing]");
+          const [incoming, outgoing] = [...overlay.querySelectorAll("cg-container")];
+          const [away] = outgoing.getAnimations();
+          const [back] = incoming.getAnimations();
+          const cut = back.effect.getTiming().delay;
+          const clocks = away.startTime === back.startTime && cut === away.effect.getTiming().duration;
+          const oldPosition = !!outgoing.querySelector("piece.white.rook") && outgoing.parentElement.classList.contains("orientation-black");
+          const outlines = [incoming, outgoing].every(face => face.querySelector(".lfs-self-play-turn-outline path"));
+          const bufferedMoves = incoming.getAnimations({ subtree: true }).filter(animation => animation.effect.target?.localName === "piece");
+          const replayReady = bufferedMoves.length === 3 &&
+            bufferedMoves.every(animation => Math.abs(animation.startTime - back.startTime - cut) < 1);
+          const frameAt = threshold => new Promise(resolve => {
+            function check() {
+              if (!overlay.isConnected || back.currentTime >= threshold) resolve();
+              else requestAnimationFrame(check);
+            }
+            requestAnimationFrame(check);
+          });
+          await frameAt(cut - 90);
+          const before = back.currentTime < cut && getComputedStyle(outgoing).opacity === "1";
+          const blockUntil = performance.now() + 180;
+          while (performance.now() < blockUntil) {}
+          await frameAt(cut + 60);
+          const after = before && getComputedStyle(incoming).opacity === "1" &&
+            getComputedStyle(outgoing).opacity === "0" && incoming.getBoundingClientRect().width > 20;
+          await new Promise(resolve => setTimeout(resolve, 1150));
+          const landed = !overlay.isConnected && board.parentElement.style.opacity === "" && active.size === 0;
+          for (let i = 0; i < 30; i++) {
+            const id = "C" + String(i).padStart(4, "0");
+            location.pathname = "/training/" + id;
+            await playlistFixture.startPuzzleIntro(id, board, fixture);
+            if (i % 2 === 0) document.dispatchEvent(new Event("keydown"));
+            else playlistFixture.stop();
+          }
+          return { immediate, waiting, clocks, oldPosition, outlines, replayReady, after, landed, observed, active: active.size,
+            overlays: fixture.querySelectorAll("[data-lfs-puzzle-intro]").length, animations: fixture.getAnimations({ subtree: true }).length, rendered: board.parentElement.style.opacity };
         } finally {
+          playlistFixture?.stop();
+          window.ResizeObserver = ResizeObserver;
           root.removeAttribute(key);
-          root.removeAttribute('data-lfs-playlist-entering');
           fixture.remove();
           delete window.playlistFixture;
         }
       })()`);
-      assert.deepEqual(result, ['/training/AbC12', true, true, true, true, true, true, '']);
+      assert.deepEqual(result, { immediate: true, waiting: true, clocks: true, oldPosition: true, outlines: true,
+        replayReady: true, after: true, landed: true, observed: 0, active: 0, overlays: 0, animations: 0, rendered: "" });
     });
 
     await t.test("Victory sequence and puzzle replay release the board", async () => {

@@ -7,15 +7,17 @@
     document.documentElement.setAttribute("data-lfs-zen-restore-pending", "");
     sessionStorage.removeItem(zenModeStorageKey);
   }
-  const flipTargetKey = "lfsPuzzlePlaylistFlipTarget";
-  const flipTarget = sessionStorage.getItem(flipTargetKey);
+  const flipTargetKey = "lfsPuzzlePlaylistFlipBuffer";
+  let savedFlip;
+  try { savedFlip = JSON.parse(sessionStorage.getItem(flipTargetKey)); }
+  catch { /* The transition can start from puzzle history instead. */ }
   sessionStorage.removeItem(flipTargetKey);
-  const incomingPlaylist = flipTarget && location.pathname === "/training/" + flipTarget;
-  const revealBoard = () => document.documentElement?.removeAttribute("data-lfs-playlist-entering");
-  if (incomingPlaylist) {
-    document.documentElement?.setAttribute("data-lfs-playlist-entering", "");
-    setTimeout(revealBoard, 3500);
-    window.addEventListener("pageshow", event => { if (event.persisted) revealBoard(); });
+  let puzzleBoardModule;
+  function loadPuzzleBoard() {
+    return puzzleBoardModule ??= import(chrome.runtime.getURL("dist/maia-board.js")).catch(error => {
+      puzzleBoardModule = null;
+      throw error;
+    });
   }
   const homePanelId = "lfs-puzzle-playlist-home";
   const puzzleToolbarId = "lfs-puzzle-playlist-toolbar";
@@ -290,26 +292,13 @@
     } else {
       sessionStorage.removeItem(zenModeStorageKey);
     }
-    const face = document.querySelector(".puzzle__board cg-board")?.closest?.("cg-container");
-    if (!face?.animate) {
-      location.assign(trainingPath(id));
-      return;
-    }
     stopIntro?.();
-    void leavePlaylistBoard(id, face);
-  }
-
-  async function leavePlaylistBoard(id, face, load = () => import(chrome.runtime.getURL("board-flip.mjs"))) {
-    let effect;
-    try {
-      const { animateBoardDeparture, canFlipBoard } = await load();
-      if (!canFlipBoard(face, flipSettings)) return location.assign(trainingPath(id));
-      effect = animateBoardDeparture(face, flipSettings);
-      window.addEventListener("pagehide", () => effect.cancel(), { once: true });
-      await effect.finished;
-      sessionStorage.setItem(flipTargetKey, id);
-    } catch {
-      effect?.cancel();
+    if (flipSettings.boardFlipEnabled && !flipSettings.disableAnimations) {
+      const state = readPuzzleBoard(document.querySelector(".puzzle__board cg-board")) ?? previousPuzzle;
+      if (state) {
+        try { sessionStorage.setItem(flipTargetKey, JSON.stringify({ id, state })); }
+        catch { /* A full storage area should not prevent navigation. */ }
+      }
     }
     location.assign(trainingPath(id));
   }
@@ -1726,11 +1715,47 @@
     savePlaylist({ ...playlist, items, activeQueue: activeIndex === null ? [] : activeQueue, activeIndex });
   }
 
-  let lastIntroId, stopIntro, previousPuzzle, waitingForSize;
+  let lastIntroId, stopIntro, previousPuzzle, waitingForSize, unmeasuredBoard;
+
+  function readPuzzleBoard(board) {
+    const wrap = board?.closest?.(".cg-wrap");
+    const preview = globalThis.LichessMovePreviewBoard;
+    if (!wrap || !preview) return;
+    const rect = board.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const black = wrap.classList.contains("orientation-black");
+    const roles = { pawn: "P", knight: "N", bishop: "B", rook: "R", queen: "Q", king: "K" };
+    const squares = Array.from({ length: 8 }, () => Array(8).fill(""));
+    const pieces = board.querySelectorAll(":scope > piece:not(.ghost):not(.fading)");
+    if (!pieces.length) return;
+    for (const piece of pieces) {
+      const role = Object.keys(roles).find(name => piece.classList.contains(name));
+      const color = piece.classList.contains("black") ? "b" : "w";
+      const key = piece.dataset.key ?? globalThis.LichessMoveAnimation?.getDestinationKey(piece);
+      let square = preview.parseSquare(key);
+      if (!square) {
+        const bounds = piece.getBoundingClientRect();
+        const row = Math.floor((bounds.top + bounds.height / 2 - rect.top) * 8 / rect.height);
+        const col = Math.floor((bounds.left + bounds.width / 2 - rect.left) * 8 / rect.width);
+        square = black ? { row: 7 - row, col: 7 - col } : { row, col };
+      }
+      const { row, col } = square;
+      if (!role || row < 0 || row > 7 || col < 0 || col > 7 || squares[row][col]) return;
+      squares[row][col] = color + roles[role];
+    }
+    const orientation = black ? "black" : "white";
+    return { fen: preview.getPlacement({ board: squares }), orientation, turn: wrap.dataset.lfsPuzzleTurn ?? orientation,
+      dests: [], color: null, instant: true };
+  }
+
   async function startPuzzleIntro(id, board, root) {
-    if (lastIntroId === id || !board.closest?.(".cg-wrap")) return;
+    if (lastIntroId === id || !board.closest?.(".cg-wrap") || !flipSettings.boardFlipEnabled || flipSettings.disableAnimations) return;
+    if (unmeasuredBoard === board && !board.offsetWidth) return;
     waitingForSize?.disconnect();
+    waitingForSize = null;
+    unmeasuredBoard = null;
     if (!board.offsetWidth) {
+      unmeasuredBoard = board;
       waitingForSize = new ResizeObserver(() => {
         if (board.offsetWidth) scheduleRender();
       });
@@ -1741,18 +1766,21 @@
     lastIntroId = id;
     delete board.closest(".cg-wrap").dataset.lfsPuzzleTurn;
     stopIntro?.();
-    const config = incomingPlaylist && flipTarget === id ? { ...flipSettings, incomingOnly: true } : flipSettings;
+    const config = flipSettings;
 
     const controller = new AbortController();
     const { signal } = controller;
-    stopIntro = () => controller.abort();
-    signal.addEventListener("abort", revealBoard, { once: true });
-    const stop = stopIntro;
+    const stop = stopIntro = () => {
+      if (stopIntro === stop) stopIntro = null;
+      controller.abort();
+    };
     document.addEventListener("keydown", stop, { capture: true, signal });
     document.addEventListener("pointerdown", stop, { capture: true, signal });
     document.addEventListener("visibilitychange", stop, { signal });
+    window.addEventListener("pagehide", stop, { signal });
+    window.addEventListener("resize", stop, { signal });
     try {
-      const { createBoard, puzzleHistory, animateBoardFlip, canFlipBoard } = await import(chrome.runtime.getURL("dist/maia-board.js"));
+      const { drawPuzzleFace, puzzleHistory, preparePuzzleReplay, animateBufferedBoardFlip, canFlipBoard } = await loadPuzzleBoard();
       if (signal.aborted || !canFlipBoard(board, config)) return stop();
       let data;
       try { data = JSON.parse(document.querySelector("#page-init-data")?.textContent || "{}").data; }
@@ -1779,41 +1807,63 @@
       const wrap = board.closest(".cg-wrap");
       const face = board.closest("cg-container");
       if (!wrap || !face || !board.offsetWidth) return stop();
-      if (!position) {
-        previousPuzzle = null;
-        const cancel = animateBoardFlip(face, config, () => face, stop);
-        revealBoard();
-        signal.addEventListener("abort", cancel, { once: true });
-        return;
-      }
+      const related = savedFlip?.id === id ? savedFlip.state : previousPuzzle;
+      savedFlip = null;
+      const state = position && { ...position, orientation: wrap.classList.contains("orientation-black") ? "black" : "white",
+        dests: [], color: null, instant: true };
+      const initial = state && config.boardFlipReplayMoves && config.boardFlipReplayPlyMs > 0
+        ? position.replay.at(-config.boardFlipReplayMoves) ?? position.replay[0] : state;
+      const live = readPuzzleBoard(board);
+      previousPuzzle = live ?? (state && { ...state, replay: undefined });
+
       const overlay = document.createElement("div");
-      overlay.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5";
       overlay.setAttribute("aria-hidden", "true");
       overlay.dataset.lfsPuzzleIntro = "";
-      wrap.dataset.lfsPuzzleTurn = position.turn;
+      overlay.inert = true;
+      if (position) wrap.dataset.lfsPuzzleTurn = position.turn;
       wrap.append(overlay);
       const oldOpacity = face.style.opacity;
-      let preview;
       signal.addEventListener("abort", () => {
         face.style.opacity = oldOpacity;
         overlay.remove();
-        preview?.destroy();
+        document.dispatchEvent(new Event("lfs-self-play-flip-end"));
       }, { once: true });
-      preview = createBoard(overlay);
-      const state = { ...position, orientation: wrap.classList.contains("orientation-black") ? "black" : "white",
-        dests: [], color: null, instant: true };
-      const syncOutline = ({ turn }) => {
-        const container = overlay.querySelector("cg-container");
-        container.style.color = "var(--lfs-" + turn + "-piece-color)";
-        document.dispatchEvent(new Event("lfs-self-play-turn-change"));
-      };
-      preview.update(previousPuzzle ?? { ...state, ...position.replay[0] }, syncOutline, config);
-      previousPuzzle = state;
-      overlay.addEventListener("lfs-self-play-flip-end", stop, { once: true });
+
+      function prepareFace(frame) {
+        const mount = document.createElement("div");
+        mount.className = "cg-wrap orientation-" + (frame?.orientation ?? (wrap.classList.contains("orientation-black") ? "black" : "white"));
+        const container = document.createElement("cg-container");
+        const snapshot = document.createElement("cg-board");
+        snapshot.dataset.lfsPuzzleBuffer = "";
+        if (frame) {
+          drawPuzzleFace(snapshot, frame);
+        } else {
+          for (const piece of board.querySelectorAll(":scope > piece:not(.ghost):not(.fading), :scope > square")) {
+            snapshot.append(piece.cloneNode(false));
+          }
+        }
+        container.append(snapshot);
+        mount.append(container);
+        overlay.append(mount);
+        container.dataset.lfsPuzzleTurn = frame?.turn ?? (wrap.classList.contains("orientation-black") ? "black" : "white");
+        return container;
+      }
+      const incoming = prepareFace(state && { ...state, ...initial });
+      const outgoing = prepareFace(related ?? (state && { ...state, ...(position.replay[0] ?? state) }) ?? live);
+      if (state) incoming.dataset.lfsPuzzleTurn = state.turn;
+      const replay = state ? preparePuzzleReplay(incoming.querySelector("cg-board"), state, config) : [];
+      document.dispatchEvent(new Event("lfs-self-play-turn-change"));
+      // Allow the browser to paint both buffered layers before starting the clock.
+      // Abort cancels the queued frame and releases every temporary board.
+      await new Promise(resolve => {
+        let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(resolve); });
+        signal.addEventListener("abort", () => { cancelAnimationFrame(frame); resolve(); }, { once: true });
+      });
+      if (signal.aborted || !face.isConnected || puzzleId() !== id) return stop();
       face.style.opacity = "0";
-      preview.update({ ...state, flip: true }, syncOutline, { ...config, selfPlayTurnOutline: true });
-      revealBoard();
-      if (!overlay.hasAttribute("data-lfs-self-play-flipping")) stop();
+      overlay.dataset.lfsPuzzlePlaying = "";
+      const cancel = animateBufferedBoardFlip(outgoing, incoming, config, stop, replay);
+      signal.addEventListener("abort", cancel, { once: true });
     } catch (error) {
       stop();
       if (error.name !== "AbortError" && error.name !== "TimeoutError") console.warn("Puzzle intro", error);
@@ -1971,7 +2021,11 @@
 
   function handleNativePuzzleContinue(event) {
     const control = event.target.closest(".puzzle__feedback.after .continue");
-    if (!control || playlist.activeIndex === null) return;
+    if (!control) return;
+    if (flipSettings.boardFlipEnabled && !flipSettings.disableAnimations) {
+      previousPuzzle = readPuzzleBoard(document.querySelector(".puzzle__board cg-board")) ?? previousPuzzle;
+    }
+    if (playlist.activeIndex === null) return;
     if (playlist.activeQueue[playlist.activeIndex] !== puzzleId()) return;
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -2000,6 +2054,11 @@
 
   function teardown() {
     stopIntro?.();
+    waitingForSize?.disconnect();
+    waitingForSize = null;
+    unmeasuredBoard = null;
+    previousPuzzle = savedFlip = null;
+    lastIntroId = null;
     deploymentHomeButton?.remove();
     deploymentHomeButton = null;
     localGameTiles?.remove();
@@ -2015,7 +2074,6 @@
 
   function render() {
     if (!pluginEnabled) {
-      revealBoard();
       teardown();
       return;
     }
@@ -2069,7 +2127,14 @@
       if (puzzle === observedPuzzle) return;
       puzzleObserver?.disconnect();
       observedPuzzle = puzzle;
-      puzzleObserver = new MutationObserver(scheduleRender);
+      puzzleObserver = new MutationObserver(records => {
+        if (records.some(record => {
+          const target = record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement;
+          if (target?.closest("[data-lfs-puzzle-intro]")) return false;
+          const changed = [...record.addedNodes, ...record.removedNodes];
+          return !changed.length || changed.some(node => !node.matches?.("[data-lfs-puzzle-intro]"));
+        })) scheduleRender();
+      });
       puzzleObserver.observe(puzzle, {
         attributes: true,
         attributeFilter: ["class", "href"],
@@ -2085,6 +2150,9 @@
     if (observedPuzzle?.isConnected) return;
     puzzleObserver?.disconnect();
     observedPuzzle = null;
+    waitingForSize?.disconnect();
+    waitingForSize = null;
+    unmeasuredBoard = null;
   }
 
   function scheduleRender() {
@@ -2107,6 +2175,9 @@
     flipSettings = settings.normalize(Object.fromEntries(flipKeys.filter(key => key in stored).map(key => [key, stored[key]])));
     hideUserGames = stored.hideUserGames === true;
     pluginEnabled = stored.enabled !== false;
+    if (pluginEnabled && flipSettings.boardFlipEnabled && !flipSettings.disableAnimations && /^\/training(?:\/|$)/.test(location.pathname)) {
+      void loadPuzzleBoard().catch(() => {});
+    }
     pieceSettings = normalizePieceSettings(stored);
     ratingMaxPosition = settings.normalize({ [ratingMaxPositionSetting]: stored[ratingMaxPositionSetting] })[ratingMaxPositionSetting];
     showRatingInterval = normalizeRatingIntervalSetting(stored);
@@ -2129,6 +2200,7 @@
       const next = { ...flipSettings };
       for (const key of flipKeys) if (changes[key]) next[key] = changes[key].newValue ?? settings.defaults[key];
       flipSettings = settings.normalize(next);
+      if (!flipSettings.boardFlipEnabled || flipSettings.disableAnimations) stopIntro?.();
     }
     if (Object.hasOwn(changes, "hideUserGames")) {
       hideUserGames = changes.hideUserGames.newValue === true;
@@ -2165,12 +2237,13 @@
     const selector = atHome ? "main.lobby, .lobby__side, .lobby__app, .lobby__app__content.lpools" : ".puzzle";
     const relevant = records.some(record => {
       const target = record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement;
+      if (onPuzzlePage && target?.closest?.("[data-lfs-puzzle-intro]")) return false;
       // Lichess swaps the feedback element itself (fail -> good -> after) on a
       // refutation/answer. Watching only ".puzzle" misses that transition, so
       // the rating slider never appears when a puzzle is solved after a wrong move.
       if (target?.closest?.(".puzzle__feedback, .puzzle__session, .puzzle__side__metas, .puzzle__moves")) return true;
       if (onPuzzlePage && record.type === "childList" && [...record.addedNodes].some(node =>
-        node.matches?.("cg-board") || node.querySelector?.("cg-board"))) return true;
+        !node.matches?.("[data-lfs-puzzle-intro]") && (node.matches?.("cg-board") || node.querySelector?.("cg-board")))) return true;
       if (atHome && target?.matches(selector)) return true;
       if (!atHome && target?.matches(".puzzle__feedback")) return true;
       return [...record.addedNodes, ...record.removedNodes].some(node => node.nodeType === Node.ELEMENT_NODE

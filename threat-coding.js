@@ -10,7 +10,7 @@
   const pieceTypeNames = ["pawn", "knight", "bishop", "rook", "queen", "king"];
   const pieceCodes = { pawn: "P", knight: "N", bishop: "B", rook: "R", queen: "Q", king: "K" };
   const pieceValues = { P: 1, N: 3, B: 3, R: 5, Q: 9, K: 100 };
-  const boardSelector = "body[data-board] .cg-wrap cg-board, .mini-game cg-board, cg-board#lfs-pv-preview, cg-board#lfs-move-preview";
+  const boardSelector = ":is(body[data-board] .cg-wrap, .mini-game) cg-board:not([data-lfs-puzzle-buffer]), cg-board#lfs-pv-preview, cg-board#lfs-move-preview";
   const selectedSquareSelector = "body[data-board] .cg-wrap cg-board > square.selected, .mini-game cg-board > square.selected, cg-board#lfs-move-preview > square.selected";
   // Standard blend functions operate on encoded sRGB channels in [0, 1].
   const rgbBlendModes = Object.freeze({

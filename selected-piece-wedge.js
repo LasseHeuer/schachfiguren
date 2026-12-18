@@ -1,6 +1,6 @@
 (globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
-  const boardSelector = ".cg-wrap cg-board, .mini-game cg-board";
+  const boardSelector = ":is(.cg-wrap, .mini-game) cg-board:not([data-lfs-puzzle-buffer])";
   const svgNamespace = "http://www.w3.org/2000/svg";
   const roundPieceSets = new Set(["system_rund", "system_rund_2", "system_rund_3", "system_rund_4"]);
   const pieceTypes = ["pawn", "knight", "bishop", "rook", "queen", "king"];
@@ -4980,8 +4980,11 @@
     for (const mutation of mutations) {
       for (const node of [...mutation.addedNodes, ...mutation.removedNodes]) {
         if (node.nodeType !== Node.ELEMENT_NODE) continue;
-        if (node.matches(boardSelector)) addBoard(node);
-        for (const board of node.querySelectorAll(boardSelector)) addBoard(board);
+        // Detached containers have lost the .cg-wrap ancestor from boardSelector.
+        if (observedBoards.has(node) || node.matches(boardSelector)) addBoard(node);
+        for (const board of node.querySelectorAll("cg-board")) {
+          if (observedBoards.has(board) || board.matches(boardSelector)) addBoard(board);
+        }
       }
     }
     return boards;

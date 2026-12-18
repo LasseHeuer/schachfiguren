@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import "./colors.js";
 import "./settings.js";
-import { boardFlipFrames, animateBoardFlip, rewindSettings, replayDistance, replaySchedule, replayTiming } from "./board-flip.mjs";
+import { boardFlipFrames, animateBoardFlip, animateBufferedBoardFlip, rewindSettings, replayDistance, replaySchedule, replayTiming } from "./board-flip.mjs";
 
 const { defaults, normalize } = globalThis.LichessSettings;
 
@@ -202,18 +202,21 @@ test("rewind changes only the base time and keeps the same sequence limit", () =
   assert.equal(replayTiming(rewindSettings({ ...settings, boardFlipRewindPlyMs: 0 }), 2).duration, 0);
 });
 
-test("playlist arrival starts edge-on without another outgoing rotation", () => {
-  const effects = [];
-  const face = { offsetWidth: 400, animate(frames, options) {
-    const effect = { frames, options, cancel() {} };
-    effects.push(effect);
-    return effect;
-  } };
+test("buffered flip schedules both faces at once and switches on the same timeline", t => {
+  const first = { animate(frames, options) { return this.effect = { frames, options, cancel() {} }; } };
+  const second = { ...first, offsetWidth: 400, style: { opacity: "" } };
+  globalThis.document = { timeline: { currentTime: 123 } };
+  t.after(() => { delete globalThis.document; });
   let finished = false;
-  animateBoardFlip(face, { ...defaults, incomingOnly: true }, () => face, () => { finished = true; });
-  assert.equal(effects.length, 1);
-  assert.match(effects[0].frames[0].transform, /rotateY\(-90deg\)/);
-  assert.ok(effects[0].options.duration > 0);
-  effects[0].onfinish();
+  animateBufferedBoardFlip(first, second, defaults, () => { finished = true; });
+  assert.equal(first.effect.startTime, 123);
+  assert.equal(second.effect.startTime, 123);
+  assert.equal(second.effect.options.delay, first.effect.options.duration);
+  assert.equal(first.effect.frames.at(-1).opacity, 0);
+  assert.match(second.effect.frames[0].transform, /rotateY\(-89\.5deg\)/);
+  assert.equal(second.style.opacity, "0");
+  assert.equal(first.effect.onfinish, undefined);
+  second.effect.onfinish();
   assert.ok(finished);
+  assert.equal(second.style.opacity, "");
 });

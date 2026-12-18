@@ -1,5 +1,6 @@
 import { Chessground } from "chessground";
 import { memo } from "chessground/util";
+import { disconnectChessgroundResize } from "./chessground-resize.mjs";
 import { endgameShapes } from "./maia-endgame-glyphs.mjs";
 import { animateBoardFlip, canFlipBoard, replayDistance, replaySchedule } from "./board-flip.mjs";
 
@@ -266,9 +267,10 @@ export function createBoard(element, onMove, onSelect) {
     destroy() {
       pendingUpdate = null;
       cancelFlip();
+      disconnectChessgroundResize(element);
       board.destroy();
     },
   };
 }
-export { animateBoardFlip, canFlipBoard };
-export { puzzleHistory } from "./puzzle-history.mjs";
+export { animateBoardFlip, animateBufferedBoardFlip, canFlipBoard } from "./board-flip.mjs";
+export { puzzleHistory, preparePuzzleReplay, drawPuzzleFace } from "./puzzle-history.mjs";
