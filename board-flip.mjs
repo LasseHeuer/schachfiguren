@@ -159,7 +159,7 @@ export function animateBufferedBoardFlip(first, second, settings, finish, replay
   return cancel;
 }
 
-export function animateBoardFlip(face, settings, swap, finish, colors = null, fade = false) {
+export function animateBoardFlip(face, settings, swap, finish, colors = null, fade = false, entering = false) {
   const { outgoing, incoming } = rotationFrames(settings, face.offsetWidth);
   const effects = [];
   const highlighted = [];
@@ -216,7 +216,7 @@ export function animateBoardFlip(face, settings, swap, finish, colors = null, fa
     effects.splice(0).forEach(effect => effect.cancel());
     highlighted.splice(0).forEach(piece => piece.removeAttribute("data-lfs-finale"));
   }
-  let animation = fade
+  let animation = entering ? null : fade
     ? face.animate([{ opacity: 1 }, { opacity: 0 }], { delay, duration: settings.boardFlipEndFadeMs ?? 700, easing: "ease-in-out", fill: "both" })
     : rotate(face, outgoing, "forwards");
   let finished = false;
@@ -231,23 +231,24 @@ export function animateBoardFlip(face, settings, swap, finish, colors = null, fa
     finish();
   }
   function openFace() {
-    const previous = animation;
     try {
-      // Chessground may replace the face when the orientation changes.
+      // With unchanged orientation Chessground reuses the outgoing face.
+      // Release its edge-on transform before measuring the incoming layout.
+      animation?.cancel();
+      animation = null;
       clearEffects();
       const next = swap(incoming.duration);
       // The replacement container can be painted before its animation clock
       // starts. Apply the edge-on first frame immediately to avoid a full-size flash.
       animation = rotate(next, incoming, "both");
-      previous?.cancel();
       animation.onfinish = cancel;
     } catch (error) {
-      previous?.cancel();
       cancel();
       throw error;
     }
   }
-  animation.onfinish = openFace;
+  if (entering) openFace();
+  else animation.onfinish = openFace;
   return cancel;
 }
 

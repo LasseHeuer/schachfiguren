@@ -1898,15 +1898,17 @@
   function addSelfPlayGame(state) {
     if (selfPlayGameCount(state) >= state.settings.maxGames) return null;
     const id = state.games.length + 1;
-    const counts = { standard: 0, chess960: 0, deploymentchess: 0 };
-    for (const game2 of state.games) {
-      if (!game2.finished) counts[game2.variant ?? "standard"] += 1;
-    }
-    const variants = ["standard", "chess960", "deploymentchess"];
-    const variant = variants.map((_, index) => variants[(index + id - 1) % variants.length]).reduce((first, next) => counts[next] < counts[first] ? next : first);
-    const fen = variant === "chess960" ? createChess960Fen(Math.floor(Math.random() * 960)).fen : variant === "deploymentchess" ? DEPLOYMENT_START_FEN : void 0;
-    state.games.push({ id, variant, ...fen && { fen }, turns: 0, lastStep: -1, nodes: [createNode(null, null)] });
+    state.games.push({ id, awaitingVariant: true, turns: 0, lastStep: -1, nodes: [createNode(null, null)] });
     return id;
+  }
+  function selectSelfPlayVariant(state, gameId, variant) {
+    const game2 = state.games[gameId - 1];
+    if (!game2?.awaitingVariant || game2.finished || game2.turns || game2.nodes.length !== 1 || state.active?.gameId !== gameId || state.active.nodeId !== 0 || !["standard", "chess960", "deploymentchess"].includes(variant)) return null;
+    if (variant === "chess960") game2.fen = createChess960Fen(Math.floor(Math.random() * 960)).fen;
+    if (variant === "deploymentchess") game2.fen = DEPLOYMENT_START_FEN;
+    game2.variant = variant;
+    delete game2.awaitingVariant;
+    return state.active;
   }
   function refillSelfPlay(state) {
     const { newGameEvery, maxGames } = state.settings;
@@ -2001,6 +2003,7 @@
     return state.active;
   }
   function selfPlayLine(game2, nodeId) {
+    if (game2?.awaitingVariant) throw new Error("Bitte zuerst eine Schachvariante ausw\xE4hlen.");
     if (!game2?.nodes[nodeId]) throw new Error("Diese Self-Play-Stellung gibt es nicht mehr.");
     const path = [];
     for (let id = nodeId; id !== 0; id = game2.nodes[id].parent) path.push(id);
@@ -2565,13 +2568,23 @@
     renderBoard();
   }
   var reserveNames = { king: "K\xF6nig", queen: "Dame", rook: "Turm", bishop: "L\xE4ufer", knight: "Springer", pawn: "Bauer" };
+  function deploymentReserve(position, playableTurn = false) {
+    if (game.variant !== "deploymentchess") return null;
+    return Object.fromEntries(["white", "black"].map((color) => [color, DEPLOYMENT_ROLES.map((role) => ({
+      role,
+      label: reserveNames[role],
+      count: position.pockets[color][role],
+      enabled: playableTurn && !game.pendingChoice && color === position.turn && position.dropTargets(role).nonEmpty(),
+      selected: playableTurn && color === position.turn && game.dropRole === role
+    }))]));
+  }
   function selectReserveRole(role) {
     if (savingSelfPlay || game.pendingChoice || !canRemoveSelfPlayPosition() || !DEPLOYMENT_ROLES.includes(role) || game.position.dropTargets(role).isEmpty()) return;
     game.dropRole = game.dropRole === role && role !== "king" ? null : role;
     game.selectedFrom = null;
     renderBoard();
   }
-  function renderBoard({ flip = false, committedMove, finishedTransition = false } = {}) {
+  function renderBoard({ flip = false, entering = false, committedMove, finishedTransition = false } = {}) {
     if (!game) return;
     const snapshot = game.history[game.view];
     const source = game.analysis ?? snapshot?.position ?? game.position;
@@ -2580,13 +2593,7 @@
     if (committedMove) position.play(committedMove);
     const lastMove = committedMove ? { from: committedMove.from, to: boardMoveDestination(source, committedMove, game.variant) } : game.analysis ? null : snapshot ? snapshot.lastMove : game.lastMove;
     const playableTurn = selfPlay ? !savingSelfPlay && canRemoveSelfPlayPosition() : canPlayBotPosition(position);
-    const reserve = game.variant === "deploymentchess" ? Object.fromEntries(["white", "black"].map((color) => [color, DEPLOYMENT_ROLES.map((role) => ({
-      role,
-      label: reserveNames[role],
-      count: position.pockets[color][role],
-      enabled: playableTurn && !game.pendingChoice && color === position.turn && position.dropTargets(role).nonEmpty(),
-      selected: color === position.turn && game.dropRole === role
-    }))])) : null;
+    const reserve = deploymentReserve(position, playableTurn);
     const dropTargets = playableTurn && game.dropRole ? [...position.dropTargets(game.dropRole)] : [];
     const endgame = game.ended && game.view === null && !game.analysis ? { reason: game.endReason, winner: game.winner ?? "draw" } : null;
     if (document.documentElement.classList.contains("maia-native-board")) {
@@ -2602,11 +2609,13 @@
       window.parent.postMessage({
         type: "lfs-maia-board-state",
         flip,
+        entering,
         finishedTransition,
         fen: positionToFen(position).replace(/\[.*\]/, ""),
         replay: selfPlay && flip ? game.history.slice(-11, -1).map((entry) => ({
           fen: positionToFen(entry.position).replace(/\[.*\]/, ""),
           lastMove: entry.lastMove && [entry.lastMove.from, entry.lastMove.to].filter(Number.isInteger).map(squareName),
+          reserve: deploymentReserve(entry.position),
           check: entry.position.isCheck(),
           turn: entry.position.turn
         })) : void 0,
@@ -2706,6 +2715,12 @@
       }
     }
     ui.board.replaceChildren(fragment);
+    if (entering && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      ui.board.animate(
+        [{ transform: "perspective(1200px) rotateY(-90deg)" }, { transform: "none" }],
+        { duration: 360, easing: "ease-out" }
+      );
+    }
     ui.board.setAttribute("aria-label", `Schachbrett, ${orientation === "white" ? "Wei\xDFe" : "Schwarze"} Ansicht`);
   }
   function renderMoves() {
@@ -2827,14 +2842,17 @@
     renderBoard();
     publishTable();
   }
-  function showSelfPlayPosition({ gameId, nodeId }, flip = false, finishedTransition = false) {
+  var variantPicker = document.querySelector("#self-play-variants");
+  function showSelfPlayPosition({ gameId, nodeId }, flip = false, finishedTransition = false, entering = false) {
     clearInterval(selfPlayTaskTimer);
     selfPlayTaskTimer = void 0;
     finishingSelfPlayTask = false;
     document.querySelector(".maia-task-board").hidden = true;
     document.querySelector("#self-play-task-card").hidden = true;
     document.querySelector(".maia-board-layout").hidden = false;
-    notifyParent("task-state", { active: false });
+    if (!entering || !document.documentElement.classList.contains("maia-native-board")) {
+      notifyParent("task-state", { active: false });
+    }
     clearPendingMoveChoice();
     const tree = selfPlayState.games[gameId - 1];
     const line = selfPlayLine(tree, nodeId);
@@ -2851,7 +2869,7 @@
     };
     renderSelfPlayStatus();
     renderMoves();
-    renderBoard({ flip, finishedTransition });
+    renderBoard({ flip, finishedTransition, entering });
     publishTable();
   }
   function formatSelfPlayTaskTime(milliseconds) {
@@ -2958,6 +2976,18 @@
     updateTimer();
   }
   function showSelfPlayActive(active, flip = false, finishedTransition = false) {
+    variantPicker.hidden = true;
+    if (selfPlayState.games[active?.gameId - 1]?.awaitingVariant) {
+      clearInterval(selfPlayTaskTimer);
+      game = null;
+      document.querySelector(".maia-board-layout").hidden = true;
+      document.querySelector(".maia-task-board").hidden = true;
+      document.querySelector("#self-play-task-card").hidden = true;
+      variantPicker.hidden = false;
+      variantPicker.querySelector("output").textContent = "";
+      notifyParent("task-state", { active: true, flip, finishedTransition });
+      return;
+    }
     if (active?.taskId) showSelfPlayTask(active, flip || !!game, finishedTransition);
     else if (active) showSelfPlayPosition(active, flip, finishedTransition);
   }
@@ -3140,7 +3170,25 @@
       closeAfterSelfPlaySave = false;
     }
   }
+  async function chooseVariant(event) {
+    const button = event.target.closest("button[data-variant]");
+    if (!button || variantPicker.inert || variantPicker.hidden) return;
+    const { gameId } = selfPlayState.active;
+    variantPicker.inert = true;
+    try {
+      await updateSelfPlay((state) => selectSelfPlayVariant(state, gameId, button.dataset.variant));
+      if (selfPlayState.active?.gameId === gameId && !selfPlayState.games[gameId - 1].awaitingVariant) {
+        variantPicker.hidden = true;
+        showSelfPlayPosition(selfPlayState.active, true, false, true);
+      } else showSelfPlayActive(selfPlayState.active);
+    } catch (error) {
+      variantPicker.querySelector("output").textContent = error.message;
+    } finally {
+      variantPicker.inert = false;
+    }
+  }
   function initializeSelfPlay() {
+    variantPicker.addEventListener("click", chooseVariant);
     const setup = document.querySelector("#self-play-setup");
     const form = document.querySelector("#self-play-form");
     const controls = document.querySelector("#self-play-settings");

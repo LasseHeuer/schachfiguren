@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addSelfPlayTask, chooseSelfPlayTurn, editSelfPlayTask, finishSelfPlayTask, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, resignSelfPlayGame, selfPlayContinuations, selfPlayGameCount, selfPlayLine, selfPlaySettings, startSelfPlay as startMixedSelfPlay } from "./self-play.mjs";
+import { selectSelfPlayVariant, addSelfPlayTask, chooseSelfPlayTurn, editSelfPlayTask, finishSelfPlayTask, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, resignSelfPlayGame, selfPlayContinuations, selfPlayGameCount, selfPlayLine, selfPlaySettings, startSelfPlay as startMixedSelfPlay } from "./self-play.mjs";
 
 // These scheduler fixtures replay historical standard-chess collections.
 function startSelfPlay(state, settings, now, resume) {
@@ -8,7 +8,7 @@ function startSelfPlay(state, settings, now, resume) {
   const active = startMixedSelfPlay(state, settings, now, resume);
   if (fresh) {
     for (const game of state.games) {
-      delete game.variant;
+      delete game.awaitingVariant;
       delete game.fen;
     }
   }
@@ -336,23 +336,47 @@ test("retirement replaces one game and leaves the archived tree intact", () => {
   assert.equal(oldGame.finished, true);
   assert.equal(selfPlayGameCount(state), 2);
   assert.equal(state.games.length, 3);
-  assert.equal(state.games[2].variant, "deploymentchess");
+  assert.equal(state.games[2].awaitingVariant, true);
   assert.equal(selfPlayLine(oldGame, 4).winner, "black");
   state.active = { gameId: 3, nodeId: 0 };
+  selectSelfPlayVariant(state, 3, "deploymentchess");
   play(state, "K@e1");
   const saved = loadSelfPlay(JSON.parse(JSON.stringify(state)));
   assert.equal(selfPlayLine(saved.games[2], 1).history.at(-1).position.board.kingOf("white"), 4);
   assert.equal(saved.games.length, 3);
 });
 
-test("a fresh pool starts with equal variant counts when the size is divisible by three", () => {
+test("deployment replay retains both reserves and target squares at every ply", () => {
   const state = loadSelfPlay();
-  startMixedSelfPlay(state, { poolSize: 9 }, 1000);
-  for (const variant of ["standard", "chess960", "deploymentchess"]) {
-    assert.equal(state.games.filter(game => game.variant === variant).length, 3);
+  startMixedSelfPlay(state, { poolSize: 2 }, 1000);
+  selectSelfPlayVariant(state, 1, "deploymentchess");
+  for (const [nodeId, move] of ["K@e1", "K@e8", "P@d2"].entries()) {
+    state.active = { gameId: 1, nodeId };
+    play(state, move);
   }
-  const chess960 = state.games.find(game => game.variant === "chess960");
-  assert.equal(selfPlayLine(chess960, 0).history[0].position.board.occupied.size(), 32);
+  const { history } = selfPlayLine(state.games[0], 3);
+  assert.deepEqual(history.map(({ position: { pockets }, lastMove }) => [
+    pockets.white.king, pockets.black.king, pockets.white.pawn, lastMove?.to
+  ]), [[1, 1, 8, undefined], [0, 1, 8, 4], [0, 0, 8, 60], [0, 0, 7, 11]]);
+});
+
+test("each new slot waits for an explicit, persistent choice on its first turn", () => {
+  const state = loadSelfPlay();
+  startMixedSelfPlay(state, { poolSize: 4 }, 1000);
+  assert.ok(state.games.every(game => game.awaitingVariant && !game.variant));
+  assert.equal(selectSelfPlayVariant(state, 2, "standard"), null);
+  assert.equal(selectSelfPlayVariant(state, 1, "unknown"), null);
+  assert.throws(() => play(state, "e2e4"), /Schachvariante/);
+  for (const [index, variant] of ["standard", "chess960", "deploymentchess", "chess960"].entries()) {
+    const id = index + 1;
+    state.active = { gameId: id, nodeId: 0 };
+    assert.deepEqual(selectSelfPlayVariant(state, id, variant), state.active);
+    assert.equal(selectSelfPlayVariant(state, id, "standard"), null);
+    const game = loadSelfPlay(structuredClone(state)).games[index];
+    assert.equal(game.variant, variant);
+    assert.equal(game.fen, state.games[index].fen);
+    assert.equal(selfPlayLine(game, 0).history[0].position.board.occupied.size(), variant === "deploymentchess" ? 0 : 32);
+  }
 });
 
 test("unplayable but unfinished games still occupy a slot at the limit", () => {

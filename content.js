@@ -721,6 +721,14 @@
     scheduleZenClockUpdate();
   }
 
+  // At the swap the new face is still flat. Later frames have projected bounds.
+  document.addEventListener("lfs-self-play-reserve-layout", event => {
+    centerZenBoard(event.target);
+    syncZenSideElements(event.target);
+  });
+
+  document.addEventListener("lfs-self-play-board-shown", syncBoardLayout);
+
   document.addEventListener("lfs-self-play-flip-end", () => {
     syncBoardLayout();
     scheduleZenClockUpdate();
@@ -859,13 +867,13 @@
     zenCenterFrame = requestAnimationFrame(centerZenBoard);
   }
 
-  function centerZenBoard() {
+  function centerZenBoard(flatBoard) {
     if (!zenBoard || !document.documentElement.hasAttribute("data-lfs-zen-mode")) return;
     if (restorePlaylistZenMode && !zenRestorePageLoaded) return;
     const board = zenBoard.querySelector("cg-board");
-    if (!board || isFlippingBoard(board)) return;
+    if (!board || (board !== flatBoard && isFlippingBoard(board))) return;
     syncBoardAnchoredElements();
-    syncZenSideElements();
+    syncZenSideElements(flatBoard);
     const boardRect = board.getBoundingClientRect();
     if (!boardRect.width || !boardRect.height) return;
     const offsetX = parseFloat(zenBoard.style.getPropertyValue("--lfs-zen-offset-x")) || 0;
@@ -1453,10 +1461,10 @@
     zenSideFrame = requestAnimationFrame(syncZenSideElements);
   }
 
-  function syncZenSideElements() {
+  function syncZenSideElements(flatBoard) {
     if (!settings.enabled || !zenBoard || !document.documentElement.hasAttribute("data-lfs-zen-mode")) return;
     const board = zenBoard.querySelector("cg-board");
-    if (!board || isFlippingBoard(board)) return;
+    if (!board || (board !== flatBoard && isFlippingBoard(board))) return;
     const root = zenBoard.closest(".round__app, .analyse__board, .analyse, .bot-game, .puzzle, .study__main, .study, main") ?? zenBoard.parentElement;
     if (!root) return;
 

@@ -98,17 +98,20 @@ export function editSelfPlayTask(state, { taskId, startedAt }, text, durationMs,
 function addSelfPlayGame(state) {
   if (selfPlayGameCount(state) >= state.settings.maxGames) return null;
   const id = state.games.length + 1;
-  const counts = { standard: 0, chess960: 0, deploymentchess: 0 };
-  for (const game of state.games) {
-    if (!game.finished) counts[game.variant ?? "standard"] += 1;
-  }
-  const variants = ["standard", "chess960", "deploymentchess"];
-  const variant = variants.map((_, index) => variants[(index + id - 1) % variants.length])
-    .reduce((first, next) => counts[next] < counts[first] ? next : first);
-  const fen = variant === "chess960" ? createChess960Fen(Math.floor(Math.random() * 960)).fen :
-    variant === "deploymentchess" ? DEPLOYMENT_START_FEN : undefined;
-  state.games.push({ id, variant, ...(fen && { fen }), turns: 0, lastStep: -1, nodes: [createNode(null, null)] });
+  state.games.push({ id, awaitingVariant: true, turns: 0, lastStep: -1, nodes: [createNode(null, null)] });
   return id;
+}
+
+export function selectSelfPlayVariant(state, gameId, variant) {
+  const game = state.games[gameId - 1];
+  if (!game?.awaitingVariant || game.finished || game.turns || game.nodes.length !== 1 ||
+      state.active?.gameId !== gameId || state.active.nodeId !== 0 ||
+      !["standard", "chess960", "deploymentchess"].includes(variant)) return null;
+  if (variant === "chess960") game.fen = createChess960Fen(Math.floor(Math.random() * 960)).fen;
+  if (variant === "deploymentchess") game.fen = DEPLOYMENT_START_FEN;
+  game.variant = variant;
+  delete game.awaitingVariant;
+  return state.active;
 }
 
 function refillSelfPlay(state) {
@@ -215,6 +218,7 @@ export function startSelfPlay(state, settings, now, resume = false) {
 }
 
 export function selfPlayLine(game, nodeId) {
+  if (game?.awaitingVariant) throw new Error("Bitte zuerst eine Schachvariante ausw\u00e4hlen.");
   if (!game?.nodes[nodeId]) throw new Error("Diese Self-Play-Stellung gibt es nicht mehr.");
   const path = [];
   for (let id = nodeId; id !== 0; id = game.nodes[id].parent) path.push(id);

@@ -1,4 +1,5 @@
 import { Chessground } from "chessground";
+import { updateBounds, renderResized } from "chessground/render";
 import { memo } from "chessground/util";
 import { disconnectChessgroundResize } from "./chessground-resize.mjs";
 import { endgameShapes } from "./maia-endgame-glyphs.mjs";
@@ -34,6 +35,10 @@ export function createBoard(element, onMove, onSelect) {
 
   function cancelFlip() {
     stopFlip?.();
+  }
+
+  function syncLastMove() {
+    board.state.dom.elements.board.dispatchEvent(new Event("lfs-last-move-sync", { bubbles: true }));
   }
 
   function finishFlip() {
@@ -106,6 +111,25 @@ export function createBoard(element, onMove, onSelect) {
         return;
       }
       cancelFlip();
+      if (state.entering) {
+        // The picker hid the entire stack. ResizeObserver has not run yet,
+        // so the container can still be zero pixels wide or sized for a
+        // different variant. Lay out the new face before computing perspective.
+        apply(state, onPosition);
+        updateBounds(board.state);
+        element.dispatchEvent(new Event("lfs-self-play-board-shown", { bubbles: true }));
+        updateBounds(board.state);
+        renderResized(board.state);
+        board.state.dom.redrawNow();
+        syncLastMove();
+        const face = board.state.dom.elements.container;
+        if (!face.offsetWidth || !canFlipBoard(face, settings)) return;
+        stack.inert = true;
+        element.setAttribute("data-lfs-self-play-flipping", "");
+        useFlatBounds();
+        stopFlip = animateBoardFlip(face, settings, () => face, finishFlip, null, false, true);
+        return;
+      }
       if (!state.flip || !canFlipBoard(element, settings)) {
         apply(state, onPosition);
         return;
@@ -121,16 +145,28 @@ export function createBoard(element, onMove, onSelect) {
       const history = settings.boardFlipReplayMoves && state.replay?.slice(-settings.boardFlipReplayMoves);
       let replayFrame, replaying = false, landed = false;
       const tracks = new Map();
+      const drops = new Map();
+      const replayReserve = history?.[0]?.reserve;
+      const showingReserve = replayReserve && Object.values(replayReserve).some(side => side.some(piece => piece.count));
+      function removeDrop(key) {
+        const drop = drops.get(key);
+        if (!drop) return;
+        drop.icon.remove();
+        drop.hide?.cancel();
+        drops.delete(key);
+      }
       let approach;
       function completeReplay() {
-        element.removeAttribute("data-lfs-replaying");
         approach?.effect.cancel();
         for (const track of tracks.values()) track.effect?.cancel();
         tracks.clear();
+        for (const key of drops.keys()) removeDrop(key);
         cancelAnimationFrame(replayFrame);
         replaying = false;
-        apply(state);
+        apply(state, showingReserve ? onPosition : undefined);
         board.state.dom.redrawNow();
+        element.removeAttribute("data-lfs-replaying");
+        syncLastMove();
         if (landed) finishFlip();
       }
       function replay() {
@@ -182,6 +218,55 @@ export function createBoard(element, onMove, onSelect) {
           approach = { vector, move, contact };
           animatePiece(piece, approach, 100);
         }
+        // The reserve stays still while the destination rotates. Follow the
+        // projected square in viewport coordinates with the same cubic easing.
+        function beginDrop(key, next, move, elapsed) {
+          const placed = board.state.pieces.get(key);
+          if (!placed) return;
+          const { color, role } = placed;
+          const button = stack.querySelector('[data-reserve-color="' + color + '"][data-reserve-role="' + role + '"]');
+          const item = next.reserve?.[color]?.find(piece => piece.role === role);
+          if (!button || !item) return;
+          const source = button.firstElementChild;
+          const rect = source.getBoundingClientRect();
+          button.classList.toggle("empty", !item.count);
+          button.lastChild.textContent = String(item.count);
+          button.title = item.label + " \u00d7 " + item.count;
+          button.setAttribute("aria-label", button.title);
+          if (!rect.width || elapsed >= move.end) return;
+          const icon = source.cloneNode(false);
+          icon.className = "lfs-replay-drop";
+          icon.setAttribute("aria-hidden", "true");
+          icon.style.backgroundColor = getComputedStyle(source).backgroundColor;
+          document.body.append(icon);
+          drops.set(key, { icon, rect, move });
+        }
+        function paintDrops(elapsed) {
+          for (const [key, drop] of drops) {
+            const { icon, rect, move } = drop;
+            if (elapsed >= move.end) {
+              removeDrop(key);
+              continue;
+            }
+            const piece = Array.from(dom.elements.board.children).find(el => el.cgKey === key && el.cgPiece && !el.cgFading);
+            if (!piece) {
+              removeDrop(key);
+              continue;
+            }
+            if (piece !== drop.piece) {
+              drop.hide?.cancel();
+              drop.piece = piece;
+              drop.hide = piece.animate({ opacity: [0, 0] }, { duration: 1, fill: "both" });
+            }
+            const target = piece.getBoundingClientRect();
+            const t = (elapsed - move.start) / (move.end - move.start);
+            const progress = t < .5 ? 4 * t ** 3 : 1 - 4 * (1 - t) ** 3;
+            const mix = (a, b) => a + (b - a) * progress;
+            const x = mix(rect.left, target.left), y = mix(rect.top, target.top);
+            icon.style.transform = "translate(" + x + "px," + y + "px) scale(" +
+              mix(rect.width, target.width) / 100 + "," + mix(rect.height, target.height) / 100 + ")";
+          }
+        }
         let start, index = 0;
         function tick(now) {
           start ??= now;
@@ -204,13 +289,16 @@ export function createBoard(element, onMove, onSelect) {
             index++;
             changed = true;
             animation.current = playback;
-            board.set({ fen: next.fen, turnColor: next.turn, check: next.check, lastMove: next.lastMove });
+            board.set({ fen: next.fen, turnColor: next.turn, check: next.check, lastMove: undefined });
+            if (showingReserve && next.lastMove?.length === 1) beginDrop(next.lastMove[0], next, move, elapsed);
             const update = animation.current?.plan;
             animation.current = playback;
             if (!update || update === plan) continue;
             for (const [key, vector] of update.anims) {
               // A piece can move again before reaching its previous destination.
               const from = String.fromCharCode(key.charCodeAt(0) + vector[0]) + (Number(key[1]) + vector[1]);
+              removeDrop(from);
+              removeDrop(key);
               const prior = tracks.get(from);
               if (prior) {
                 const t = Math.max(0, (prior.move.end - elapsed) / (prior.move.end - prior.move.start));
@@ -240,6 +328,7 @@ export function createBoard(element, onMove, onSelect) {
               }
             }
           }
+          if (drops.size) paintDrops(elapsed);
           replayFrame = requestAnimationFrame(tick);
         }
         replayFrame = requestAnimationFrame(tick);
@@ -247,12 +336,20 @@ export function createBoard(element, onMove, onSelect) {
       const stopRotation = animateBoardFlip(board.state.dom.elements.container, settings, () => {
         restoreBounds();
         if (history?.length) {
-          apply({ ...state, ...history[0], color: null, dests: [], endgame: null });
-          onPosition?.(state);
+          apply({ ...state, ...history[0], lastMove: undefined, color: null, dests: [], endgame: null });
+          onPosition?.(showingReserve ? { ...state, reserve: replayReserve, dropTargets: [] } : state);
         } else apply(state, onPosition);
+        if (state.reserve && stack.querySelector(".lfs-deployment-reserve")) {
+          // The two rows change the board size. Measure before the first
+          // incoming frame, while the container has no perspective transform.
+          updateBounds(board.state);
+          renderResized(board.state);
+          board.state.dom.elements.board.dispatchEvent(new Event("lfs-self-play-reserve-layout", { bubbles: true }));
+        }
         useFlatBounds();
         board.state.dom.redrawNow();
         if (history?.length) replay();
+        syncLastMove();
         return board.state.dom.elements.container;
       }, () => {
         landed = true;

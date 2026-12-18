@@ -15,7 +15,7 @@
 
   function renderBoard(board, entry) {
     const render = globalThis.LichessSelectedPieceWedge?.renderLastMoveOutline;
-    if (render) render(board, entry);
+    if (render && !board.closest("[data-lfs-replaying]")) render(board, entry);
     else {
       entry.lastMoveOutlineSvg?.remove();
       entry.lastMoveOutlineSvg = null;
@@ -86,7 +86,18 @@
   globalThis.addEventListener?.("resize", scheduleAllBoards);
   globalThis.visualViewport?.addEventListener("resize", scheduleAllBoards);
   document.addEventListener("fullscreenchange", scheduleAllBoards);
-  document.addEventListener("lfs-self-play-flip-end", event => scheduleRender(event.target.querySelector("cg-board")));
+  // Flush after Chessground has recycled its squares and set the orientation.
+  // Waiting for the mutation observer would paint the previous path for one frame.
+  function syncLastMove(board) {
+    if (!board?.matches?.(boardSelector) || !board.isConnected) return;
+    observeBoard(board);
+    const entry = observedBoards.get(board);
+    if (entry.frame) cancelAnimationFrame(entry.frame);
+    entry.frame = 0;
+    renderBoard(board, entry);
+  }
+  document.addEventListener("lfs-last-move-sync", event => syncLastMove(event.target));
+  document.addEventListener("lfs-self-play-flip-end", event => syncLastMove(event.target.querySelector("cg-board")));
 
   globalThis.LichessLastMoveLine = {
     createPreviewLine(uci, blackOrientation, board, color) {

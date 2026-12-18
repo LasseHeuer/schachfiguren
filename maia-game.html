@@ -143,6 +143,29 @@
             </aside>
           </div>
           <div class="maia-board-column maia-task-board" hidden><div class="maia-board" role="img" aria-label="Leeres Schachbrett"></div></div>
+          <section id="self-play-variants" hidden aria-label="Neue Self-Play-Partie">
+            <button type="button" class="maia-button" data-variant="standard">
+              <svg viewBox="0 0 64 64" aria-hidden="true">
+                <path d="M32 5v15m-7-9h14M19 46l-7-19c-3-10 10-13 20-3 10-10 23-7 20 3l-7 19M17 51h30l3 6H14zM19 45q13-5 26 0M32 24v11"/>
+              </svg>
+              <span>Klassisches Schach</span>
+            </button>
+            <button type="button" class="maia-button" data-variant="chess960">
+              <svg viewBox="0 0 64 64" aria-hidden="true">
+                <path d="M7 17h8c15 0 19 30 34 30h8m-8-8 8 8-8 8M7 47h8c5 0 9-4 12-8m10-14c3-4 7-8 12-8h8m-8-8 8 8-8 8"/>
+                <path d="M8 11v12m0 18v12"/>
+              </svg>
+              <span>Chess960</span>
+            </button>
+            <button type="button" class="maia-button" data-variant="deploymentchess">
+              <svg viewBox="0 0 64 64" aria-hidden="true">
+                <path d="M27 21a9 9 0 1 1 10 0l6 7H21zM26 29q0 7-7 12h26q-7-5-7-12M13 38 5 49l27 10 27-10-8-11"/>
+                <path d="M32 46v6m-4-4 4 4 4-4"/>
+              </svg>
+              <span>Platzierschach</span>
+            </button>
+            <output role="alert"></output>
+          </section>
           <section id="self-play-task-card" class="maia-card maia-self-play-task-card" hidden aria-label="Aufgabe">
             <p id="self-play-task-text"></p>
             <button id="self-play-edit-task" class="button button-metal maia-button maia-button-quiet" type="button">Bearbeiten</button>

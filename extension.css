@@ -4005,3 +4005,18 @@ html:not([data-lfs-disabled]) body #lfs-preview-mode * {
 #lfs-preview-mode svg { width: 22px; height: 22px; }
 #lfs-preview-mode[data-mode="Wegeanalyse"] { color: #83e6cf; }
 #lfs-preview-mode:is(:hover, :focus-visible) { background: #355064; outline: 2px solid currentColor; }
+
+html body .lfs-replay-drop {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100px;
+  height: 100px;
+  transform-origin: 0 0;
+  mask: center / contain no-repeat;
+  pointer-events: none;
+  z-index: 2147483647;
+}
+html:not([data-lfs-disabled])[data-lfs-zen-mode] body .lfs-replay-drop {
+  visibility: visible !important;
+}

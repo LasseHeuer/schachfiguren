@@ -2136,7 +2136,7 @@ function animateBufferedBoardFlip(first, second, settings, finish, replay = []) 
   };
   return cancel3;
 }
-function animateBoardFlip(face, settings, swap, finish, colors2 = null, fade = false) {
+function animateBoardFlip(face, settings, swap, finish, colors2 = null, fade = false, entering = false) {
   const { outgoing, incoming } = rotationFrames(settings, face.offsetWidth);
   const effects = [];
   const highlighted = [];
@@ -2192,7 +2192,7 @@ function animateBoardFlip(face, settings, swap, finish, colors2 = null, fade = f
     effects.splice(0).forEach((effect) => effect.cancel());
     highlighted.splice(0).forEach((piece) => piece.removeAttribute("data-lfs-finale"));
   }
-  let animation = fade ? face.animate([{ opacity: 1 }, { opacity: 0 }], { delay, duration: settings.boardFlipEndFadeMs ?? 700, easing: "ease-in-out", fill: "both" }) : rotate(face, outgoing, "forwards");
+  let animation = entering ? null : fade ? face.animate([{ opacity: 1 }, { opacity: 0 }], { delay, duration: settings.boardFlipEndFadeMs ?? 700, easing: "ease-in-out", fill: "both" }) : rotate(face, outgoing, "forwards");
   let finished = false;
   function cancel3() {
     if (finished) return;
@@ -2205,20 +2205,20 @@ function animateBoardFlip(face, settings, swap, finish, colors2 = null, fade = f
     finish();
   }
   function openFace() {
-    const previous = animation;
     try {
+      animation?.cancel();
+      animation = null;
       clearEffects();
       const next = swap(incoming.duration);
       animation = rotate(next, incoming, "both");
-      previous?.cancel();
       animation.onfinish = cancel3;
     } catch (error) {
-      previous?.cancel();
       cancel3();
       throw error;
     }
   }
-  animation.onfinish = openFace;
+  if (entering) openFace();
+  else animation.onfinish = openFace;
   return cancel3;
 }
 function replayDistance(squares) {
@@ -3536,7 +3536,6 @@ function preparePuzzleReplay(board, position, settings) {
   }
   const allTracks = [...tracks.values()];
   let before = read(history[0].fen);
-  const highlights = [];
   board.querySelectorAll(":scope > square").forEach((square) => square.remove());
   for (const [i, frame] of destinations.entries()) {
     const [from, to] = frame.lastMove;
@@ -3566,7 +3565,6 @@ function preparePuzzleReplay(board, position, settings) {
       allTracks.push(track);
       track.visibleAt = end3;
     }
-    highlights.push({ squares: frame.lastMove, start: target || enPassant ? contact : start4 });
     before = after;
   }
   for (const { piece, origin, segments, visibleAt, hiddenAt } of allTracks) {
@@ -3588,20 +3586,6 @@ function preparePuzzleReplay(board, position, settings) {
     }
     frames.push({ ...frames.at(-1), offset: 1 });
     effect(piece, frames);
-  }
-  for (const [i, { squares, start: start4 }] of highlights.entries()) {
-    const end3 = highlights[i + 1]?.start;
-    for (const key of squares) {
-      const square = document.createElement("square");
-      square.className = "last-move";
-      square.cgKey = key;
-      square.style.transform = transform(point(key));
-      square.style.opacity = "0";
-      board.append(square);
-      const frames = [{ opacity: 0, easing: "step-end" }, { opacity: 1, offset: start4 / duration, easing: "step-end" }];
-      if (end3 !== void 0) frames.push({ opacity: 0, offset: end3 / duration });
-      effect(square, frames);
-    }
   }
   return effects;
 }
@@ -3633,6 +3617,9 @@ function createBoard(element, onMove, onSelect) {
   }
   function cancelFlip() {
     stopFlip?.();
+  }
+  function syncLastMove() {
+    board.state.dom.elements.board.dispatchEvent(new Event("lfs-last-move-sync", { bubbles: true }));
   }
   function finishFlip() {
     stopFlip = null;
@@ -3698,6 +3685,22 @@ function createBoard(element, onMove, onSelect) {
         return;
       }
       cancelFlip();
+      if (state.entering) {
+        apply(state, onPosition);
+        updateBounds(board.state);
+        element.dispatchEvent(new Event("lfs-self-play-board-shown", { bubbles: true }));
+        updateBounds(board.state);
+        renderResized(board.state);
+        board.state.dom.redrawNow();
+        syncLastMove();
+        const face = board.state.dom.elements.container;
+        if (!face.offsetWidth || !canFlipBoard(face, settings)) return;
+        stack.inert = true;
+        element.setAttribute("data-lfs-self-play-flipping", "");
+        useFlatBounds();
+        stopFlip = animateBoardFlip(face, settings, () => face, finishFlip, null, false, true);
+        return;
+      }
       if (!state.flip || !canFlipBoard(element, settings)) {
         apply(state, onPosition);
         return;
@@ -3711,16 +3714,28 @@ function createBoard(element, onMove, onSelect) {
       const history = settings.boardFlipReplayMoves && state.replay?.slice(-settings.boardFlipReplayMoves);
       let replayFrame, replaying = false, landed = false;
       const tracks = /* @__PURE__ */ new Map();
+      const drops = /* @__PURE__ */ new Map();
+      const replayReserve = history?.[0]?.reserve;
+      const showingReserve = replayReserve && Object.values(replayReserve).some((side) => side.some((piece) => piece.count));
+      function removeDrop(key) {
+        const drop2 = drops.get(key);
+        if (!drop2) return;
+        drop2.icon.remove();
+        drop2.hide?.cancel();
+        drops.delete(key);
+      }
       let approach;
       function completeReplay() {
-        element.removeAttribute("data-lfs-replaying");
         approach?.effect.cancel();
         for (const track of tracks.values()) track.effect?.cancel();
         tracks.clear();
+        for (const key of drops.keys()) removeDrop(key);
         cancelAnimationFrame(replayFrame);
         replaying = false;
-        apply(state);
+        apply(state, showingReserve ? onPosition : void 0);
         board.state.dom.redrawNow();
+        element.removeAttribute("data-lfs-replaying");
+        syncLastMove();
         if (landed) finishFlip();
       }
       function replay() {
@@ -3764,6 +3779,52 @@ function createBoard(element, onMove, onSelect) {
           approach = { vector, move: move3, contact };
           animatePiece(piece, approach, 100);
         }
+        function beginDrop(key, next, move3, elapsed) {
+          const placed = board.state.pieces.get(key);
+          if (!placed) return;
+          const { color, role } = placed;
+          const button = stack.querySelector('[data-reserve-color="' + color + '"][data-reserve-role="' + role + '"]');
+          const item = next.reserve?.[color]?.find((piece) => piece.role === role);
+          if (!button || !item) return;
+          const source = button.firstElementChild;
+          const rect = source.getBoundingClientRect();
+          button.classList.toggle("empty", !item.count);
+          button.lastChild.textContent = String(item.count);
+          button.title = item.label + " \xD7 " + item.count;
+          button.setAttribute("aria-label", button.title);
+          if (!rect.width || elapsed >= move3.end) return;
+          const icon = source.cloneNode(false);
+          icon.className = "lfs-replay-drop";
+          icon.setAttribute("aria-hidden", "true");
+          icon.style.backgroundColor = getComputedStyle(source).backgroundColor;
+          document.body.append(icon);
+          drops.set(key, { icon, rect, move: move3 });
+        }
+        function paintDrops(elapsed) {
+          for (const [key, drop2] of drops) {
+            const { icon, rect, move: move3 } = drop2;
+            if (elapsed >= move3.end) {
+              removeDrop(key);
+              continue;
+            }
+            const piece = Array.from(dom.elements.board.children).find((el) => el.cgKey === key && el.cgPiece && !el.cgFading);
+            if (!piece) {
+              removeDrop(key);
+              continue;
+            }
+            if (piece !== drop2.piece) {
+              drop2.hide?.cancel();
+              drop2.piece = piece;
+              drop2.hide = piece.animate({ opacity: [0, 0] }, { duration: 1, fill: "both" });
+            }
+            const target = piece.getBoundingClientRect();
+            const t = (elapsed - move3.start) / (move3.end - move3.start);
+            const progress = t < 0.5 ? 4 * t ** 3 : 1 - 4 * (1 - t) ** 3;
+            const mix = (a, b) => a + (b - a) * progress;
+            const x = mix(rect.left, target.left), y = mix(rect.top, target.top);
+            icon.style.transform = "translate(" + x + "px," + y + "px) scale(" + mix(rect.width, target.width) / 100 + "," + mix(rect.height, target.height) / 100 + ")";
+          }
+        }
         let start4, index = 0;
         function tick(now) {
           start4 ??= now;
@@ -3786,12 +3847,15 @@ function createBoard(element, onMove, onSelect) {
             index++;
             changed = true;
             animation.current = playback;
-            board.set({ fen: next.fen, turnColor: next.turn, check: next.check, lastMove: next.lastMove });
+            board.set({ fen: next.fen, turnColor: next.turn, check: next.check, lastMove: void 0 });
+            if (showingReserve && next.lastMove?.length === 1) beginDrop(next.lastMove[0], next, move3, elapsed);
             const update = animation.current?.plan;
             animation.current = playback;
             if (!update || update === plan) continue;
             for (const [key, vector] of update.anims) {
               const from = String.fromCharCode(key.charCodeAt(0) + vector[0]) + (Number(key[1]) + vector[1]);
+              removeDrop(from);
+              removeDrop(key);
               const prior = tracks.get(from);
               if (prior) {
                 const t = Math.max(0, (prior.move.end - elapsed) / (prior.move.end - prior.move.start));
@@ -3821,6 +3885,7 @@ function createBoard(element, onMove, onSelect) {
               }
             }
           }
+          if (drops.size) paintDrops(elapsed);
           replayFrame = requestAnimationFrame(tick);
         }
         replayFrame = requestAnimationFrame(tick);
@@ -3828,12 +3893,18 @@ function createBoard(element, onMove, onSelect) {
       const stopRotation = animateBoardFlip(board.state.dom.elements.container, settings, () => {
         restoreBounds();
         if (history?.length) {
-          apply({ ...state, ...history[0], color: null, dests: [], endgame: null });
-          onPosition?.(state);
+          apply({ ...state, ...history[0], lastMove: void 0, color: null, dests: [], endgame: null });
+          onPosition?.(showingReserve ? { ...state, reserve: replayReserve, dropTargets: [] } : state);
         } else apply(state, onPosition);
+        if (state.reserve && stack.querySelector(".lfs-deployment-reserve")) {
+          updateBounds(board.state);
+          renderResized(board.state);
+          board.state.dom.elements.board.dispatchEvent(new Event("lfs-self-play-reserve-layout", { bubbles: true }));
+        }
         useFlatBounds();
         board.state.dom.redrawNow();
         if (history?.length) replay();
+        syncLastMove();
         return board.state.dom.elements.container;
       }, () => {
         landed = true;

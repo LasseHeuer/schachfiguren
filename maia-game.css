@@ -416,3 +416,57 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.7rem; font-s
 #lc0-odds button[aria-pressed="true"] .lc0-odds-piece {
   background: var(--lc0-odds-color, var(--accent));
 }
+
+:root:has(#self-play-variants:not([hidden])) :is(.maia-header, .maia-game-topbar) { display: none; }
+:root:has(#self-play-variants:not([hidden])) .maia-shell { width: 100%; padding: 0; }
+:root:has(#self-play-variants:not([hidden])) #game-screen { padding: 0; }
+#self-play-variants {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-content: center;
+  gap: min(1.5vw, 1rem);
+  min-height: 100dvh;
+  width: min(96%, 56rem);
+  margin: auto;
+  container-type: inline-size;
+}
+#self-play-variants output { grid-column: 1 / -1; text-align: center; }
+#self-play-variants output:empty { display: none; }
+#self-play-variants button {
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 2cqw;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  font-size: clamp(10px, 2.25cqw, 18px);
+  text-transform: none;
+}
+#self-play-variants svg {
+  width: 14cqw;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#self-play-variants span { display: grid; align-items: center; height: 2.5em; }
+#self-play-variants button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, transparent 30%, #fff2 50%, transparent 70%);
+  transform: translateX(-100%);
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #self-play-variants button:is(:hover, :focus-visible)::after {
+    transform: translateX(100%);
+    transition: transform 650ms ease-out;
+  }
+}

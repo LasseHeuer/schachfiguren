@@ -5689,6 +5689,27 @@ ${marker}`));
         replayReady: true, after: true, landed: true, observed: 0, active: 0, overlays: 0, animations: 0, rendered: "" });
     });
 
+    await t.test("Self Play measures a hidden board before rotating it in", async () => {
+      const result = await evaluate(`(async () => {
+        const { createBoard } = await import('/dist/maia-board.js');
+        const wrap = document.createElement('div');
+        wrap.style.cssText = 'display:none;position:relative;width:496px;height:496px';
+        document.body.append(wrap);
+        const board = createBoard(wrap);
+        try {
+          wrap.style.display = 'block';
+          board.update({ fen: '4k3/8/8/8/8/8/8/4K3', orientation: 'white', turn: 'white',
+            dests: [], flip: true, entering: true }, null,
+            { ...LichessSettings.defaults, boardFlipPerspectivePercent: 50 });
+          const face = wrap.querySelector('cg-container');
+          const animation = face.getAnimations().find(a => a.effect.getKeyframes()[0].transform);
+          return [face.offsetWidth, animation.effect.getKeyframes()[0].transform];
+        } finally { board.destroy(); wrap.remove(); }
+      })()`);
+      assert.equal(result[0], 496);
+      assert.match(result[1], /perspective\(1116px\)/);
+    });
+
     await t.test("Victory sequence and puzzle replay release the board", async () => {
       const result = await evaluate(`(async () => {
         const { createBoard, puzzleHistory } = await import('/dist/maia-board.js');
@@ -5714,10 +5735,12 @@ ${marker}`));
           board.cancelFlip();
           const done = new Promise(resolve => wrap.addEventListener('lfs-self-play-flip-end', resolve, { once: true }));
           const line = puzzleHistory('1. e4 d5 2. exd5 Qxd5', 3);
+          let intermediateMark = false;
           let approach = false;
           const ranks = [];
           const sample = () => {
             if (!wrap.inert) return;
+            if (wrap.hasAttribute('data-lfs-replaying') && wrap.querySelector('square.last-move')) intermediateMark = true;
             const queen = wrap.querySelector('cg-board piece.black.queen');
             const pawn = [...wrap.querySelectorAll('cg-board piece.white.pawn')].find(p => p.cgKey === 'd5');
             if (queen && (queen.cgKey === 'd8' || queen.cgKey === 'd5')) {
@@ -5749,10 +5772,11 @@ ${marker}`));
           const continuous = ranks.every((rank, i) => rank >= 4.99 && rank <= 8.01 &&
             (!i || rank <= ranks[i - 1] + .01));
           return [continuous, approach, duplicate, peak === settings.defenseHighlightWhiteMixPercent, queen.delay < rook.delay + rook.duration && rook.duration >= 1200, !target.hasAttribute('data-lfs-finale'), rook.delay + rook.duration < white.delay, white.delay + white.duration < black.delay,
+            intermediateMark, [...wrap.querySelectorAll('square.last-move')].map(square => square.cgKey).sort().join(''),
             line.replay.length, line.lastMove.join(''), wrap.inert, wrap.querySelectorAll('piece.pawn').length, outgoing, hasOutline()];
         } finally { board.destroy(); wrap.remove(); }
       })()`);
-      assert.deepEqual(result, [true, true, false, true, true, true, true, true, 4, "d8d5", false, 14, true, true]);
+      assert.deepEqual(result, [true, true, false, true, true, true, true, true, false, "d5d8", 4, "d8d5", false, 14, true, true]);
     });
 
     await t.test("Self Play keeps the new Zen board visible when resizing mid-flip", async () => {

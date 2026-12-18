@@ -648,7 +648,7 @@
       updateArrowPath(element, path.points, session.blackOrientation);
       session.svg.append(element);
     }
-    if (lastMove) {
+    if (lastMove && !session.rewinding) {
       addSquare(overlay, lastMove.from, "last-move", session.blackOrientation);
       addSquare(overlay, lastMove.to, "last-move", session.blackOrientation);
     }

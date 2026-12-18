@@ -93,7 +93,6 @@ export function preparePuzzleReplay(board, position, settings) {
   }
   const allTracks = [...tracks.values()];
   let before = read(history[0].fen);
-  const highlights = [];
   board.querySelectorAll(":scope > square").forEach(square => square.remove());
   for (const [i, frame] of destinations.entries()) {
     const [from, to] = frame.lastMove;
@@ -124,7 +123,6 @@ export function preparePuzzleReplay(board, position, settings) {
       allTracks.push(track);
       track.visibleAt = end;
     }
-    highlights.push({ squares: frame.lastMove, start: target || enPassant ? contact : start });
     before = after;
   }
   for (const { piece, origin, segments, visibleAt, hiddenAt } of allTracks) {
@@ -147,19 +145,6 @@ export function preparePuzzleReplay(board, position, settings) {
     frames.push({ ...frames.at(-1), offset: 1 });
     effect(piece, frames);
   }
-  for (const [i, { squares, start }] of highlights.entries()) {
-    const end = highlights[i + 1]?.start;
-    for (const key of squares) {
-      const square = document.createElement("square");
-      square.className = "last-move";
-      square.cgKey = key;
-      square.style.transform = transform(point(key));
-      square.style.opacity = "0";
-      board.append(square);
-      const frames = [{ opacity: 0, easing: "step-end" }, { opacity: 1, offset: start / duration, easing: "step-end" }];
-      if (end !== undefined) frames.push({ opacity: 0, offset: end / duration });
-      effect(square, frames);
-    }
-  }
+  // Only the live board shows the final move once the buffer is removed.
   return effects;
 }

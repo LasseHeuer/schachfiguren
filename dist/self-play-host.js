@@ -1745,6 +1745,7 @@ function boardMoveDestination(position, move, variant) {
 
 // self-play.mjs
 function selfPlayLine(game, nodeId) {
+  if (game?.awaitingVariant) throw new Error("Bitte zuerst eine Schachvariante ausw\xE4hlen.");
   if (!game?.nodes[nodeId]) throw new Error("Diese Self-Play-Stellung gibt es nicht mehr.");
   const path = [];
   for (let id = nodeId; id !== 0; id = game.nodes[id].parent) path.push(id);

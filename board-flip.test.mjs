@@ -65,6 +65,35 @@ test("swap uses the replacement board and cancellation cannot replay a stale mov
   assert.equal(finishes, 2);
 });
 
+test("the outgoing transform is released before measuring a reused face", () => {
+  let edgeOn = false;
+  const face = { offsetWidth: 480, animate() {
+    edgeOn = true;
+    return this.effect = { cancel() { edgeOn = false; } };
+  } };
+  const cancel = animateBoardFlip(face, defaults, () => {
+    assert.equal(edgeOn, false);
+    return face;
+  }, () => {});
+  face.effect.onfinish();
+  assert.equal(edgeOn, true);
+  cancel();
+});
+
+test("choosing a variant opens the new board directly from the edge", () => {
+  let finished = 0;
+  const animation = { cancel() {} };
+  const next = { animate(frames, options) {
+    assert.match(frames[0].transform, /rotateY\(-90deg\)/);
+    assert.equal(options.fill, "both");
+    return animation;
+  } };
+  const cancel = animateBoardFlip({ offsetWidth: 400 }, defaults, () => next, () => finished++, null, false, true);
+  animation.onfinish();
+  cancel();
+  assert.equal(finished, 1);
+});
+
 test("asymmetric curves switch faces at half progress and preserve the total time", () => {
   const early = normalize({ boardFlipCurve: [.1, -70, .5, -90], boardFlipSettlePercent: 0 });
   const late = normalize({ boardFlipCurve: [.5, 0, .9, -20], boardFlipSettlePercent: 0 });

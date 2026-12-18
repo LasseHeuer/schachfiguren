@@ -834,9 +834,28 @@
     renderMaiaPromotionMenu(state.promotion, state.promotionPieces, state.promotionSquare, state.orientation);
   }
 
+  function setMaiaTaskView(hidden, showBoard) {
+    maiaTaskActive = hidden;
+    maiaTaskBoard = showBoard;
+    renderMaiaTaskBoard();
+    maiaPage?.toggleAttribute("data-lfs-maia-task", hidden);
+    const side = maiaPage?.querySelector(".round__side");
+    if (side) side.hidden = hidden;
+    if (maiaTable) maiaTable.classList.toggle("lfs-maia-task-active", hidden);
+    if (selfPlayZenActions) selfPlayZenActions.hidden = hidden;
+    document.dispatchEvent(new Event("lfs-self-play-turn-change"));
+    return showBoard ? maiaPage.querySelector(".lfs-maia-board-stack cg-container") : maiaFrame;
+  }
+
   function handleMaiaMessage(event) {
     if (event.source !== maiaFrame?.contentWindow || event.origin !== extensionOrigin()) return;
     if (event.data?.type === "lfs-maia-board-state") {
+      // Reveal and populate the board in one task. Never paint the previous
+      // position between dismissing the variant picker and starting rotation.
+      if (event.data.entering && maiaTaskActive) {
+        maiaBoard?.cancelFlip();
+        setMaiaTaskView(false, false);
+      }
       if (maiaTaskActive) return;
       maiaBoard?.update(event.data, renderMaiaBoardDetails,
         localGameMode === "self-play" ? { ...flipSettings, selfPlayTurnOutline: true } : flipSettings);
@@ -1129,18 +1148,7 @@
     } else if (event.data?.type === "lfs-maia-task-state") {
       const hidden = event.data.active === true;
       const showBoard = hidden && event.data.showBoard === true;
-      const swap = () => {
-        maiaTaskActive = hidden;
-        maiaTaskBoard = showBoard;
-        renderMaiaTaskBoard();
-        maiaPage?.toggleAttribute("data-lfs-maia-task", hidden);
-        const side = maiaPage?.querySelector(".round__side");
-        if (side) side.hidden = hidden;
-        if (maiaTable) maiaTable.classList.toggle("lfs-maia-task-active", hidden);
-        if (selfPlayZenActions) selfPlayZenActions.hidden = hidden;
-        document.dispatchEvent(new Event("lfs-self-play-turn-change"));
-        return showBoard ? maiaPage.querySelector(".lfs-maia-board-stack cg-container") : maiaFrame;
-      };
+      const swap = () => setMaiaTaskView(hidden, showBoard);
       if (hidden && event.data.flip && !maiaTaskActive && maiaBoard && maiaPage) {
         maiaBoard.transitionTo(swap, flipSettings, event.data.finishedTransition);
       } else {
@@ -1424,6 +1432,8 @@
         const icon = document.createElement("span");
         icon.style.maskImage = 'url("' + deploymentAsset(color, piece.role) + '")';
         icon.style.backgroundColor = "var(--lfs-" + color + "-piece-color)";
+        button.dataset.reserveRole = piece.role;
+        button.dataset.reserveColor = color;
         button.classList.toggle("empty", !piece.count);
         button.title = piece.label + " × " + piece.count;
         button.setAttribute("aria-label", button.title);
@@ -1826,7 +1836,7 @@
       signal.addEventListener("abort", () => {
         face.style.opacity = oldOpacity;
         overlay.remove();
-        document.dispatchEvent(new Event("lfs-self-play-flip-end"));
+        wrap.dispatchEvent(new Event("lfs-self-play-flip-end", { bubbles: true }));
       }, { once: true });
 
       function prepareFace(frame) {

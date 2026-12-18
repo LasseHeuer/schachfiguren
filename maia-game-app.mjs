@@ -6,7 +6,7 @@ import { castlingSide } from "chessops/chess";
 import { makeSan } from "chessops/san";
 import { boardMoveDestination, createChess960Fen, DEFAULT_MAIA_STYLE, estimateMaiaElo, getLegalMoves, moveDestination, moveToUci, normalizeMaiaStyle, positionFromFen, positionToFen, squareName } from "./maia-chess.mjs";
 import { endgameGlyphForColor, endgameGlyphSvg } from "./maia-endgame-glyphs.mjs";
-import { SELF_PLAY_SETTINGS, addSelfPlayTask, editSelfPlayTask, finishSelfPlayTask, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, resignSelfPlayGame, selfPlayContinuations, selfPlayGameCount, selfPlayLine, startSelfPlay } from "./self-play.mjs";
+import { SELF_PLAY_SETTINGS, selectSelfPlayVariant, addSelfPlayTask, editSelfPlayTask, finishSelfPlayTask, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, resignSelfPlayGame, selfPlayContinuations, selfPlayGameCount, selfPlayLine, startSelfPlay } from "./self-play.mjs";
 
 const STORAGE_KEY = "maiaLocalStrength";
 const BOT_LEVEL_KEY = "localBotUnlockedElo";
@@ -437,6 +437,14 @@ function setThinking(isThinking) {
 
 const reserveNames = { king: "König", queen: "Dame", rook: "Turm", bishop: "Läufer", knight: "Springer", pawn: "Bauer" };
 
+function deploymentReserve(position, playableTurn = false) {
+  if (game.variant !== "deploymentchess") return null;
+  return Object.fromEntries(["white", "black"].map(color =>
+    [color, DEPLOYMENT_ROLES.map(role => ({ role, label: reserveNames[role], count: position.pockets[color][role],
+      enabled: playableTurn && !game.pendingChoice && color === position.turn && position.dropTargets(role).nonEmpty(),
+      selected: playableTurn && color === position.turn && game.dropRole === role }))]));
+}
+
 function selectReserveRole(role) {
   if (savingSelfPlay || game.pendingChoice || !canRemoveSelfPlayPosition() ||
       !DEPLOYMENT_ROLES.includes(role) || game.position.dropTargets(role).isEmpty()) return;
@@ -445,7 +453,7 @@ function selectReserveRole(role) {
   renderBoard();
 }
 
-function renderBoard({ flip = false, committedMove, finishedTransition = false } = {}) {
+function renderBoard({ flip = false, entering = false, committedMove, finishedTransition = false } = {}) {
   if (!game) return;
   const snapshot = game.history[game.view];
   const source = game.analysis ?? snapshot?.position ?? game.position;
@@ -456,10 +464,7 @@ function renderBoard({ flip = false, committedMove, finishedTransition = false }
     ? { from: committedMove.from, to: boardMoveDestination(source, committedMove, game.variant) }
     : game.analysis ? null : snapshot ? snapshot.lastMove : game.lastMove;
   const playableTurn = selfPlay ? !savingSelfPlay && canRemoveSelfPlayPosition() : canPlayBotPosition(position);
-  const reserve = game.variant === "deploymentchess" ? Object.fromEntries(["white", "black"].map(color =>
-    [color, DEPLOYMENT_ROLES.map(role => ({ role, label: reserveNames[role], count: position.pockets[color][role],
-      enabled: playableTurn && !game.pendingChoice && color === position.turn && position.dropTargets(role).nonEmpty(),
-      selected: color === position.turn && game.dropRole === role }))])) : null;
+  const reserve = deploymentReserve(position, playableTurn);
   const dropTargets = playableTurn && game.dropRole ? [...position.dropTargets(game.dropRole)] : [];
   const endgame = game.ended && game.view === null && !game.analysis
     ? { reason: game.endReason, winner: game.winner ?? "draw" }
@@ -474,10 +479,11 @@ function renderBoard({ flip = false, committedMove, finishedTransition = false }
       if (!dests.has(from)) dests.set(from, []);
       if (!dests.get(from).includes(to)) dests.get(from).push(to);
     }
-    window.parent.postMessage({ type: "lfs-maia-board-state", flip, finishedTransition, fen: positionToFen(position).replace(/\[.*\]/, ""),
+    window.parent.postMessage({ type: "lfs-maia-board-state", flip, entering, finishedTransition, fen: positionToFen(position).replace(/\[.*\]/, ""),
       replay: selfPlay && flip ? game.history.slice(-11, -1).map(entry => ({
         fen: positionToFen(entry.position).replace(/\[.*\]/, ""),
         lastMove: entry.lastMove && [entry.lastMove.from, entry.lastMove.to].filter(Number.isInteger).map(squareName),
+        reserve: deploymentReserve(entry.position),
         check: entry.position.isCheck(), turn: entry.position.turn
       })) : undefined,
       orientation, turn: position.turn, check: position.isCheck(),
@@ -570,6 +576,10 @@ function renderBoard({ flip = false, committedMove, finishedTransition = false }
     }
   }
   ui.board.replaceChildren(fragment);
+  if (entering && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    ui.board.animate([{ transform: "perspective(1200px) rotateY(-90deg)" }, { transform: "none" }],
+      { duration: 360, easing: "ease-out" });
+  }
   ui.board.setAttribute("aria-label", `Schachbrett, ${orientation === "white" ? "Weiße" : "Schwarze"} Ansicht`);
 }
 
@@ -703,14 +713,18 @@ function viewMove(index) {
   publishTable();
 }
 
-function showSelfPlayPosition({ gameId, nodeId }, flip = false, finishedTransition = false) {
+const variantPicker = document.querySelector("#self-play-variants");
+
+function showSelfPlayPosition({ gameId, nodeId }, flip = false, finishedTransition = false, entering = false) {
   clearInterval(selfPlayTaskTimer);
   selfPlayTaskTimer = undefined;
   finishingSelfPlayTask = false;
   document.querySelector(".maia-task-board").hidden = true;
   document.querySelector("#self-play-task-card").hidden = true;
   document.querySelector(".maia-board-layout").hidden = false;
-  notifyParent("task-state", { active: false });
+  if (!entering || !document.documentElement.classList.contains("maia-native-board")) {
+    notifyParent("task-state", { active: false });
+  }
   clearPendingMoveChoice();
   const tree = selfPlayState.games[gameId - 1];
   const line = selfPlayLine(tree, nodeId);
@@ -719,7 +733,7 @@ function showSelfPlayPosition({ gameId, nodeId }, flip = false, finishedTransiti
     dropRole: position.pockets?.[position.turn].king ? "king" : null };
   renderSelfPlayStatus();
   renderMoves();
-  renderBoard({ flip, finishedTransition });
+  renderBoard({ flip, finishedTransition, entering });
   publishTable();
 }
 
@@ -832,6 +846,18 @@ function showSelfPlayTask({ taskId, startedAt }, flip = false, finishedTransitio
 }
 
 function showSelfPlayActive(active, flip = false, finishedTransition = false) {
+  variantPicker.hidden = true;
+  if (selfPlayState.games[active?.gameId - 1]?.awaitingVariant) {
+    clearInterval(selfPlayTaskTimer);
+    game = null;
+    document.querySelector(".maia-board-layout").hidden = true;
+    document.querySelector(".maia-task-board").hidden = true;
+    document.querySelector("#self-play-task-card").hidden = true;
+    variantPicker.hidden = false;
+    variantPicker.querySelector("output").textContent = "";
+    notifyParent("task-state", { active: true, flip, finishedTransition });
+    return;
+  }
   if (active?.taskId) showSelfPlayTask(active, flip || !!game, finishedTransition);
   else if (active) showSelfPlayPosition(active, flip, finishedTransition);
 }
@@ -1020,7 +1046,26 @@ async function saveSelfPlayMove(move, resign = false) {
   }
 }
 
+async function chooseVariant(event) {
+  const button = event.target.closest("button[data-variant]");
+  if (!button || variantPicker.inert || variantPicker.hidden) return;
+  const { gameId } = selfPlayState.active;
+  variantPicker.inert = true;
+  try {
+    await updateSelfPlay(state => selectSelfPlayVariant(state, gameId, button.dataset.variant));
+    if (selfPlayState.active?.gameId === gameId && !selfPlayState.games[gameId - 1].awaitingVariant) {
+      variantPicker.hidden = true;
+      showSelfPlayPosition(selfPlayState.active, true, false, true);
+    } else showSelfPlayActive(selfPlayState.active);
+  } catch (error) {
+    variantPicker.querySelector("output").textContent = error.message;
+  } finally {
+    variantPicker.inert = false;
+  }
+}
+
 function initializeSelfPlay() {
+  variantPicker.addEventListener("click", chooseVariant);
   const setup = document.querySelector("#self-play-setup");
   const form = document.querySelector("#self-play-form");
   const controls = document.querySelector("#self-play-settings");
