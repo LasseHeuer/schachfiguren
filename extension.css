@@ -1116,14 +1116,14 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode] .material * {
   visibility: visible !important;
 }
 
-html:not([data-lfs-disabled])[data-lfs-zen-mode][data-lfs-zen-restore-pending] body * {
+html:not([data-lfs-disabled])[data-lfs-zen-mode][data-lfs-zen-restore-pending]:not([data-lfs-playlist-flip]) body * {
   visibility: hidden !important;
 }
 
-html:not([data-lfs-disabled])[data-lfs-zen-mode][data-lfs-zen-restore-pending] [data-lfs-zen-board] .cg-wrap,
-html:not([data-lfs-disabled])[data-lfs-zen-mode][data-lfs-zen-restore-pending] [data-lfs-zen-board] .cg-wrap *,
-html:not([data-lfs-disabled])[data-lfs-zen-mode][data-lfs-zen-restore-pending] [data-lfs-zen-board].cg-wrap,
-html:not([data-lfs-disabled])[data-lfs-zen-mode][data-lfs-zen-restore-pending] [data-lfs-zen-board].cg-wrap *,
+html:not([data-lfs-disabled])[data-lfs-zen-mode][data-lfs-zen-restore-pending]:not([data-lfs-playlist-flip]) [data-lfs-zen-board] .cg-wrap,
+html:not([data-lfs-disabled])[data-lfs-zen-mode][data-lfs-zen-restore-pending]:not([data-lfs-playlist-flip]) [data-lfs-zen-board] .cg-wrap *,
+html:not([data-lfs-disabled])[data-lfs-zen-mode][data-lfs-zen-restore-pending]:not([data-lfs-playlist-flip]) [data-lfs-zen-board].cg-wrap,
+html:not([data-lfs-disabled])[data-lfs-zen-mode][data-lfs-zen-restore-pending]:not([data-lfs-playlist-flip]) [data-lfs-zen-board].cg-wrap *,
 html:not([data-lfs-disabled])[data-lfs-zen-mode][data-lfs-zen-restore-pending] #lfs-puzzle-playlist-toolbar,
 html:not([data-lfs-disabled])[data-lfs-zen-mode][data-lfs-zen-restore-pending] #lfs-puzzle-playlist-toolbar *,
 html:not([data-lfs-disabled])[data-lfs-zen-mode][data-lfs-zen-restore-pending] .material,
@@ -1150,8 +1150,12 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode] [data-lfs-zen-board] {
   transition: opacity 120ms ease-out;
 }
 
-html:not([data-lfs-disabled])[data-lfs-zen-mode][data-lfs-zen-restore-pending] [data-lfs-zen-board] {
+html:not([data-lfs-disabled])[data-lfs-zen-mode][data-lfs-zen-restore-pending]:not([data-lfs-playlist-flip]) [data-lfs-zen-board] {
   opacity: 0 !important;
+}
+
+html[data-lfs-zen-mode][data-lfs-playlist-flip] [data-lfs-zen-board] {
+  transition: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1278,6 +1282,10 @@ html:not([data-lfs-zen-mode]) #lfs-zen-clock-overlay .lfs-zen-clock-time {
   pointer-events: none;
 }
 
+.cg-wrap:has(> [data-lfs-puzzle-intro]) > cg-container {
+  opacity: 0 !important;
+}
+
 html:not([data-lfs-disabled]) body [data-lfs-puzzle-intro] > .cg-wrap {
   position: absolute;
   inset: 0;
@@ -1294,7 +1302,8 @@ html:not([data-lfs-disabled]) body [data-lfs-puzzle-intro] > .cg-wrap {
   will-change: transform, opacity;
 }
 
-html:has([data-lfs-puzzle-playing]) #lfs-zen-clock-overlay .lfs-zen-puzzle-outline,
+html[data-lfs-playlist-waiting] #lfs-zen-clock-overlay .lfs-zen-puzzle-outline,
+html:has([data-lfs-puzzle-intro]) #lfs-zen-clock-overlay .lfs-zen-puzzle-outline,
 #lfs-zen-clock-overlay .lfs-zen-puzzle-outline[hidden] {
   display: none !important;
 }

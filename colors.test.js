@@ -5637,8 +5637,21 @@ ${marker}`));
           mount();
           playlistFixture.configure({ boardFlipDurationMs: 900, boardFlipReplayPlyMs: 260 });
           root.setAttribute(key, "");
+          const zen = root.hasAttribute("data-lfs-zen-mode");
+          root.setAttribute("data-lfs-zen-mode", "");
+          const wrap = board.closest(".cg-wrap");
+          wrap.setAttribute("data-lfs-zen-board", "");
+          const style = getComputedStyle(wrap);
+          const previous = wrap.querySelector("[data-lfs-playlist-previous] piece.white.rook");
+          const previousLine = wrap.querySelector("[data-lfs-playlist-previous] .lfs-self-play-turn-outline");
+          const visible = style.opacity === "1" && style.transitionDuration === "0s" &&
+            previous?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+            getComputedStyle(board.parentElement).opacity === "0";
+          wrap.removeAttribute("data-lfs-zen-board");
+          root.toggleAttribute("data-lfs-zen-mode", zen);
           await playlistFixture.startPuzzleIntro("AbC12", board, fixture);
-          const waiting = !fixture.querySelector("[data-lfs-puzzle-intro]");
+          const waitingLayer = previous.closest("[data-lfs-puzzle-intro]");
+          const waiting = !!waitingLayer && !fixture.querySelector("[data-lfs-puzzle-playing]");
           root.removeAttribute(key);
           await playlistFixture.startPuzzleIntro("AbC12", board, fixture);
           const overlay = fixture.querySelector("[data-lfs-puzzle-playing]");
@@ -5647,8 +5660,14 @@ ${marker}`));
           const [back] = incoming.getAnimations();
           const cut = back.effect.getTiming().delay;
           const clocks = away.startTime === back.startTime && cut === away.effect.getTiming().duration;
-          const oldPosition = !!outgoing.querySelector("piece.white.rook") && outgoing.parentElement.classList.contains("orientation-black");
-          const outlines = [incoming, outgoing].every(face => face.querySelector(".lfs-self-play-turn-outline path"));
+          const oldPosition = overlay === waitingLayer && outgoing.querySelector("piece.white.rook") === previous &&
+            outgoing.parentElement.classList.contains("orientation-black") &&
+            getComputedStyle(incoming).opacity === "0" && getComputedStyle(board.parentElement).opacity === "0";
+          const nextLine = incoming.querySelector(".lfs-self-play-turn-outline");
+          const outlines = !!previousLine && outgoing.contains(previousLine) &&
+            previousLine.style.color === "var(--lfs-white-piece-color)" &&
+            nextLine?.style.color === "var(--lfs-black-piece-color)" &&
+            [incoming, outgoing].every(face => face.querySelector(".lfs-self-play-turn-outline path"));
           const bufferedMoves = incoming.getAnimations({ subtree: true }).filter(animation => animation.effect.target?.localName === "piece");
           const replayReady = bufferedMoves.length === 3 &&
             bufferedMoves.every(animation => Math.abs(animation.startTime - back.startTime - cut) < 1);
@@ -5675,7 +5694,7 @@ ${marker}`));
             if (i % 2 === 0) document.dispatchEvent(new Event("keydown"));
             else playlistFixture.stop();
           }
-          return { immediate, waiting, clocks, oldPosition, outlines, replayReady, after, landed, observed, active: active.size,
+          return { visible, immediate, waiting, clocks, oldPosition, outlines, replayReady, after, landed, observed, active: active.size,
             overlays: fixture.querySelectorAll("[data-lfs-puzzle-intro]").length, animations: fixture.getAnimations({ subtree: true }).length, rendered: board.parentElement.style.opacity };
         } finally {
           playlistFixture?.stop();
@@ -5685,7 +5704,7 @@ ${marker}`));
           delete window.playlistFixture;
         }
       })()`);
-      assert.deepEqual(result, { immediate: true, waiting: true, clocks: true, oldPosition: true, outlines: true,
+      assert.deepEqual(result, { visible: true, immediate: true, waiting: true, clocks: true, oldPosition: true, outlines: true,
         replayReady: true, after: true, landed: true, observed: 0, active: 0, overlays: 0, animations: 0, rendered: "" });
     });
 

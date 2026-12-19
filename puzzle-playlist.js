@@ -12,6 +12,60 @@
   try { savedFlip = JSON.parse(sessionStorage.getItem(flipTargetKey)); }
   catch { /* The transition can start from puzzle history instead. */ }
   sessionStorage.removeItem(flipTargetKey);
+  if (savedFlip?.state && location.pathname.endsWith("/training/" + savedFlip.id)) {
+    document.documentElement.setAttribute("data-lfs-playlist-flip", "");
+  }
+  let waitingBoard;
+  let waitingObserver;
+  function removeWaitingBoard() {
+    waitingObserver?.disconnect();
+    waitingBoard?.remove();
+    waitingBoard = null;
+    document.documentElement.removeAttribute("data-lfs-playlist-waiting");
+  }
+  if (document.documentElement.hasAttribute("data-lfs-playlist-flip")) {
+    const showPreviousBoard = () => {
+      if (waitingBoard?.isConnected && waitingBoard.parentElement.querySelector("cg-board:not([data-lfs-puzzle-buffer])")) return;
+      waitingBoard?.remove();
+      const wrap = document.querySelector(".puzzle__board cg-board:not([data-lfs-puzzle-buffer])")?.closest(".cg-wrap");
+      if (!wrap || !savedFlip?.state) return;
+      const frame = savedFlip.state;
+      const mount = document.createElement("div");
+      mount.className = "cg-wrap orientation-" + frame.orientation;
+      const container = document.createElement("cg-container");
+      const snapshot = document.createElement("cg-board");
+      snapshot.dataset.lfsPuzzleBuffer = "";
+      container.dataset.lfsPuzzleTurn = frame.turn ?? frame.orientation;
+      const roles = { p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen", k: "king" };
+      frame.fen.split(" ")[0].split("/").forEach((rank, row) => {
+        let col = 0;
+        for (const token of rank) {
+          if (/\d/.test(token)) { col += Number(token); continue; }
+          const piece = document.createElement("piece");
+          piece.className = (token === token.toUpperCase() ? "white " : "black ") + roles[token.toLowerCase()];
+          const x = frame.orientation === "black" ? 7 - col : col;
+          const y = frame.orientation === "black" ? 7 - row : row;
+          piece.style.transform = `translate(${x * 100}%, ${y * 100}%)`;
+          snapshot.append(piece);
+          col++;
+        }
+      });
+      container.append(snapshot);
+      mount.append(container);
+      waitingBoard = document.createElement("div");
+      waitingBoard.dataset.lfsPlaylistPrevious = "";
+      waitingBoard.dataset.lfsPuzzleIntro = "";
+      waitingBoard.inert = true;
+      waitingBoard.setAttribute("aria-hidden", "true");
+      waitingBoard.append(mount);
+      wrap.append(waitingBoard);
+      document.documentElement.setAttribute("data-lfs-playlist-waiting", "");
+      document.dispatchEvent(new Event("lfs-self-play-turn-change"));
+    };
+    waitingObserver = new MutationObserver(showPreviousBoard);
+    waitingObserver.observe(document.documentElement, { childList: true, subtree: true });
+    showPreviousBoard();
+  }
   let puzzleBoardModule;
   function loadPuzzleBoard() {
     return puzzleBoardModule ??= import(chrome.runtime.getURL("dist/maia-board.js")).catch(error => {
@@ -1774,6 +1828,7 @@
     }
     if (document.documentElement.hasAttribute("data-lfs-zen-restore-pending") || document.hidden) return;
     lastIntroId = id;
+    document.documentElement.removeAttribute("data-lfs-playlist-flip");
     delete board.closest(".cg-wrap").dataset.lfsPuzzleTurn;
     stopIntro?.();
     const config = flipSettings;
@@ -1782,6 +1837,7 @@
     const { signal } = controller;
     const stop = stopIntro = () => {
       if (stopIntro === stop) stopIntro = null;
+      removeWaitingBoard();
       controller.abort();
     };
     document.addEventListener("keydown", stop, { capture: true, signal });
@@ -1826,12 +1882,15 @@
       const live = readPuzzleBoard(board);
       previousPuzzle = live ?? (state && { ...state, replay: undefined });
 
-      const overlay = document.createElement("div");
+      // Keep the outgoing layer attached throughout loading and rotation.
+      const reuse = waitingBoard?.parentElement === wrap && !!related;
+      const previousFace = reuse ? waitingBoard.querySelector("cg-container") : null;
+      const overlay = reuse ? waitingBoard : document.createElement("div");
       overlay.setAttribute("aria-hidden", "true");
       overlay.dataset.lfsPuzzleIntro = "";
       overlay.inert = true;
       if (position) wrap.dataset.lfsPuzzleTurn = position.turn;
-      wrap.append(overlay);
+      if (!reuse) wrap.append(overlay);
       const oldOpacity = face.style.opacity;
       signal.addEventListener("abort", () => {
         face.style.opacity = oldOpacity;
@@ -1854,12 +1913,23 @@
         }
         container.append(snapshot);
         mount.append(container);
-        overlay.append(mount);
+        if (reuse) overlay.prepend(mount);
+        else overlay.append(mount);
         container.dataset.lfsPuzzleTurn = frame?.turn ?? (wrap.classList.contains("orientation-black") ? "black" : "white");
         return container;
       }
       const incoming = prepareFace(state && { ...state, ...initial });
-      const outgoing = prepareFace(related ?? (state && { ...state, ...(position.replay[0] ?? state) }) ?? live);
+      incoming.style.opacity = "0";
+      face.style.opacity = "0";
+      let outgoing;
+      if (reuse) {
+        outgoing = previousFace;
+        delete waitingBoard.dataset.lfsPlaylistPrevious;
+        waitingBoard = null;
+      } else {
+        outgoing = prepareFace(related ?? (state && { ...state, ...(position.replay[0] ?? state) }) ?? live);
+      }
+      removeWaitingBoard();
       if (state) incoming.dataset.lfsPuzzleTurn = state.turn;
       const replay = state ? preparePuzzleReplay(incoming.querySelector("cg-board"), state, config) : [];
       document.dispatchEvent(new Event("lfs-self-play-turn-change"));
@@ -1870,7 +1940,6 @@
         signal.addEventListener("abort", () => { cancelAnimationFrame(frame); resolve(); }, { once: true });
       });
       if (signal.aborted || !face.isConnected || puzzleId() !== id) return stop();
-      face.style.opacity = "0";
       overlay.dataset.lfsPuzzlePlaying = "";
       const cancel = animateBufferedBoardFlip(outgoing, incoming, config, stop, replay);
       signal.addEventListener("abort", cancel, { once: true });
@@ -2185,6 +2254,10 @@
     flipSettings = settings.normalize(Object.fromEntries(flipKeys.filter(key => key in stored).map(key => [key, stored[key]])));
     hideUserGames = stored.hideUserGames === true;
     pluginEnabled = stored.enabled !== false;
+    if (!pluginEnabled || !flipSettings.boardFlipEnabled || flipSettings.disableAnimations) {
+      removeWaitingBoard();
+      document.documentElement.removeAttribute("data-lfs-playlist-flip");
+    }
     if (pluginEnabled && flipSettings.boardFlipEnabled && !flipSettings.disableAnimations && /^\/training(?:\/|$)/.test(location.pathname)) {
       void loadPuzzleBoard().catch(() => {});
     }
