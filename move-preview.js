@@ -413,17 +413,49 @@
     }));
   }
 
+  function positionDragPiece(drag, rect, x, y) {
+    const piece = drag.piece;
+    const left = x + "%", top = y + "%";
+    if (drag.waiting && piece.style.left === left && piece.style.top === top) return;
+    const animate = drag.waiting && !settings.disableAnimations &&
+      !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let origin;
+    if (animate) {
+      // Sample the running animation before retargeting it.
+      const style = getComputedStyle(piece);
+      origin = { left: parseFloat(style.left) / rect.width * 100, top: parseFloat(style.top) / rect.height * 100 };
+    }
+    drag.hoverAnimation?.cancel();
+    drag.hoverAnimation = null;
+    piece.style.left = left;
+    piece.style.top = top;
+    if (!origin) return;
+    const distance = Math.hypot(x - origin.left, y - origin.top) / 12.5;
+    if (distance < 0.005) return;
+    const base = settings.moveAnimationLichessSpeed ? 250 : settings.moveAnimationDuration;
+    const duration = base * (1 + (settings.moveAnimationTimeDistance ? distance * settings.moveAnimationDistanceFactor : 0));
+    if (duration <= 0) return;
+    const [t1, v1, t2, v2] = settings.moveAnimationCurve;
+    drag.hoverAnimation = piece.animate([
+      { left: origin.left + "%", top: origin.top + "%" }, { left, top }
+    ], { duration, easing: "cubic-bezier(" + [t1, v1 / -90, t2, v2 / -90].join(",") + ")" });
+  }
+
   function updateDragVisual(drag, x, y) {
     const rect = drag.board.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const target = getSquareAtPoint(drag.board, x, y, rect);
     const targetKey = target && boardLogic.squareKey(target);
     const legal = targetKey && (analysisMode ? targetKey !== boardLogic.squareKey(drag.source) : drag.legalTargets.has(targetKey));
-    drag.piece.style.left = `${(x - rect.left) / rect.width * 100}%`;
-    drag.piece.style.top = `${(y - rect.top) / rect.height * 100}%`;
     const blackOrientation = getWrapper(drag.board)?.classList.contains("orientation-black") ?? false;
+    if (drag.waiting) {
+      const square = screenSquare(legal ? target : drag.source, blackOrientation);
+      x = rect.left + (square.col + 0.5) * rect.width / 8;
+      y = rect.top + (square.row + 0.5) * rect.height / 8;
+    }
     const pointerX = (x - rect.left) / rect.width * 100;
     const pointerY = (y - rect.top) / rect.height * 100;
+    positionDragPiece(drag, rect, pointerX, pointerY);
     const source = screenSquare(drag.source, blackOrientation);
     drag.path.setAttribute("d", `M ${source.col * 12.5 + 6.25} ${source.row * 12.5 + 6.25} L ${pointerX} ${pointerY}`);
     if (drag.targetKey === (legal ? targetKey : null)) {
@@ -457,6 +489,7 @@
     if (drag.frame) cancelAnimationFrame(drag.frame);
     drag.frame = 0;
     drag.sourceElement?.classList.remove("lfs-move-preview-drag-source");
+    drag.hoverAnimation?.cancel();
     drag.layer?.remove();
     drag.sourceElement = null;
     drag.layer = null;
@@ -1068,7 +1101,16 @@
   function toggleLock() {
     locked = !locked;
     sessionStorage.setItem(lockKey, locked ? "1" : "0");
-    if (!locked) restore();
+    if (!locked) {
+      cancelPromotion();
+      if (pending) {
+        const drag = pending;
+        pending = null;
+        clearDragVisual(drag);
+        resetSessionDragPreview(drag);
+      }
+      if (active) rewind(active);
+    }
     syncModeButton();
   }
 
@@ -1169,6 +1211,7 @@
   }
 
   document.addEventListener("pointerdown", event => {
+    if (locked && lockButton?.contains(event.target)) return;
     if (pendingPromotion) {
       const choice = event.target?.closest?.("#lfs-move-promotion-choice [data-promotion]");
       if (event.button === 0 && choice) {
@@ -1204,6 +1247,8 @@
       const key = source && boardLogic.squareKey(source);
       const same = key === boardLogic.squareKey(selection.source);
       if (previewClick && board === selection.board && key && !same && (analysisMode || selection.legalTargets.has(key))) {
+        if (selection.frame) cancelAnimationFrame(selection.frame);
+        selection.frame = 0;
         selection.waiting = false;
         selection.secondClick = true;
         selection.pointerId = event.pointerId;
@@ -1232,6 +1277,10 @@
   }, true);
 
   document.addEventListener("pointermove", event => {
+    if (pending?.waiting && event.pointerType === "mouse" && !event.buttons) {
+      scheduleDragVisual(pending, event.clientX, event.clientY);
+      return;
+    }
     if (!pending || event.pointerId !== pending.pointerId) return;
     stopEvent(event);
     scheduleDragVisual(pending, event.clientX, event.clientY);

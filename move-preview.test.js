@@ -231,9 +231,41 @@ test("right-click move preview stays visual and restores the live board", {
         await evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{code:'AltRight',key:'AltGraph',ctrlKey:true,altKey:true}))");
         assert.equal(await evaluate("document.querySelector('#lfs-preview-lock').ariaPressed"), "true");
         await click(96, 0);
+        const hover = async (x, y) => {
+          await mouse("mouseMoved", x, y, "none", 0);
+          await settle();
+          return evaluate("document.querySelector('.lfs-move-preview-drag-piece').style.top");
+        };
+        assert.equal(await hover(270, 210), "43.75%");
+        const halfway = await evaluate(`(() => {
+          const piece = document.querySelector('.lfs-move-preview-drag-piece');
+          const animation = piece.getAnimations().find(a => a.effect.getKeyframes().some(k => k.top));
+          animation.pause();
+          animation.currentTime = animation.effect.getTiming().duration / 2;
+          return parseFloat(getComputedStyle(piece).top);
+        })()`);
+        assert.ok(halfway > 96 && halfway < 224, "pawn glides between e7 and e5");
+        assert.equal(await hover(270, 290), "18.75%");
+        const returnStart = await evaluate(`document.querySelector('.lfs-move-preview-drag-piece')
+          .getAnimations().find(a => a.effect.getKeyframes().some(k => k.top)).effect.getKeyframes()[0].top`);
+        assert.ok(Math.abs(parseFloat(returnStart) * 5.12 - halfway) < 1);
+        assert.equal(await hover(270, 210), "43.75%");
         await click(224, 0);
         assert.equal(await evaluate("!!document.querySelector('#lfs-move-preview piece.black.pawn[data-key=e5]')"), true);
-        await evaluate("document.querySelector('#lfs-preview-lock').click()");
+        await evaluate(`{
+          const button = document.querySelector('#lfs-preview-lock');
+          button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+          button.click();
+        }`);
+        assert.equal(await evaluate("LichessMovePreview.isActive()"), true);
+        await evaluate(`new Promise(resolve => {
+          const start = performance.now();
+          function check() {
+            if (!LichessMovePreview.isActive() || performance.now() - start > 2000) return resolve();
+            requestAnimationFrame(check);
+          }
+          check();
+        })`);
         assert.equal(await evaluate("LichessMovePreview.isActive()"), false);
         assert.equal(await evaluate("!!document.querySelector('cg-board.turn-white piece.white.pawn[data-key=e2]')"), true);
       } finally {
