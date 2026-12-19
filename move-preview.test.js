@@ -217,6 +217,30 @@ test("right-click move preview stays visual and restores the live board", {
     }
     assert.equal(await evaluate("Boolean(window.LichessMovePreview)"), true);
 
+    await t.test("Alt clicks and locked clicks preview moves without changing the board", async () => {
+      const click = async (y, modifiers) => {
+        await mouse("mousePressed", 288, y, "left", 1, modifiers);
+        await mouse("mouseReleased", 288, y, "left", 0, modifiers, false);
+        await settle();
+      };
+      try {
+        await click(416, 1);
+        assert.equal(await evaluate("LichessMovePreview.isActive()"), true);
+        await click(288, 1);
+        assert.equal(await evaluate("!!document.querySelector('#lfs-move-preview piece.white.pawn[data-key=e4]')"), true);
+        await evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{code:'AltRight',key:'AltGraph',ctrlKey:true,altKey:true}))");
+        assert.equal(await evaluate("document.querySelector('#lfs-preview-lock').ariaPressed"), "true");
+        await click(96, 0);
+        await click(224, 0);
+        assert.equal(await evaluate("!!document.querySelector('#lfs-move-preview piece.black.pawn[data-key=e5]')"), true);
+        await evaluate("document.querySelector('#lfs-preview-lock').click()");
+        assert.equal(await evaluate("LichessMovePreview.isActive()"), false);
+        assert.equal(await evaluate("!!document.querySelector('cg-board.turn-white piece.white.pawn[data-key=e2]')"), true);
+      } finally {
+        await evaluate("document.querySelector('#lfs-preview-lock[aria-pressed=true]')?.click(); LichessMovePreview.restore()");
+      }
+    });
+
     await t.test("P switches between free route analysis and normal moves", async () => {
       const toggle = () => evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'p' }))");
       await toggle();
@@ -682,7 +706,7 @@ test("right-click move preview stays visual and restores the live board", {
         actions.remove();
         return [icons.length, icons.every(r => r.right === innerWidth),
           icons.every((r, i) => !i || r.top >= icons[i - 1].bottom), rect.top + rect.bottom === innerHeight];
-      })()`), [3, true, true, true]);
+      })()`), [4, true, true, true]);
       assert.equal(await evaluate("document.getElementById('lfs-preview-mode').click(); document.getElementById('lfs-preview-mode').dataset.mode"), "Wegeanalyse");
       assert.equal(await evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{key:'p'})); document.getElementById('lfs-preview-mode').dataset.mode"), "Zugvorschau");
       await evaluate("document.documentElement.removeAttribute('data-lfs-zen-mode')");

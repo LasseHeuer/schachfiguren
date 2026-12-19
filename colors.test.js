@@ -5606,6 +5606,7 @@ ${marker}`));
     });
 
     await t.test("Puzzle buffering turns and replays on one timeline under load", async () => {
+      const boardLogic = readFileSync(join(root, "move-preview-board.js"), "utf8");
       const playlist = readFileSync(join(root, "puzzle-playlist.js"), "utf8").split("  chrome.storage.local.get([storageKey,")[0] +
         "globalThis.playlistFixture = { navigateToPlaylistPuzzle, startPuzzleIntro, stop: () => stopIntro?.(), seed: state => { previousPuzzle = state; }, configure: values => { flipSettings = { ...flipSettings, ...values }; } }; })(); });";
       const result = await evaluate(`(async () => {
@@ -5619,6 +5620,7 @@ ${marker}`));
         const location = { pathname: "/training/First", assign(path) { location.pathname = path; } };
         const chrome = { runtime: { getURL: path => "/" + path } };
         const mount = () => { ${playlist} };
+        ${boardLogic}
         const ResizeObserver = window.ResizeObserver;
         const active = new Set();
         let observed = 0;
@@ -5631,8 +5633,12 @@ ${marker}`));
         };
         try {
           mount();
-          playlistFixture.seed({ fen: "4k3/8/8/8/8/8/8/R3K3", orientation: "black", turn: "white", dests: [], instant: true });
+          board.closest(".cg-wrap").className = "puzzle__board cg-wrap orientation-black";
+          board.closest(".cg-wrap").dataset.lfsPuzzleTurn = "white";
+          board.innerHTML = '<piece class="white rook" data-key="a1" style="display:block;width:50px;height:50px;transform:translate(700%, 600%)"></piece>';
           playlistFixture.navigateToPlaylistPuzzle("AbC12");
+          board.replaceChildren();
+          board.closest(".cg-wrap").className = "puzzle__board cg-wrap orientation-white";
           const immediate = location.pathname === "/training/AbC12" && board.parentElement.getAnimations().length === 0;
           mount();
           playlistFixture.configure({ boardFlipDurationMs: 900, boardFlipReplayPlyMs: 260 });
@@ -5661,6 +5667,7 @@ ${marker}`));
           const cut = back.effect.getTiming().delay;
           const clocks = away.startTime === back.startTime && cut === away.effect.getTiming().duration;
           const oldPosition = overlay === waitingLayer && outgoing.querySelector("piece.white.rook") === previous &&
+            previous.style.transform === "translate(700%, 600%)" &&
             outgoing.parentElement.classList.contains("orientation-black") &&
             getComputedStyle(incoming).opacity === "0" && getComputedStyle(board.parentElement).opacity === "0";
           const nextLine = incoming.querySelector(".lfs-self-play-turn-outline");

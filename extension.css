@@ -1773,7 +1773,7 @@ html:not([data-lfs-disabled]) #promotion-choice[data-lfs-board-promotion-anchor]
   translate: none !important;
 }
 
-html:not([data-lfs-disabled])[data-lfs-zen-mode] body :is(button, a[href], input, select, textarea, [role="button"]):not(.lfs-zen-next-opponent, .lfs-self-play-zen-actions button, :where(#lfs-preview-mode, .lfs-maia-task-dialog *)),
+html:not([data-lfs-disabled])[data-lfs-zen-mode] body :is(button, a[href], input, select, textarea, [role="button"]):not(.lfs-zen-next-opponent, .lfs-self-play-zen-actions button, :where(#lfs-preview-mode, #lfs-preview-lock, .lfs-maia-task-dialog *)),
 html:not([data-lfs-disabled])[data-lfs-zen-mode] [data-lfs-zen-board] :is(button, a[href], input, select, textarea, [role="button"]):not(.lfs-zen-next-opponent) {
   visibility: hidden !important;
 }
@@ -3990,12 +3990,12 @@ html:not([data-lfs-disabled]) #lfs-move-preview[style*="--lfs-rewind-time"] > pi
   transition: translate var(--lfs-rewind-time) ease-in-out !important;
 }
 
-html:not([data-lfs-disabled]) body #lfs-preview-mode,
-html:not([data-lfs-disabled]) body #lfs-preview-mode * {
+html:not([data-lfs-disabled]) body :is(#lfs-preview-mode, #lfs-preview-lock),
+html:not([data-lfs-disabled]) body :is(#lfs-preview-mode, #lfs-preview-lock) * {
   visibility: visible !important;
 }
 
-#lfs-preview-mode {
+:is(#lfs-preview-mode, #lfs-preview-lock) {
   position: fixed;
   top: 10px;
   right: 12px;
@@ -4011,9 +4011,12 @@ html:not([data-lfs-disabled]) body #lfs-preview-mode * {
   color: #fff;
   cursor: pointer;
 }
-#lfs-preview-mode svg { width: 22px; height: 22px; }
-#lfs-preview-mode[data-mode="Wegeanalyse"] { color: #83e6cf; }
-#lfs-preview-mode:is(:hover, :focus-visible) { background: #355064; outline: 2px solid currentColor; }
+:is(#lfs-preview-mode, #lfs-preview-lock) svg { width: 22px; height: 22px; }
+:is(#lfs-preview-mode, #lfs-preview-lock)[data-mode="Wegeanalyse"] { color: #83e6cf; }
+:is(#lfs-preview-mode, #lfs-preview-lock):is(:hover, :focus-visible) { background: #355064; outline: 2px solid currentColor; }
+#lfs-preview-lock { right: 56px; }
+#lfs-board-icon-menu #lfs-preview-lock[aria-pressed="true"] { color: #83e6cf; background: #18453f; }
+#lfs-board-icon-menu #lfs-preview-lock[aria-pressed="true"] svg { opacity: 1; }
 
 html body .lfs-replay-drop {
   position: fixed;

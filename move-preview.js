@@ -1061,13 +1061,35 @@
     return settings?.enabled !== false && settings?.userArrowMode === "rightClickPreview";
   }
 
-  let modeButton;
+  let modeButton, lockButton;
+  const lockKey = "lfs-preview-lock";
+  let locked = sessionStorage.getItem(lockKey) === "1";
+
+  function toggleLock() {
+    locked = !locked;
+    sessionStorage.setItem(lockKey, locked ? "1" : "0");
+    if (!locked) restore();
+    syncModeButton();
+  }
+
   function syncModeButton() {
     if (!isPreviewEnabled() || !getCurrentMainBoard()) {
       modeButton?.remove();
+      lockButton?.remove();
       return;
     }
     if (!modeButton) {
+      lockButton = document.createElement("button");
+      lockButton.type = "button";
+      lockButton.id = lockKey;
+      lockButton.title = "Dauerhafte Vorschau (AltGr)";
+      lockButton.setAttribute("aria-label", lockButton.title);
+      lockButton.addEventListener("click", toggleLock);
+      const eye = createSvgElement("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+        "stroke-width": 2, "aria-hidden": true });
+      eye.append(createSvgElement("path", { d: "M2 12Q12 -3 22 12Q12 27 2 12Z" }),
+        createSvgElement("circle", { cx: 12, cy: 12, r: 3, fill: "currentColor" }));
+      lockButton.append(eye);
       modeButton = document.createElement("button");
       modeButton.type = "button";
       modeButton.id = "lfs-preview-mode";
@@ -1087,7 +1109,8 @@
           : "M7 17 20 4M10 4h10v10" }));
       modeButton.replaceChildren(svg);
     }
-    if (!modeButton.isConnected) globalThis.LichessBoardOverlay.getIconMenu().prepend(modeButton);
+    if (lockButton.ariaPressed !== String(locked)) lockButton.ariaPressed = String(locked);
+    if (!modeButton.isConnected || !lockButton.isConnected) globalThis.LichessBoardOverlay.getIconMenu().prepend(modeButton, lockButton);
   }
 
   function toggleMode() {
@@ -1161,13 +1184,14 @@
       }
       if (event.button === 2) cancelPromotion();
     }
-    if (event.button === 0 && !event.altKey && active && getBoardFromEvent(event) === active.board) {
+    const previewClick = event.button === 0 && (event.altKey || locked);
+    if (event.button === 0 && !previewClick && active && getBoardFromEvent(event) === active.board) {
       stopEvent(event);
       rewind(active);
       return;
     }
     if (event.button === 0 && active && getBoardFromEvent(event) !== active.board) restore();
-    if ((event.button !== 2 && !(event.button === 0 && event.altKey)) || !isPreviewEnabled()) return;
+    if ((event.button !== 2 && !previewClick) || !isPreviewEnabled()) return;
     const board = getBoardFromEvent(event);
     if (!board || board.id === "lfs-pv-preview" || board.id === previewBoardId) return;
     if (active?.rewinding) restore();
@@ -1175,6 +1199,22 @@
     stopEvent(event);
     if (active && active.board !== board) restore();
     const source = getSquareAtPoint(board, event.clientX, event.clientY);
+    if (pending?.waiting) {
+      const selection = pending;
+      const key = source && boardLogic.squareKey(source);
+      const same = key === boardLogic.squareKey(selection.source);
+      if (previewClick && board === selection.board && key && !same && (analysisMode || selection.legalTargets.has(key))) {
+        selection.waiting = false;
+        selection.secondClick = true;
+        selection.pointerId = event.pointerId;
+        updateDragVisual(selection, event.clientX, event.clientY);
+        return;
+      }
+      pending = null;
+      clearDragVisual(selection);
+      resetSessionDragPreview(selection);
+      if (previewClick && same && board === selection.board) return;
+    }
     const state = active?.board === board ? active.states[active.index] : readBaseState(board);
     if (!source || !state?.board[source.row]?.[source.col] || (!analysisMode && state.board[source.row][source.col][0] !== state.turn)) {
       pending = null;
@@ -1206,6 +1246,18 @@
     pending = null;
     updateDragVisual(drag, event.clientX, event.clientY);
     const { target, targetKey, board, source, state } = drag;
+    const release = getSquareAtPoint(board, event.clientX, event.clientY);
+    if (drag.button === 0 && !drag.secondClick && active?.board === board
+      && (analysisMode || drag.legalTargets.size) && release?.row === source.row && release.col === source.col) {
+      drag.waiting = true;
+      drag.pointerId = null;
+      pending = drag;
+      const rect = board.getBoundingClientRect();
+      const square = screenSquare(source, drag.blackOrientation);
+      updateDragVisual(drag, rect.left + (square.col + 0.5) * rect.width / 8,
+        rect.top + (square.row + 0.5) * rect.height / 8);
+      return;
+    }
     if (!target || !targetKey) {
       clearDragVisual(drag);
       resetSessionDragPreview(drag);
@@ -1234,15 +1286,18 @@
   }, true);
 
   document.addEventListener("keydown", event => {
-    if (event.key?.toLowerCase() === "p" && !event.ctrlKey && !event.metaKey && !event.altKey
-      && !event.shiftKey && !event.isComposing && isPreviewEnabled()
+    const altGr = event.key === "AltGraph" || event.code === "AltRight";
+    if ((altGr || (event.key?.toLowerCase() === "p" && !event.ctrlKey && !event.metaKey && !event.altKey
+      && !event.shiftKey)) && !event.isComposing && isPreviewEnabled()
       && !event.target?.isContentEditable && !event.target?.closest?.("input, textarea, select, [role=textbox]")
       && getCurrentMainBoard()) {
       stopEvent(event);
       if (event.repeat) return;
-      toggleMode();
+      if (altGr) toggleLock();
+      else toggleMode();
       return;
     }
+    if (event.key === "Escape" && active && !pendingPromotion) return restore();
     if (!pendingPromotion) return;
     const promotion = ({ q: "Q", r: "R", b: "B", n: "N" })[event.key.toLowerCase()];
     if (promotion) {
@@ -1273,7 +1328,7 @@
       stopEvent(event);
       return;
     }
-    if (!active || !isPreviewEnabled() || getBoardFromEvent(event) !== active.board || !event.altKey) return;
+    if (!active || !isPreviewEnabled() || getBoardFromEvent(event) !== active.board || (!event.altKey && !locked)) return;
     stopEvent(event);
     if (active.rewinding) return;
     active.wheelDelta += event.deltaY;
