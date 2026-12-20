@@ -217,6 +217,58 @@ test("right-click move preview stays visual and restores the live board", {
     }
     assert.equal(await evaluate("Boolean(window.LichessMovePreview)"), true);
 
+    await t.test("lock tint, native selection and continuation across preview inputs", async () => {
+      const toggle = () => evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{code:'AltRight',key:'AltGraph'}))");
+      const click = async (y, alt = 0) => {
+        await mouse("mousePressed", 288, y, "left", 1, alt);
+        await mouse("mouseReleased", 288, y, "left", 0, alt, false);
+        await settle();
+      };
+      const has = key => evaluate(`!!document.querySelector('#lfs-move-preview piece[data-key=${key}]')`);
+      const mixCount = () => evaluate("document.querySelectorAll('#lfs-move-preview-mix').length");
+      try {
+        await toggle();
+        assert.equal(await mixCount(), 1);
+        await toggle();
+        assert.equal(await mixCount(), 0);
+        for (const alt of [1, 0]) {
+          await evaluate(`document.querySelector('cg-board').addEventListener('mousedown', () => {
+            const square = document.createElement('square');
+            square.className = 'selected';
+            square.style.transform = 'translate(400%,600%)';
+            document.querySelector('cg-board').append(square);
+          }, { once: true })`);
+          await click(416);
+          if (!alt) await toggle();
+          await click(288, alt);
+          assert.equal(await has("e4"), true);
+          assert.equal(await mixCount(), 1);
+          await evaluate("LichessMovePreview.restore(); document.querySelector('cg-board > square.selected').remove()");
+          if (!alt) await toggle();
+        }
+        for (const alt of [false, true]) {
+          await drag("e2", "e4", false, alt);
+          await evaluate(`{
+            const button = document.querySelector('#lfs-preview-lock');
+            button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+            button.click();
+          }`);
+          await click(96);
+          await click(224);
+          assert.equal(await has("e4"), true);
+          assert.equal(await has("e5"), true);
+          await toggle();
+          await toggle();
+          await settle();
+          assert.equal(await has("e5"), true);
+          await evaluate("LichessMovePreview.restore()");
+          await toggle();
+        }
+      } finally {
+        await evaluate("document.querySelector('cg-board > square.selected')?.remove(); LichessMovePreview.restore(); document.querySelector('#lfs-preview-lock[aria-pressed=true]')?.click()");
+      }
+    });
+
     await t.test("Alt clicks and locked clicks preview moves without changing the board", async () => {
       const click = async (y, modifiers) => {
         await mouse("mousePressed", 288, y, "left", 1, modifiers);

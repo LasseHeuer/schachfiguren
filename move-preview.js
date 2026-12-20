@@ -802,6 +802,7 @@
           const dy = screen.row * 100 - parseFloat(element.style.top) * 8;
           if (dx || dy || element.style.translate) element.style.translate = dx + "% " + dy + "%";
         } else {
+          if (element.style.translate) element.style.removeProperty("translate");
           element.style.left = screen.col * 12.5 + "%";
           element.style.top = screen.row * 12.5 + "%";
         }
@@ -818,6 +819,29 @@
     document.dispatchEvent(new CustomEvent("lfs-hover-preview-change", { detail: overlay }));
   }
 
+  // The lock can be visible before a position or a move has been selected.
+  let idleMix = null;
+  function syncIdleMix() {
+    const board = locked && !active && isPreviewEnabled() ? getCurrentMainBoard() : null;
+    const wrapper = board && getWrapper(board);
+    if (idleMix && (idleMix.board !== board || idleMix.wrapper !== wrapper)) {
+      idleMix.observer.disconnect();
+      idleMix.mixOverlay.remove();
+      idleMix = null;
+    }
+    if (!wrapper) return;
+    if (!idleMix) {
+      const observer = new ResizeObserver(() => {
+        if (idleMix?.board === board) alignPreviewLayer(board, idleMix.mixOverlay);
+      });
+      idleMix = { board, wrapper, observer };
+      observer.observe(board);
+      observer.observe(wrapper);
+    }
+    ensurePreviewMix(idleMix);
+    alignPreviewLayer(board, idleMix.mixOverlay);
+  }
+
   function ensurePreviewMix(session) {
     if (!session.mixOverlay) {
       session.mixOverlay = document.createElement("div");
@@ -826,7 +850,7 @@
     }
     session.mixOverlay.style.backgroundColor = settings.movePreviewMixColor;
     session.mixOverlay.style.opacity = String(settings.movePreviewMixPercent / 100);
-    session.wrapper.append(session.mixOverlay);
+    if (session.wrapper.lastElementChild !== session.mixOverlay) session.wrapper.append(session.mixOverlay);
   }
 
   function stopObservers() {
@@ -852,6 +876,7 @@
     restoreMaterial(session);
     session.overlay?.remove();
     session.mixOverlay?.remove();
+    syncIdleMix();
     session.board.removeAttribute("data-lfs-move-preview-active");
     session.board.removeAttribute("data-lfs-move-preview-turn");
     document.dispatchEvent(new CustomEvent("lfs-hover-preview-change", { detail: session.board }));
@@ -945,6 +970,7 @@
       overlay: null, svg: null, wheelDelta: 0
     };
     active = session;
+    syncIdleMix();
     monitorSession(session);
     return session;
   }
@@ -1101,7 +1127,13 @@
   function toggleLock() {
     locked = !locked;
     sessionStorage.setItem(lockKey, locked ? "1" : "0");
-    if (!locked) {
+    if (locked && active?.rewinding) {
+      cancelAnimationFrame(active.rewindFrame);
+      active.index = active.rewinding.index;
+      active.rewinding = null;
+      active.overlay.style.removeProperty("--lfs-rewind-time");
+      render(active);
+    } else if (!locked) {
       cancelPromotion();
       if (pending) {
         const drag = pending;
@@ -1115,6 +1147,7 @@
   }
 
   function syncModeButton() {
+    syncIdleMix();
     if (!isPreviewEnabled() || !getCurrentMainBoard()) {
       modeButton?.remove();
       lockButton?.remove();
@@ -1170,10 +1203,10 @@
   async function rewind(session) {
     if (analysisMode || !session.index || session.rewinding || pending || settings.disableAnimations ||
       document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return restore();
-    session.rewinding = true;
+    const rewindToken = session.rewinding = { index: session.index };
     try {
       const { replaySchedule, rewindSettings } = await import(chrome.runtime.getURL("board-flip.mjs"));
-      if (active !== session) return;
+      if (active !== session || session.rewinding !== rewindToken) return;
       const count = session.index;
       const distances = session.moves.slice(0, count).reverse().map(({ from, to }) =>
         Math.hypot(to.col - from.col, to.row - from.row));
@@ -1181,7 +1214,7 @@
       const duration = moves.at(-1).end;
       let start, index = 0;
       function tick(now) {
-        if (active !== session) return;
+        if (active !== session || session.rewinding !== rewindToken) return;
         start ??= now;
         const elapsed = now - start;
         if (elapsed >= duration) return restore();
@@ -1196,7 +1229,7 @@
       }
       session.rewindFrame = requestAnimationFrame(tick);
     } catch (error) {
-      if (active === session) restore();
+      if (active === session && session.rewinding === rewindToken) restore();
       console.warn("Preview rewind unavailable", error);
     }
   }
@@ -1211,7 +1244,7 @@
   }
 
   document.addEventListener("pointerdown", event => {
-    if (locked && lockButton?.contains(event.target)) return;
+    if (lockButton?.contains(event.target)) return;
     if (pendingPromotion) {
       const choice = event.target?.closest?.("#lfs-move-promotion-choice [data-promotion]");
       if (event.button === 0 && choice) {
@@ -1241,7 +1274,7 @@
     requestMainFen();
     stopEvent(event);
     if (active && active.board !== board) restore();
-    const source = getSquareAtPoint(board, event.clientX, event.clientY);
+    let source = getSquareAtPoint(board, event.clientX, event.clientY);
     if (pending?.waiting) {
       const selection = pending;
       const key = source && boardLogic.squareKey(source);
@@ -1261,12 +1294,25 @@
       if (previewClick && same && board === selection.board) return;
     }
     const state = active?.board === board ? active.states[active.index] : readBaseState(board);
+    // Only the live position can inherit Chessground's normal left-click selection.
+    // Route the destination through the same drag/release path, including promotion.
+    const selected = !active && previewClick && source && state && board.querySelector(":scope > square.selected");
+    let secondClick = false;
+    if (selected) {
+      const origin = getPieceSquare(board, selected, state.blackOrientation);
+      const piece = origin && state.board[origin.row][origin.col];
+      if (piece && (analysisMode || piece[0] === state.turn)
+        && (origin.row !== source.row || origin.col !== source.col) && previewMove(state, origin, source, "Q")) {
+        source = origin;
+        secondClick = true;
+      }
+    }
     if (!source || !state?.board[source.row]?.[source.col] || (!analysisMode && state.board[source.row][source.col][0] !== state.turn)) {
       pending = null;
       return;
     }
     const legalTargets = new Set(analysisMode ? [] : boardLogic.getLegalMoves(state, source).map(move => boardLogic.squareKey(move)));
-    pending = { board, source, state, legalTargets, pointerId: event.pointerId, button: event.button };
+    pending = { board, source, state, legalTargets, secondClick, pointerId: event.pointerId, button: event.button };
     if (!active && (analysisMode || legalTargets.size)) {
       const session = startSession(board, state);
       if (session) session.provisional = true;
