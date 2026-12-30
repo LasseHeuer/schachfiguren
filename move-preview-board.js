@@ -271,15 +271,17 @@
       if (ancestors.size) break;
     }
     const edges = new Map();
+    const steps = new Map();
     const threats = new Map();
     const turns = new Map();
     const point = ({ row, col }) => ({ row, col });
     for (const node of ancestors) {
       if (node.threatened) threats.set(squareKey(node), { row: node.row, col: node.col });
       for (const parent of node.parents) {
-        edges.set(squareKey(parent) + squareKey(node), [
-          { row: parent.row, col: parent.col }, { row: node.row, col: node.col }
-        ]);
+        const edge = squareKey(parent) + squareKey(node);
+        edges.set(edge, [point(parent), point(node)]);
+        // Capture histories can reach the same square on different moves.
+        steps.set(edge + ":" + node.distance, { from: point(parent), to: point(node), number: node.distance });
         // Keep actual adjacent moves together even when routes branch or merge.
         for (const previous of parent.parents) {
           const key = squareKey(previous) + squareKey(parent) + squareKey(node);
@@ -291,11 +293,139 @@
         ancestors.add(parent);
       }
     }
-    return { distance, edges: [...edges.values()], turns: [...turns.values()], threats: [...threats.values()] };
+    return { distance, edges: [...edges.values()], steps: [...steps.values()], turns: [...turns.values()], threats: [...threats.values()] };
   }
 
   function previewRoutes(state, from, to) {
     return shortestRoutes(state, from, to, true);
+  }
+
+  // Lay out all routes together in the preview SVG's 100 × 100 view box.
+  function layoutPreviewRoutes(entries, blackOrientation, cornerRadiusPercent = 25) {
+    const squares = new Map();
+    const segments = [];
+    for (const { pieceId, color, to, routes } of entries) {
+      function stop(square, number) {
+        const key = squareKey(square);
+        if (!squares.has(key)) squares.set(key, new Map());
+        const visits = squares.get(key);
+        const id = pieceId + ":" + number;
+        if (!visits.has(id)) {
+          const x = (square.col + 0.5) * 12.5;
+          const y = (square.row + 0.5) * 12.5;
+          visits.set(id, {
+            key, pieceId, color, number, square, label: number !== 0 || routes.distance === 0,
+            tint: 0, spread: 1,
+            x: blackOrientation ? 100 - x : x, y: blackOrientation ? 100 - y : y,
+            dx: 0, dy: 0, horizontal: 0, vertical: 0, incoming: [], outgoing: []
+          });
+        }
+        return visits.get(id);
+      }
+      if (!Number.isFinite(routes.distance) || routes.distance === 0) stop(to, routes.distance);
+      for (const step of routes.steps ?? []) {
+        const a = stop(step.from, step.number - 1);
+        const b = stop(step.to, step.number);
+        const length = Math.hypot(b.x - a.x, b.y - a.y);
+        const direction = { x: (b.x - a.x) / length, y: (b.y - a.y) / length };
+        a.outgoing.push(direction);
+        b.incoming.push(direction);
+        for (const point of [a, b]) {
+          point.horizontal += Math.abs(direction.x);
+          point.vertical += Math.abs(direction.y);
+        }
+        segments.push({ a, b, branch: a.outgoing.length - 1 });
+      }
+    }
+
+    const stops = [];
+    for (const visits of squares.values()) {
+      const group = [...visits.values()];
+      // Split across the direction of travel. Sort by approach so parallel
+      // routes keep their lanes when they share several consecutive squares.
+      const stack = group.reduce((sum, p) => sum + p.horizontal - p.vertical, 0) > 0;
+      const axis = stack ? "y" : "x";
+      const approach = p => p.incoming.length
+        ? -p.incoming.reduce((sum, d) => sum + d[axis], 0) / p.incoming.length
+        : p.outgoing[0]?.[axis] ?? 0;
+      group.sort((a, b) => approach(a) - approach(b) || a.pieceId.localeCompare(b.pieceId) || a.number - b.number);
+      const columns = Math.ceil(Math.sqrt(group.length));
+      const rows = Math.ceil(group.length / columns);
+      const spacing = Math.min(5.1, 10.5 / columns);
+      group.forEach((point, index) => {
+        const row = Math.floor(index / columns);
+        const count = Math.min(columns, group.length - row * columns);
+        const across = (index % columns - (count - 1) / 2) * spacing;
+        const along = (row - (rows - 1) / 2) * spacing;
+        point.dx = stack ? along : across;
+        point.dy = stack ? across : along;
+        point.x += point.dx;
+        point.y += point.dy;
+        point.radius = point.label ? spacing * 0.45 : 0;
+        if (point.label) stops.push(point);
+      });
+    }
+
+    // Split the available colour range only at forks. Each branch keeps
+    // its shade until a merge, where the common route returns to neutral.
+    // Work in move order without enumerating every possible combination.
+    segments.sort((left, right) => left.b.number - right.b.number);
+    for (const segment of segments) {
+      const { a, b } = segment;
+      const n = a.outgoing.length;
+      const spread = a.spread / n;
+      segment.tint = a.tint + (2 * segment.branch + 1 - n) * spread;
+      if (b.incoming.length === 1) {
+        b.tint = segment.tint;
+        b.spread = spread;
+      }
+    }
+
+    // When same-colour pieces meet, prefer opposite shades at shared stops.
+    // Invert the whole piece's palette so its segments still match its labels.
+    const polarity = new Map();
+    const shared = stops.filter(p => squares.get(p.key).size > 1);
+    const previousTints = new Map();
+    for (const { pieceId, color } of entries) {
+      const visits = shared.filter(p => p.pieceId === pieceId);
+      const similarity = visits.reduce((sum, p) => sum + p.tint * (previousTints.get(color + p.key) ?? 0), 0);
+      const sign = similarity > 0 ? -1 : 1;
+      polarity.set(pieceId, sign);
+      for (const p of visits) {
+        const key = color + p.key;
+        previousTints.set(key, (previousTints.get(key) ?? 0) + sign * p.tint);
+      }
+    }
+    for (const p of stops) p.tint *= polarity.get(p.pieceId);
+
+    const bend = Math.max(0, Math.min(100, cornerRadiusPercent)) / 100;
+    for (const segment of segments) {
+      const { a, b } = segment;
+      segment.tint *= polarity.get(b.pieceId);
+      const length = Math.hypot(b.x - a.x, b.y - a.y);
+      const direction = { x: (b.x - a.x) / length, y: (b.y - a.y) / length };
+      // Ease into a shared lane or a turn, leaving a gap for the numeral.
+      function end(point, sign, adjacent) {
+        const other = adjacent.length === 1 ? adjacent[0] : direction;
+        // Leave the number on its own side before crossing into another lane.
+        const weight = bend * 0.5;
+        let x = direction.x + (other.x - direction.x) * weight + sign * point.dx * 0.18;
+        let y = direction.y + (other.y - direction.y) * weight + sign * point.dy * 0.18;
+        const norm = Math.hypot(x, y);
+        x = sign * (norm > 0.01 ? x / norm : direction.x);
+        y = sign * (norm > 0.01 ? y / norm : direction.y);
+        const gap = point.radius * 1.12;
+        const reach = gap + Math.min(6, (length - a.radius - b.radius) * 0.32);
+        return {
+          tip: `${point.x + x * gap} ${point.y + y * gap}`,
+          control: `${point.x + x * reach} ${point.y + y * reach}`
+        };
+      }
+      const start = end(a, 1, a.incoming);
+      const endPoint = end(b, -1, b.outgoing);
+      segment.d = `M ${start.tip} C ${start.control} ${endPoint.control} ${endPoint.tip}`;
+    }
+    return { segments, stops };
   }
 
   function getLegalMoves(state, from) {
@@ -379,6 +509,7 @@
     squareKey,
     shortestRoutes,
     previewRoutes,
+    layoutPreviewRoutes,
     getLegalMoves,
     applyMove,
     getPlacement,

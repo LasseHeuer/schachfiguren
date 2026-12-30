@@ -133,3 +133,54 @@ test("a defended destination does not excuse extra attacked stops", () => {
   assert.equal(detour.distance, 3);
   assert.deepEqual(detour.threats.map(chess.squareKey), ["d3"]);
 });
+
+test("numbered route segments retain both alternatives and merge the final stop", () => {
+  const state = chess.parseFen("7k/8/8/8/8/8/8/R6K w - - 0 1");
+  const to = chess.parseSquare("e5");
+  const routes = chess.previewRoutes(state, chess.parseSquare("a1"), to);
+  const entry = { pieceId: "w-7-0", color: "w", to, routes };
+  const { stops, segments } = chess.layoutPreviewRoutes([entry], false);
+  assert.deepEqual(stops.map(p => p.key + ":" + p.number).sort(), ["a5:1", "e1:1", "e5:2"]);
+  assert.equal(segments.length, 4);
+  const [first, second] = stops.filter(stop => stop.number === 1);
+  assert.notEqual(first.tint, second.tint);
+  assert.equal(stops.find(stop => stop.key === "e5").tint, 0);
+  for (const { a, b, d, tint } of segments) {
+    assert.equal(tint, a.number === 0 ? b.tint : a.tint);
+    assert.equal(b.number, a.number + 1);
+    assert.ok(!d.includes("NaN"));
+    assert.notEqual(d.split(" ").slice(-2).join(" "), b.x + " " + b.y);
+  }
+  const flipped = chess.layoutPreviewRoutes([entry], true);
+  for (const p of stops) {
+    const other = flipped.stops.find(q => q.key === p.key);
+    assert.equal(p.x + other.x, 100);
+    assert.equal(p.y + other.y, 100);
+  }
+});
+
+test("shared squares separate opposing routes, reused stops and parallel segments", () => {
+  const points = ["d1", "d2", "d3", "d4"].map(chess.parseSquare);
+  const steps = points.slice(1).map((to, i) => ({ from: points[i], to, number: i + 1 }));
+  const entries = ["w", "b"].map(color => ({
+    pieceId: color + "-1", color, to: points[3], routes: { distance: 3, steps }
+  }));
+  const { stops, segments } = chess.layoutPreviewRoutes(entries, false);
+  const shared = stops.filter(p => p.key === "d2");
+  assert.equal(shared.length, 2);
+  assert.ok(Math.abs(shared[0].x - shared[1].x) > shared[0].radius + shared[1].radius);
+  assert.equal(new Set(segments.map(s => s.d)).size, 6);
+  assert.ok(segments.every(s => s.d.includes(" C ")));
+  const again = [...steps, { from: points[3], to: points[1], number: 4 }];
+  const revisit = chess.layoutPreviewRoutes([{ ...entries[0], routes: { distance: 4, steps: again } }], false);
+  assert.deepEqual(revisit.stops.filter(p => p.key === "d2").map(p => p.number), [1, 4]);
+});
+
+test("an unreachable square has an infinity marker and no invented path", () => {
+  const state = chess.parseFen("7k/8/8/8/8/8/8/B6K w - - 0 1");
+  const to = chess.parseSquare("a2");
+  const routes = chess.previewRoutes(state, chess.parseSquare("a1"), to);
+  const { stops, segments } = chess.layoutPreviewRoutes([{ pieceId: "w-7-0", color: "w", to, routes }], true);
+  assert.equal(segments.length, 0);
+  assert.deepEqual(stops.map(p => [p.key, p.number]), [["a2", Infinity]]);
+});

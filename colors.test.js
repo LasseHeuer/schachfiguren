@@ -2211,6 +2211,7 @@ test("user arrow settings use stable defaults and supported limits", () => {
   assert.equal(defaults.userArrowWidthPercent, 3);
   assert.equal(defaults.userArrowOpacity, 100);
   assert.equal(defaults.userArrowCornerRadiusPercent, 25);
+  assert.equal(defaults.routeColorVariationPercent, 18);
   assert.equal(defaults.userArrowDashLengthPercent, 5);
   assert.equal(defaults.userArrowDashGapPercent, 3);
   assert.equal(defaults.userArrowDashed, false);
@@ -2221,6 +2222,7 @@ test("user arrow settings use stable defaults and supported limits", () => {
   for (const [key, entries] of Object.entries({
     userArrowWidthPercent: [[0.5, 0.5], [12, 12], [25, 20], [-1, 0.5], ["invalid", 3]],
     userArrowOpacity: [[0, 0], [45, 45], [120, 100], [-1, 0], ["invalid", 100]],
+    routeColorVariationPercent: [[0, 0], [45, 45], [-5, 0], [120, 100], ["invalid", 18]],
     userArrowCornerRadiusPercent: [[0, 0], [25, 25], [100, 100], [-1, 0], [120, 100], ["invalid", 25]],
     userArrowDashLengthPercent: [[1, 1], [50, 50], [120, 100], [0, 1], ["invalid", 5]],
     userArrowDashGapPercent: [[0, 0], [30, 30], [120, 100], [-1, 0], ["invalid", 3]]
@@ -2246,6 +2248,8 @@ test("move preview board mix defaults to white at 20 percent and exposes both co
   for (const file of ["options.html", "popup.html"]) {
     const html = readFileSync(join(__dirname, file), "utf8");
     assert.match(html, /<input[^>]*type="range"[^>]*data-setting="movePreviewMixPercent"/);
+    assert.match(html, /<input[^>]*type="range"[^>]*data-setting="routeColorVariationPercent"/);
+    assert.match(html, /<output data-value-for="routeColorVariationPercent"/);
     assert.match(html, /<input[^>]*type="color"[^>]*data-setting="movePreviewMixColor"/);
   }
 });
@@ -4634,6 +4638,103 @@ ${marker}`);
         ...Array.from({ length: 5 }, () => Array(6).fill(true)),
         Array(6).fill(false)
       ]);
+    });
+    await t.test("live mini boards scroll with independent, size-adjusted timelines", async () => {
+      const source = readFileSync(join(root, "content.js"), "utf8");
+      const result = await evaluate(`(async () => {
+        const frame = document.createElement('iframe');
+        frame.style.cssText = 'position:fixed;left:0;top:0;width:500px;height:300px';
+        document.body.append(frame);
+        const win = frame.contentWindow;
+        const doc = win.document;
+        win.LichessSettings = { ...LichessSettings, defaults: { ...LichessSettings.defaults, zenClockShowTimeOnlyWhenLow: false } };
+        win.postMessage = () => {};
+        win.chrome = {
+          runtime: { onMessage: { addListener() {} } },
+          storage: { local: { get() {} }, onChanged: { addListener() {} } }
+        };
+        const tick = () => new Promise(resolve => win.requestAnimationFrame(() => win.requestAnimationFrame(resolve)));
+        const game = (id, width, time) => {
+          const element = doc.createElement('a');
+          element.className = 'mini-game';
+          element.dataset.live = id;
+          element.href = '/' + id + '/white';
+          element.style.display = 'block';
+          element.innerHTML = '<div class="mini-game__clock">' + time + '</div>'
+            + '<div class="cg-wrap orientation-white" style="width:' + width + 'px;height:' + width + 'px">'
+            + '<cg-board style="display:block;width:100%;height:100%"></cg-board></div>'
+            + '<div class="mini-game__clock">' + time + '</div>';
+          return element;
+        };
+        try {
+          const style = doc.createElement('style');
+          style.textContent = ${JSON.stringify(readFileSync(join(root, "extension.css"), "utf8"))};
+          doc.head.append(style);
+          win.eval(${JSON.stringify(source)});
+          const list = doc.createElement('main');
+          list.style.cssText = 'height:120px;overflow:auto';
+          const a = game('game0001', 140, '5:00');
+          const b = game('game0002', 480, '1:00');
+          b.querySelector('.cg-wrap').className = 'cg-wrap orientation-black';
+          list.append(a, b);
+          doc.body.append(list);
+          await tick();
+          const games = [a,b];
+          const geometry = () => games.map(game => {
+            const board = game.querySelector('cg-board').getBoundingClientRect();
+            const bar = game.querySelector('.lfs-zen-clock-bar').getBoundingClientRect();
+            const fill = game.querySelector('.lfs-zen-clock-fill');
+            return { top: board.top, offset: bar.top - board.top, width: bar.width,
+              stroke: parseFloat(win.getComputedStyle(fill).strokeWidth),
+              color: fill.closest('.lfs-zen-clock').dataset.playerColor };
+          });
+          const progress = () => games.map(game => [...game.querySelectorAll('.lfs-zen-clock-fill')]
+            .map(path => path.getAttribute('stroke-dasharray')));
+          const before = geometry();
+          list.scrollTop = 67;
+          const after = geometry();
+          a.querySelector('.mini-game__clock').firstChild.data = '2:30';
+          b.querySelector('.mini-game__clock').firstChild.data = '0:15';
+          await tick();
+          const updated = progress();
+          const gradients = new Set([...list.querySelectorAll('linearGradient')].map(g => g.id)).size;
+          const wrapper = a.querySelector('.cg-wrap');
+          wrapper.style.width = wrapper.style.height = '480px';
+          await tick();
+          await tick();
+          const resized = geometry()[0];
+          list.scrollTop = 0;
+          const clock = a.querySelector('.mini-game__clock');
+          clock.classList.add('running');
+          // The stroke skips changes below 0.01% (30 ms on this five-minute clock).
+          for (let n = 0; n < 8 && parseFloat(progress()[0][0]) === 50; n++) await tick();
+          const running = progress();
+          clock.classList.remove('running');
+          a.dataset.live = 'game0003';
+          await tick();
+          const reused = progress();
+          b.querySelectorAll('.mini-game__clock').forEach(clock => clock.remove());
+          await tick();
+          return { before, after, updated, gradients, resized, running, reused, finished: progress() };
+        } finally {
+          frame.remove();
+        }
+      })()`);
+      for (const [i, board] of result.before.entries()) {
+        assert.equal(result.after[i].top, board.top - 67);
+        assert.equal(result.after[i].offset, board.offset, "no animation frame needed to catch up");
+        assert.ok(board.offset < 0 && board.offset > -10 && board.width > [140, 480][i]);
+      }
+      assert.ok(result.before[0].stroke > 0 && result.before[0].stroke < result.before[1].stroke);
+      assert.deepEqual(result.before.map(b => b.color), ["black", "white"]);
+      assert.equal(result.gradients, 4);
+      assert.equal(result.resized.stroke, result.before[1].stroke);
+      assert.equal(result.resized.width, result.before[1].width);
+      assert.ok(parseFloat(result.running[0][0]) < 50);
+      assert.deepEqual(result.running[1], result.updated[1]);
+      assert.deepEqual(result.updated, [["50 100", "100 100"], ["25 100", "100 100"]]);
+      assert.deepEqual(result.reused, [["100 100", "100 100"], ["25 100", "100 100"]]);
+      assert.deepEqual(result.finished, [["100 100", "100 100"], []]);
     });
     await t.test("spectator timelines follow the selected live game on the same page", async () => {
       const source = readFileSync(join(root, "content.js"), "utf8");

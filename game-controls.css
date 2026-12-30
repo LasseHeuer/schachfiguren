@@ -1,0 +1,99 @@
+/* Local game controls appear both on Lichess and in extension frames. */
+:is(.maia-shell, #self-play-task-editor, .lfs-maia-style-panel, .lfs-maia-task-dialog, .lfs-maia-session-timer) {
+  --game-surface: color-mix(in srgb, var(--lfs-board-dark-active, #484848) 18%, var(--c-bg-box, #262626));
+  --game-field: color-mix(in srgb, var(--lfs-board-light-active, #777) 35%, var(--game-surface));
+  --game-hover: color-mix(in srgb, var(--c-font, #eee) 12%, var(--game-field));
+  --game-ink: var(--c-font, #eee);
+  --game-dim: color-mix(in srgb, var(--game-ink) 74%, var(--game-surface));
+}
+
+:is(.lfs-maia-style-control, .maia-style-control, #self-play-settings label, .maia-session-duration) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 0.6rem;
+  color: var(--game-ink);
+  font-size: 13px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+:is(.lfs-maia-style-control, .maia-style-control, #self-play-settings, .maia-session-duration) output {
+  grid-area: 1 / 2;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--game-ink);
+}
+
+:is(.lfs-maia-style-ends, .maia-style-control-range:not(input)) {
+  display: flex;
+  justify-content: space-between;
+  grid-column: 1 / -1;
+  gap: 0.5rem;
+  color: var(--game-dim);
+  font-size: 11px;
+}
+
+:is(.lfs-maia-style-control, .maia-shell) input[type="range"] {
+  grid-column: 1 / -1;
+  appearance: none;
+  width: 100%;
+  min-width: 0;
+  height: 22px;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: var(--game-ink);
+  cursor: pointer;
+}
+:is(.lfs-maia-style-control, .maia-shell) input[type="range"]::-webkit-slider-runnable-track {
+  height: 3px;
+  background: color-mix(in srgb, var(--game-ink) 28%, var(--game-field));
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+:is(.lfs-maia-style-control, .maia-shell) input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  margin-top: -4px;
+  background: var(--game-ink);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+:is(.lfs-maia-style-control, .maia-shell) input[type="range"]:is(:hover, :focus-visible)::-webkit-slider-thumb {
+  background: var(--c-primary, var(--game-ink));
+  transform: scale(1.2);
+}
+
+:is(.lfs-maia-style-panel, .maia-style-panel, #self-play-setup) {
+  min-width: 0;
+  padding: 16px;
+  background: var(--game-surface);
+  color: var(--game-ink);
+  box-sizing: border-box;
+}
+:is(.lfs-maia-style-panel, .maia-style-panel, #self-play-setup) h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: inherit;
+}
+:is(.lfs-maia-style-controls, .maia-style-controls) {
+  display: grid;
+  gap: 14px;
+}
+:is(.maia-shell, #self-play-task-editor, .lfs-maia-task-dialog, .lfs-maia-session-timer, .lfs-maia-style-panel) :focus-visible:not(.maia-square) {
+  outline: 0;
+  background-color: var(--game-hover);
+  color: var(--game-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

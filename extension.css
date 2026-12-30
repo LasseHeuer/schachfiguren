@@ -337,13 +337,14 @@ html:not([data-lfs-disabled])[data-lfs-blunder-training="active"] :is(.analyse__
   box-sizing: border-box;
   min-height: 2.15rem;
   padding: 0.4rem 0.7rem;
-  border: 1px solid var(--c-border, oklch(0.738018666131950 0.000000027508905 89.875562537916));
+  border: 0;
+  box-shadow: none;
   background: var(--c-bg-high, oklch(0.949119254399155 0.000000035377467 89.875562714212));
   color: var(--c-font, oklch(0.321092509068037 0.000000011968401 89.875562741511));
   font: inherit;
   text-align: center;
   cursor: pointer;
-  border-radius: 5px;
+  border-radius: 0;
   line-height: 1.35;
 }
 
@@ -1135,7 +1136,8 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode][data-lfs-zen-restore-pending] #
   visibility: hidden !important;
 }
 
-html:not([data-lfs-disabled])[data-lfs-zen-mode][data-lfs-zen-restore-pending] #lfs-zen-clock-overlay {
+html:not([data-lfs-disabled])[data-lfs-zen-mode][data-lfs-zen-restore-pending] .lfs-mini-clock-overlay,
+#lfs-zen-clock-overlay {
   display: none !important;
 }
 
@@ -1209,7 +1211,7 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode] #lfs-zen-clock-overlay {
   pointer-events: none !important;
 }
 
-#lfs-zen-clock-overlay .lfs-zen-clock {
+:is(#lfs-zen-clock-overlay, .lfs-mini-clock-overlay) .lfs-zen-clock {
   position: fixed !important;
   display: flex !important;
   flex-direction: column !important;
@@ -1221,11 +1223,11 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode] #lfs-zen-clock-overlay {
   text-align: center !important;
 }
 
-#lfs-zen-clock-overlay .lfs-zen-clock[hidden] {
+:is(#lfs-zen-clock-overlay, .lfs-mini-clock-overlay) .lfs-zen-clock[hidden] {
   display: none !important;
 }
 
-#lfs-zen-clock-overlay .lfs-zen-clock-time {
+:is(#lfs-zen-clock-overlay, .lfs-mini-clock-overlay) .lfs-zen-clock-time {
   display: block !important;
   color: var(--c-font, oklch(0.251964748219976 0.000000009391733 89.875563765988)) !important;
   font: 600 var(--lfs-zen-clock-font-size) / 1.1 system-ui, sans-serif !important;
@@ -1233,15 +1235,15 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode] #lfs-zen-clock-overlay {
   white-space: nowrap !important;
 }
 
-html:not([data-lfs-zen-mode]) #lfs-zen-clock-overlay .lfs-zen-clock-time {
+html:not([data-lfs-zen-mode]) :is(#lfs-zen-clock-overlay, .lfs-mini-clock-overlay) .lfs-zen-clock-time {
   display: none !important;
 }
 
-#lfs-zen-clock-overlay .lfs-zen-clock-time[hidden] {
+:is(#lfs-zen-clock-overlay, .lfs-mini-clock-overlay) .lfs-zen-clock-time[hidden] {
   display: none !important;
 }
 
-#lfs-zen-clock-overlay .lfs-zen-clock-bar {
+:is(#lfs-zen-clock-overlay, .lfs-mini-clock-overlay) .lfs-zen-clock-bar {
   position: fixed !important;
   display: block !important;
   overflow: visible !important;
@@ -1251,7 +1253,7 @@ html:not([data-lfs-zen-mode]) #lfs-zen-clock-overlay .lfs-zen-clock-time {
   box-shadow: none !important;
 }
 
-#lfs-zen-clock-overlay .lfs-zen-clock-bar path {
+:is(#lfs-zen-clock-overlay, .lfs-mini-clock-overlay) .lfs-zen-clock-bar path {
   fill: none !important;
   stroke-width: var(--lfs-zen-clock-line-thickness) !important;
   stroke-linecap: butt !important;
@@ -1259,12 +1261,35 @@ html:not([data-lfs-zen-mode]) #lfs-zen-clock-overlay .lfs-zen-clock-time {
   transition: none !important;
 }
 
-#lfs-zen-clock-overlay .lfs-zen-clock-fill {
+:is(#lfs-zen-clock-overlay, .lfs-mini-clock-overlay) .lfs-zen-clock-fill {
   stroke: var(--lfs-zen-clock-player-color, var(--lfs-white-piece-color, oklch(0.599740930068773 0.172188795606971 40.184529469491))) !important;
 }
 
-#lfs-zen-clock-overlay .lfs-zen-clock[data-player-color="black"] {
+:is(#lfs-zen-clock-overlay, .lfs-mini-clock-overlay) .lfs-zen-clock[data-player-color="black"] {
   --lfs-zen-clock-player-color: var(--lfs-black-piece-color, oklch(0.674238427247811 0.120655575344413 228.510181577896));
+}
+
+/* Scroll with the board, including inside nested game lists. */
+html:not([data-lfs-disabled]) .mini-game:has(.lfs-mini-clock-overlay),
+html:not([data-lfs-disabled]) .cg-wrap:has(> .lfs-mini-clock-overlay) {
+  overflow: visible !important;
+}
+html:not([data-lfs-disabled]):not([data-lfs-zen-mode]) .cg-wrap > :is(#lfs-zen-clock-overlay[data-board-local][data-active], .lfs-mini-clock-overlay) {
+  position: absolute !important;
+  inset: 0 !important;
+  display: block !important;
+  pointer-events: none !important;
+  overflow: visible !important;
+  z-index: 2147483645 !important;
+}
+
+.cg-wrap > :is(#lfs-zen-clock-overlay[data-board-local], .lfs-mini-clock-overlay) .lfs-zen-clock {
+  position: absolute !important;
+  inset: 0 !important;
+}
+
+.cg-wrap > :is(#lfs-zen-clock-overlay[data-board-local], .lfs-mini-clock-overlay) .lfs-zen-clock-bar {
+  position: absolute !important;
 }
 
 #lfs-zen-clock-overlay .lfs-zen-puzzle-outline-path {
@@ -1308,17 +1333,17 @@ html:has([data-lfs-puzzle-intro]) #lfs-zen-clock-overlay .lfs-zen-puzzle-outline
   display: none !important;
 }
 
-#lfs-zen-clock-overlay .lfs-zen-clock-warning,
-#lfs-zen-clock-overlay .lfs-zen-clock-active-end {
+:is(#lfs-zen-clock-overlay, .lfs-mini-clock-overlay) .lfs-zen-clock-warning,
+:is(#lfs-zen-clock-overlay, .lfs-mini-clock-overlay) .lfs-zen-clock-active-end {
   display: none !important;
 }
 
-#lfs-zen-clock-overlay .lfs-zen-clock-warning {
+:is(#lfs-zen-clock-overlay, .lfs-mini-clock-overlay) .lfs-zen-clock-warning {
   stroke: white !important;
 }
 
-#lfs-zen-clock-overlay .lfs-zen-clock[data-critical] .lfs-zen-clock-warning,
-#lfs-zen-clock-overlay .lfs-zen-clock[data-running] .lfs-zen-clock-active-end {
+:is(#lfs-zen-clock-overlay, .lfs-mini-clock-overlay) .lfs-zen-clock[data-critical] .lfs-zen-clock-warning,
+:is(#lfs-zen-clock-overlay, .lfs-mini-clock-overlay) .lfs-zen-clock[data-running] .lfs-zen-clock-active-end {
   display: block !important;
   animation: lfs-zen-clock-pulse var(--lfs-zen-clock-blink-duration, 0.5s) linear infinite !important;
 }
@@ -1363,19 +1388,19 @@ html:not([data-lfs-disabled]) .pv_box[data-lfs-pv-sliders] > .pv {
   height: var(--lfs-pv-slider-area-height, 40px) !important;
   min-height: var(--lfs-pv-slider-area-height, 40px) !important;
   padding: 0 8px !important;
-  border-top: 0 !important;
-  border-bottom: 1px solid color-mix(in srgb, var(--lfs-board-gap-active) 42%, transparent) !important;
-  border-radius: 5px !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
   background-color: color-mix(in srgb, var(--lfs-board-light-active) 26%, var(--c-bg-box, white)) !important;
-  transition: background-color 160ms ease, box-shadow 160ms ease;
+  transition: background-color 160ms ease;
 }
 
 html:not([data-lfs-disabled]) .pv_box[data-lfs-pv-sliders] > .pv:nth-of-type(even) {
   background-color: color-mix(in srgb, var(--lfs-board-dark-active) 24%, var(--c-bg-box, white)) !important;
 }
 
-html:not([data-lfs-disabled]) .pv_box[data-lfs-pv-sliders] > .pv:hover {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-primary, oklch(0.632491577234571 0.101452648604777 144.260038393760)) 34%, transparent);
+html:not([data-lfs-disabled]) .pv_box[data-lfs-pv-sliders] > .pv:is(:hover, :focus-within) {
+  background-color: color-mix(in srgb, var(--lfs-board-light-active) 50%, var(--c-bg-box, white)) !important;
 }
 
 html:not([data-lfs-disabled]) .pv_box[data-lfs-pv-sliders] [data-lfs-pv-slider-container] {
@@ -1391,7 +1416,7 @@ html:not([data-lfs-disabled]) .pv_box[data-lfs-pv-sliders] input[type="range"] {
   margin: 0 !important;
   padding: 0 !important;
   border: 0 !important;
-  border-radius: 6px !important;
+  border-radius: 0 !important;
   appearance: none !important;
   background-image:
     linear-gradient(to right,
@@ -1413,49 +1438,42 @@ html:not([data-lfs-disabled]) .pv_box[data-lfs-pv-sliders] input[type="range"] {
 
 html:not([data-lfs-disabled]) .pv_box[data-lfs-pv-sliders] input[type="range"]::-webkit-slider-runnable-track {
   height: 8px;
-  border: 1px solid color-mix(in srgb, var(--lfs-board-gap-active) 70%, transparent);
-  border-radius: 5px;
+  border: 0;
   background: transparent;
 }
 
 html:not([data-lfs-disabled]) .pv_box[data-lfs-pv-sliders] input[type="range"]::-webkit-slider-thumb {
-  box-sizing: border-box;
-  width: 18px;
-  height: 18px;
-  margin-top: -5px;
+  width: 14px;
+  height: 14px;
+  margin-top: -3px;
   appearance: none;
-  border: 2px solid var(--c-primary, oklch(0.632491577234571 0.101452648604777 144.260038393760));
-  border-radius: 4px;
-  background: radial-gradient(circle, var(--c-primary, oklch(0.632491577234571 0.101452648604777 144.260038393760)) 0 2px, var(--c-bg-box, white) 2.5px);
-  box-shadow: 0 1px 4px color-mix(in srgb, var(--lfs-board-dark-active) 40%, transparent);
-  transition: transform 120ms ease, box-shadow 120ms ease;
+  border: 0;
+  border-radius: 0;
+  background: var(--c-font, #555);
+  box-shadow: none;
 }
 
-html:not([data-lfs-disabled]) .pv_box[data-lfs-pv-sliders] input[type="range"]:hover::-webkit-slider-thumb {
+html:not([data-lfs-disabled]) .pv_box[data-lfs-pv-sliders] input[type="range"]:is(:hover, :focus-visible)::-webkit-slider-thumb {
   transform: scale(1.12);
-  box-shadow: 0 2px 7px color-mix(in srgb, var(--c-primary, oklch(0.632491577234571 0.101452648604777 144.260038393760)) 38%, transparent);
 }
 
 html:not([data-lfs-disabled]) .pv_box[data-lfs-pv-sliders] input[type="range"]::-moz-range-track {
   height: 8px;
-  border: 1px solid color-mix(in srgb, var(--lfs-board-gap-active) 70%, transparent);
-  border-radius: 5px;
+  border: 0;
   background: transparent;
 }
 
 html:not([data-lfs-disabled]) .pv_box[data-lfs-pv-sliders] input[type="range"]::-moz-range-thumb {
-  box-sizing: border-box;
   width: 14px;
   height: 14px;
-  border: 2px solid var(--c-primary, oklch(0.632491577234571 0.101452648604777 144.260038393760));
-  border-radius: 4px;
-  background: radial-gradient(circle, var(--c-primary, oklch(0.632491577234571 0.101452648604777 144.260038393760)) 0 2px, var(--c-bg-box, white) 2.5px);
-  box-shadow: 0 1px 4px color-mix(in srgb, var(--lfs-board-dark-active) 40%, transparent);
+  border: 0;
+  border-radius: 0;
+  background: var(--c-font, #555);
 }
 
 html:not([data-lfs-disabled]) .pv_box[data-lfs-pv-sliders] input[type="range"]:focus-visible {
-  outline: 2px solid var(--c-primary, oklch(0.632491577234571 0.101452648604777 144.260038393760)) !important;
-  outline-offset: 2px !important;
+  outline: 0 !important;
+  background-color: color-mix(in srgb, currentColor 10%, transparent) !important;
 }
 
 html:not([data-lfs-disabled]) .pv_box[data-lfs-pv-sliders] > .pv-board {
@@ -2662,9 +2680,9 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode] #lfs-zen-toggle:hover {
 
 #lfs-analysis-toolbar .lfs-analysis-toolbar-features {
   display: grid !important;
-  gap: 0 !important;
+  gap: 2px !important;
   max-height: calc(100vh - 48px) !important;
-  padding: 4px !important;
+  padding: 8px !important;
   overflow-y: auto !important;
   overscroll-behavior: contain !important;
 }
@@ -2707,15 +2725,12 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode] #lfs-zen-toggle:hover {
 }
 
 #lfs-analysis-toolbar .lfs-analysis-toolbar-child {
-  margin-left: 12px !important;
-  padding-left: 10px !important;
-  border-left: 2px solid var(--c-border, oklch(0.845222250297019 0.000000031504810 89.875563295709)) !important;
+  margin-left: 10px !important;
+  padding-left: 6px !important;
 }
 
 #lfs-analysis-toolbar .lfs-analysis-toolbar-line-toggle {
-  margin-top: 5px !important;
-  padding-top: 8px !important;
-  border-top: 1px solid var(--c-border, oklch(0.845222250297019 0.000000031504810 89.875563295709)) !important;
+  margin-top: 6px !important;
 }
 
 #lfs-analysis-toolbar .lfs-analysis-toolbar-feature[hidden] {
@@ -2873,19 +2888,17 @@ html:not(.light) #lfs-analysis-toolbar input[type="checkbox"][role="switch"]:foc
   z-index: 2147483647 !important;
   box-sizing: border-box;
   min-width: 180px;
-  padding: 4px;
-  border: 1px solid var(--c-border, oklch(0.738018666131950 0.000000027508905 89.875562537916));
-  border-radius: 6px;
-  background: var(--c-bg-box, oklch(0.999999993473546 0.000000037273996 89.875563095902));
-  color: var(--c-font, oklch(0.321092509068037 0.000000011968401 89.875562741511));
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
+  padding: 8px;
+  background: color-mix(in srgb, var(--lfs-board-dark-active) 24%, var(--c-bg-box, #fff));
+  color: var(--c-font, #333);
 }
 .lfs-favorites-context-item {
   display: block;
   width: 100%;
-  padding: 8px 10px;
+  padding: 9px 12px;
   border: 0;
-  border-radius: 4px;
+  border-radius: 0;
+  box-shadow: none;
   background: transparent;
   color: inherit;
   font: inherit;
@@ -3148,17 +3161,30 @@ html[data-lfs-disabled] .round__side[data-lfs-normal-fit] {
 
 dialog.lfs-maia-game-dialog {
   width: min(36rem, calc(100vw - 24px));
-  height: min(33rem, calc(100dvh - 24px));
+  height: min(40rem, calc(100dvh - 24px));
   max-width: none;
   max-height: none;
   margin: auto;
   padding: 0;
   overflow: visible;
-  border: 1px solid var(--c-border, rgb(255 255 255 / 16%));
-  border-radius: 8px;
-  background: var(--c-bg-opaque, var(--c-bg-box, var(--c-bg-page, #17191d)));
-  color: var(--c-font, #f0f0eb);
-  box-shadow: 0 14px 28px rgb(0 0 0 / 15%), 0 10px 10px rgb(0 0 0 / 12%);
+  border: 0;
+  border-radius: 0;
+  background: var(--c-bg-box, #262626);
+  color: var(--c-font, #eee);
+  box-shadow: none;
+}
+
+dialog.lfs-maia-game-dialog > .close-button {
+  position: absolute;
+  inset: 0.6rem 0.6rem auto auto;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: inherit;
+  cursor: pointer;
 }
 
 .lfs-maia-game-frame {
@@ -3206,35 +3232,39 @@ main.lobby:has(> .lfs-maia-game-page.round) { display: contents; }
 
 .lfs-maia-game-page[data-lfs-maia-layout-pending] .main-board { visibility: hidden; }
 
-.lfs-maia-game-page.round > .round__side { grid-column: 1; }
-.lfs-maia-game-page.round[data-lfs-self-play] > iframe { grid-column: 1; grid-row: 1; height: 100%; min-height: 42rem; }
-.lfs-maia-game-page.round[data-lfs-self-play] > .round__side { display: none; }
-@media (max-width: 1100px) {
-  .lfs-maia-game-page.round[data-lfs-self-play] > iframe { grid-column: 1 / -1; grid-row: 2; }
+.lfs-maia-game-page.round > .round__side { grid-column: 1; min-width: 0; }
+.lfs-maia-game-page.round[data-lfs-self-play] > iframe {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
 }
-
+.lfs-maia-game-page.round[data-lfs-self-play] > .round__side { display: none; }
 .lfs-maia-style-panel {
   display: grid;
   align-content: start;
-  gap: 0.75rem;
-  max-height: calc(100vh - 8rem);
-  padding: 0.9rem;
+  gap: 12px;
+  max-height: calc(100dvh - 8rem);
+  margin-left: auto;
   overflow: auto;
-  border: 1px solid var(--c-border, #3b4049);
-  border-radius: 0.5rem;
-  background: var(--c-bg-box, #22252b);
-  color: var(--c-font, #f0f0eb);
   font: 13px/1.35 var(--site-font-family, sans-serif);
 }
-
-.lfs-maia-style-panel h2 { margin: 0; font-size: 1rem; }
-.lfs-maia-style-panel p { margin: 0; color: var(--c-font-dim, #a7abb3); font-size: 0.78rem; }
-.lfs-maia-style-controls { display: grid; gap: 0.8rem; }
-.lfs-maia-style-control { display: grid; gap: 0.25rem; color: var(--c-font-dim, #a7abb3); font-size: 0.75rem; }
-.lfs-maia-style-control-title { color: var(--c-font, #f0f0eb); font-weight: 600; }
-.lfs-maia-style-control input { width: 100%; margin: 0; accent-color: var(--c-primary, #83b4ff); }
-.lfs-maia-style-control output { color: var(--c-primary, #83b4ff); font-variant-numeric: tabular-nums; }
-.lfs-maia-style-ends { display: flex; justify-content: space-between; gap: 0.35rem; font-size: 0.68rem; }
+.lfs-maia-style-panel p { margin: 0; color: var(--game-dim); font-size: 12px; line-height: 1.45; }
+@media (min-width: 1101px) {
+  .lfs-maia-game-page.round[data-lfs-self-play]:not([data-lfs-maia-task]) > iframe,
+  .lfs-maia-style-panel { max-width: 340px; justify-self: end; }
+}
+@media (max-width: 1100px) {
+  .lfs-maia-game-page.round[data-lfs-self-play] > iframe { grid-column: 1 / -1; grid-row: 2; min-height: 19rem; }
+  .lfs-maia-style-controls { grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); }
+}
+@media (max-width: 800px) {
+  .lfs-maia-game-page.round[data-lfs-self-play] > iframe { min-height: 400px; }
+}
+@media (max-width: 520px) {
+  .lfs-maia-game-page.round[data-lfs-self-play] > iframe { min-height: 600px; }
+}
 
 .lfs-maia-game-page.round > .round__app {
   display: grid;
@@ -3316,7 +3346,7 @@ html:not([data-lfs-disabled]) .lfs-maia-board-stack > .material > div {
   justify-content: center;
   padding: 0;
   border: 0;
-  border-bottom: 1px solid var(--c-border, #3b4049);
+  box-shadow: none;
   background: var(--c-bg-box, #22252b);
   cursor: pointer;
 }
@@ -3324,7 +3354,7 @@ html:not([data-lfs-disabled]) .lfs-maia-board-stack > .material > div {
 .lfs-maia-promotion-menu > button[data-lfs-promotion-tone="dark"] { background-color: var(--lfs-board-dark-active, #b58863); }
 .lfs-maia-promotion-menu > button > piece { position: relative; display: block; width: 100%; height: 100%; transform: none; pointer-events: none; }
 .lfs-maia-promotion-menu > button:hover,
-.lfs-maia-promotion-menu > button:focus-visible { outline: 2px solid var(--c-primary, #83b4ff); outline-offset: -2px; }
+.lfs-maia-promotion-menu > button:focus-visible { outline: 0; background-color: var(--c-bg-high, #333); }
 
 .lfs-maia-game-page.round .round__app__table {
   display: flex;
@@ -3368,7 +3398,9 @@ html:not([data-lfs-disabled]) .lfs-maia-board-stack > .material > div {
   place-items: center;
   min-height: 2.75rem;
   padding: 0.25rem;
-  border-radius: 0.25rem;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
   background: var(--c-bg-zebra, #302e2c);
   color: var(--c-font, #bababa);
   font-size: 1.15rem;
@@ -3513,9 +3545,10 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode] #lfs-board-icon-menu {
   gap: 4px;
   max-height: 100dvh;
   overflow-y: auto;
-  border-radius: 12px 0 0 12px;
-  background: #111e;
-  box-shadow: inset 1px 0 #ffffff26;
+  padding: 6px 0;
+  box-sizing: border-box;
+  background: color-mix(in srgb, var(--lfs-board-dark-active) 22%, var(--c-bg-box, #222));
+  color: var(--c-font, #eee);
   visibility: visible !important;
   pointer-events: auto !important;
 }
@@ -3539,16 +3572,17 @@ html[data-lfs-zen-mode] #lfs-board-icon-menu button {
   height: 44px;
   padding: 0;
   border: 0;
-  border-radius: 8px 0 0 8px;
+  border-radius: 0;
   background: transparent;
-  color: #fff;
+  box-shadow: none;
+  color: inherit;
   font-size: 19px;
   cursor: pointer;
 }
 
 html[data-lfs-zen-mode] #lfs-board-icon-menu button:not(:disabled):is(:hover, :focus-visible) {
-  background: #353535;
-  outline-offset: -3px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  outline: 0;
 }
 html[data-lfs-zen-mode] #lfs-board-icon-menu button.yes:not(:hover, :focus-visible) { background: #fff; color: #000; }
 .lfs-self-play-zen-actions .fbt:disabled { opacity: .42; cursor: default; }
@@ -3560,9 +3594,7 @@ html[data-lfs-zen-mode] #lfs-board-icon-menu button.yes:not(:hover, :focus-visib
   gap: 1rem;
   margin: 0.65rem;
   padding: 0.75rem 0.9rem;
-  border: 1px solid var(--c-border, #4b4a48);
-  border-radius: 0.45rem;
-  background: var(--c-bg-box, #262421);
+  background: var(--game-field);
   color: var(--c-font, #dbd9d7);
   font-weight: 650;
 }
@@ -3652,6 +3684,7 @@ html[data-lfs-zen-mode] #lfs-board-icon-menu button.yes:not(:hover, :focus-visib
 
 .lfs-maia-game-page.round[data-lfs-self-play][data-lfs-maia-task] > iframe {
   grid-area: 1 / 2;
+  min-height: min(70dvh, 42rem);
   z-index: 1;
 }
 .lfs-maia-board-stack[hidden] { display: none; }
@@ -3695,18 +3728,6 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode] .lfs-maia-session-timer {
   .lfs-maia-game-page.round[data-lfs-self-play][data-lfs-maia-task] > iframe { grid-row: 1; }
 }
 
-.lfs-maia-style-controls { gap: 0.55rem; }
-.lfs-maia-style-control {
-  grid-template-columns: minmax(0, 1fr) 8ch;
-  align-items: center;
-  gap: 0.12rem 0.55rem;
-}
-.lfs-maia-style-control-title { grid-column: 1 / -1; }
-.lfs-maia-style-control input { min-width: 0; }
-.lfs-maia-style-control output { text-align: right; white-space: nowrap; }
-.lfs-maia-style-ends { grid-column: 1; }
-
-
 dialog.lfs-maia-task-dialog {
   position: fixed;
   inset: 0;
@@ -3715,21 +3736,40 @@ dialog.lfs-maia-task-dialog {
   margin: auto;
   padding: 1.25rem;
   overflow: auto;
-  border: 1px solid var(--c-border, #4b4a48);
-  border-radius: 0.65rem;
-  background: var(--c-bg-box, #262421);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--game-surface);
   color: var(--c-font, #dbd9d7);
 }
 dialog.lfs-maia-task-dialog::backdrop { background: rgb(0 0 0 / 55%); }
 .lfs-maia-task-dialog form,
 .lfs-maia-task-dialog label { display: grid; gap: 0.5rem; }
-.lfs-maia-task-dialog form { gap: 0.9rem; }
+.lfs-maia-task-dialog h2 { margin: 0 0 0.3rem; font-size: 1.2rem; }
+.lfs-maia-task-dialog form { gap: 1rem; }
+.lfs-maia-task-dialog form button, .lfs-maia-session-timer button {
+  padding: 0.65rem 0.9rem;
+  border: 0;
+  border-radius: 0;
+  background: var(--game-field);
+  color: inherit;
+  box-shadow: none;
+  text-shadow: none;
+  text-transform: none;
+}
+.lfs-maia-task-dialog form button[type="submit"] { background: var(--game-ink); color: var(--game-surface); }
+.lfs-maia-task-dialog form button:hover, .lfs-maia-session-timer button:hover {
+  background: var(--game-hover);
+  color: var(--game-ink);
+}
 .lfs-maia-task-dialog :is(textarea, input) {
   width: 100%;
   padding: 0.5rem;
-  background: var(--c-bg-page, #17191d);
-  border: 1px solid var(--c-border, #4b4a48);
-  border-radius: 0.3rem;
+  box-sizing: border-box;
+  background: var(--game-field);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
   color: inherit;
   font: inherit;
 }
@@ -4013,15 +4053,15 @@ html:not([data-lfs-disabled]) body :is(#lfs-preview-mode, #lfs-preview-lock) * {
   width: 36px;
   height: 36px;
   padding: 6px;
-  border: 1px solid #ffffff40;
-  border-radius: 9px;
-  background: #111e;
-  color: #fff;
+  border: 0;
+  border-radius: 0;
+  background: var(--c-bg-box, #222);
+  color: var(--c-font, #eee);
   cursor: pointer;
 }
 :is(#lfs-preview-mode, #lfs-preview-lock) svg { width: 22px; height: 22px; }
 
-:is(#lfs-preview-mode, #lfs-preview-lock):is(:hover, :focus-visible) { background: #353535; outline: 2px solid currentColor; }
+:is(#lfs-preview-mode, #lfs-preview-lock):is(:hover, :focus-visible) { background: var(--c-bg-high, #353535); outline: 0; }
 #lfs-preview-lock { right: 56px; }
 html:not([data-lfs-disabled]) #lfs-board-icon-menu :is(#lfs-preview-lock[aria-pressed="true"], #lfs-preview-mode[data-mode="Wegeanalyse"]) {
   color: #000;

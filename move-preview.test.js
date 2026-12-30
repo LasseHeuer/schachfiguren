@@ -330,18 +330,19 @@ test("right-click move preview stays visual and restores the live board", {
       await toggle();
       try {
         await drag("b8", "d4");
-        assert.equal(await evaluate("document.querySelector('#lfs-move-preview .lfs-move-preview-paths text')?.textContent"), "2");
+        assert.equal(await evaluate("document.querySelector('#lfs-move-preview text[data-route-end]')?.textContent"), "2");
+        assert.ok(await evaluate(`!!document.querySelector('#lfs-move-preview text[data-route-step="1"]')`));
         assert.ok(await evaluate("!!document.querySelector('#lfs-move-preview path[stroke-dasharray]')"));
-        const counts = () => evaluate("[...document.querySelectorAll('#lfs-move-preview .lfs-move-preview-paths text')].map(label => label.textContent).sort()");
-        const paths = () => evaluate("document.querySelectorAll('#lfs-move-preview .lfs-move-preview-paths path[stroke-dasharray]').length");
+        const counts = () => evaluate("[...document.querySelectorAll('#lfs-move-preview text[data-route-end]')].map(label => label.textContent).sort()");
+        const paths = () => evaluate("new Set([...document.querySelectorAll('#lfs-move-preview .lfs-move-preview-paths path[stroke-dasharray]')].map(path => path.dataset.routePiece)).size");
         await drag("b1", "a3", false, true);
         assert.deepEqual(await counts(), ["1", "2"]);
         assert.equal(await paths(), 2);
         await drag("a3", "c4");
         assert.deepEqual(await counts(), ["2", "2"]);
         const lines = await evaluate("[...document.querySelectorAll('#lfs-move-preview .lfs-move-preview-paths path')].map(path => path.getAttribute('d'))");
-        assert.ok(lines.some(d => d.startsWith("M 18.75 93.75 ") && d.includes(" Q ")));
-        assert.ok(lines.some(d => d.startsWith("M 18.75 6.25 ") && d.includes(" Q ")));
+        assert.ok(lines.some(d => d.startsWith("M 18.75 93.75 ") && d.includes(" C ")));
+        assert.ok(lines.some(d => d.startsWith("M 18.75 6.25 ") && d.includes(" C ")));
         assert.equal(await paths(), 2);
         await drag("a1", "a5", false, true);
         assert.deepEqual(await counts(), ["2", "2", "\u221e"]);
@@ -365,8 +366,8 @@ test("right-click move preview stays visual and restores the live board", {
 
     await t.test("moving a blocker updates an existing rook path during drag, on drop and on return", async () => {
       const toggle = () => evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'p' }))");
-      const rookCount = () => evaluate("document.querySelector('#lfs-move-preview .lfs-move-preview-paths text')?.textContent");
-      const rookLine = () => evaluate("document.querySelector('#lfs-move-preview .lfs-move-preview-paths path')?.getAttribute('d') ?? null");
+      const rookCount = () => evaluate("document.querySelector('#lfs-move-preview text[data-square=a4]')?.textContent");
+      const rookLine = () => evaluate("document.querySelector('#lfs-move-preview path[data-route-piece=w-7-0]')?.getAttribute('d') ?? null");
       await toggle();
       try {
         await drag("a1", "a4");
@@ -376,7 +377,10 @@ test("right-click move preview stays visual and restores the live board", {
         await mouse("mouseMoved", 32, 224, "right", 2);
         await settle();
         assert.equal(await rookCount(), "1");
-        assert.equal(await rookLine(), "M 6.25 93.75 L 6.25 56.25");
+        const line = await rookLine();
+        assert.match(line, /^M 6[.]25 93[.]75 C /);
+        const endY = Number(line.split(" ").at(-1));
+        assert.ok(endY > 56.25 && endY < 62.5, "the line ends just before the centered number");
         await mouse("mouseReleased", 32, 224, "right", 0);
         await settle();
         assert.equal(await rookCount(), "1");
@@ -396,9 +400,9 @@ test("right-click move preview stays visual and restores the live board", {
       await toggle();
       try {
         await drag("a1", "d3");
-        const line = await evaluate("document.querySelector('#lfs-move-preview .lfs-move-preview-paths path').getAttribute('d')");
-        assert.equal(line.split("M ").length, 2);
-        assert.match(line, / Q 43[.]75 93[.]75 /);
+        assert.equal(await evaluate("document.querySelectorAll('#lfs-move-preview path[data-route-step]').length"), 2);
+        assert.deepEqual(await evaluate("[...document.querySelectorAll('#lfs-move-preview text[data-square]')].map(label => [label.dataset.square, label.textContent]).sort()"),
+          [["d1", "1"], ["d3", "2"]]);
         assert.deepEqual(await evaluate("[...document.querySelectorAll('#lfs-move-preview rect[data-threat]')].map(rect => rect.dataset.threat)"), ["d3"]);
       } finally {
         await toggle();
@@ -1255,6 +1259,70 @@ test("right-click move preview stays visual and restores the live board", {
         dash: "1.25 0.625",
         position: "absolute"
       });
+    });
+
+    await t.test("Wegeanalyse numbers every landing and separates two knights on c2", async () => {
+      await evaluate("setBoardFen('7k/8/8/8/8/8/8/N3N2K w - - 0 1')");
+      await settle();
+      await evaluate("document.getElementById('lfs-preview-mode').click()");
+      try {
+        await drag("a1", "d4");
+        await drag("e1", "b4");
+        const layout = await evaluate(`(() => {
+          const svg = document.querySelector('#lfs-move-preview .lfs-move-preview-paths');
+          const labels = [...svg.querySelectorAll('text[data-square]')];
+          const shared = labels.filter(label => label.dataset.square === 'c2').map(label => label.getBBox());
+          const target = labels.find(label => label.dataset.square === 'd4').getBBox();
+          return {
+            steps: labels.map(label => label.dataset.square + label.textContent).sort(),
+            segments: svg.querySelectorAll('path[data-route-step]').length,
+            separate: shared[0].x + shared[0].width < shared[1].x,
+            target: target.x > 43.75 && target.y + target.height < 56.25,
+            distinct: new Set(labels.filter(label => label.dataset.square === 'c2').map(label => label.getAttribute('fill'))).size,
+            base: labels.filter(label => label.hasAttribute('data-route-end')).every(label => label.getAttribute('fill') === previewSettings.whitePieceColor)
+          };
+        })()`);
+        assert.deepEqual(layout, {
+          steps: ["b31", "b42", "c21", "c21", "d31", "d42"], segments: 8, separate: true, target: true, distinct: 2, base: true
+        });
+        assert.ok(await evaluate(`(() => {
+          const previous = previewSettings.routeColorVariationPercent;
+          try {
+            previewSettings.routeColorVariationPercent = 0;
+            LichessMovePreview.update(previewSettings);
+            const svg = document.querySelector('#lfs-move-preview .lfs-move-preview-paths');
+            return [...svg.querySelectorAll('path[data-route-step],text[data-square]')].every(node =>
+              node.getAttribute(node.localName === 'text' ? 'fill' : 'stroke') === previewSettings.whitePieceColor);
+          } finally {
+            previewSettings.routeColorVariationPercent = previous;
+            LichessMovePreview.update(previewSettings);
+          }
+        })()`));
+      } finally {
+        await evaluate("document.getElementById('lfs-preview-mode').click()");
+      }
+    });
+
+    await t.test("route targets stay above and to the right in the rounded corner after a flip", async () => {
+      await evaluate("setBoardFen('4k3/5N2/8/8/8/1N6/8/6K1 w - - 0 1')");
+      await settle();
+      await evaluate("document.getElementById('lfs-preview-mode').click()");
+      try {
+        for (const black of [false, true]) {
+          await evaluate("LichessMovePreview.restore(); document.querySelector('.cg-wrap').classList.toggle('orientation-black', " + black + ")");
+          await settle();
+          await drag(black ? "b3" : "f7", black ? "a1" : "h8", black);
+          const corner = await evaluate(`(() => {
+            const label = document.querySelector('#lfs-move-preview text[data-route-end]');
+            const box = label.getBBox();
+            return [label.dataset.square, box.x > 93.75, box.y + box.height < 6.25,
+              Math.hypot(box.x + box.width - 93.75, box.y - 6.25) < 6.25];
+          })()`);
+          assert.deepEqual(corner, [black ? "a1" : "h8", true, true, true]);
+        }
+      } finally {
+        await evaluate("document.getElementById('lfs-preview-mode').click(); document.querySelector('.cg-wrap').classList.remove('orientation-black')");
+      }
     });
 
     await t.test("same-piece turns share a configurable rounded path", async () => {

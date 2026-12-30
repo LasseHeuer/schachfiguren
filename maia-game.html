@@ -6,6 +6,7 @@
     <meta name="referrer" content="no-referrer">
     <title>Lokal gegen Maia spielen</title>
     <link rel="stylesheet" href="maia-game.css">
+    <link rel="stylesheet" href="game-controls.css">
     <script src="colors.js"></script>
     <script src="settings.js"></script>
     <script src="maia-rating.js"></script>
@@ -18,7 +19,7 @@
           <p class="maia-eyebrow">Lichess Figurensets</p>
           <h1 id="local-game-title">Spiel erstellen</h1>
         </div>
-        <button id="close-maia-game" class="button button-empty maia-back-link" type="button">Zurück zu Lichess</button>
+        <button id="close-maia-game" aria-label="Zurück zu Lichess" title="Zurück zu Lichess" class="button button-empty maia-back-link" type="button">Zurück zu Lichess</button>
       </header>
 
       <main>
@@ -75,17 +76,35 @@
           <form id="self-play-form">
             <div id="self-play-session-controls" class="maia-session-controls">
               <label class="maia-session-toggle">
-                <input name="sessionTimer" type="checkbox">
-                <span>Session Timer</span>
+                <span>Session-Timer</span>
+                <input name="sessionTimer" type="checkbox" role="switch">
               </label>
               <label class="maia-session-duration">
-                <span>Session-Zeit</span>
+                <span>Dauer</span>
                 <input name="sessionMinutes" type="range" min="5" max="60" step="1" value="30">
                 <output>30 min</output>
               </label>
             </div>
-            <div id="self-play-settings" class="maia-form-grid"></div>
-            <p id="self-play-task-count" class="maia-muted" aria-live="polite"></p>
+            <div id="self-play-settings">
+              <section>
+                <h3>Partien</h3>
+                <label data-setting="maxGames"><span>Aktiv / Limit</span></label>
+                <label data-setting="newGameEvery"><span>Ersatz nach</span></label>
+                <label data-setting="reviewEvery"><span>Rücksprung alle</span></label>
+              </section>
+              <section>
+                <h3>Wiederholungen</h3>
+                <label data-setting="moveInterval"><span>Erster Abstand</span></label>
+                <label data-setting="minuteInterval"><span>Oder nach</span></label>
+                <label data-setting="growth"><span>Faktor je Wiederholung</span></label>
+                <label data-setting="maxFactor"><span>Maximaler Faktor</span></label>
+              </section>
+              <section>
+                <h3>Aufgaben</h3>
+                <label data-setting="taskPercent"><span>Anteil</span></label>
+                <p id="self-play-task-count" class="maia-muted" aria-live="polite"></p>
+              </section>
+            </div>
             <p id="self-play-status" role="status"></p>
           </form>
         </section>

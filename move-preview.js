@@ -607,6 +607,20 @@
     return `${data} L ${end.x} ${end.y}`;
   }
 
+  function routeColor(color, tint) {
+    const base = color === "w" ? settings.whitePieceColor : settings.blackPieceColor;
+    const amount = tint * (settings.routeColorVariationPercent ?? 18) / 100;
+    if (!amount) return base;
+    const original = LichessColors.parse(base);
+    if (!original) return base;
+    const { l, h } = original;
+    // Keep near-white and near-black piece sets distinguishable as well.
+    const delta = amount > 0 ? 1 - l : l;
+    return LichessColors.format(LichessColors.toGamut({
+      ...original, l: l + delta * amount, h: h + amount * 120
+    }));
+  }
+
   function renderMoves(session, overlay, pieceIds, state) {
     const moves = session.moves.slice(0, session.index);
     const lastMove = session.dragPreview ?? session.moves[session.index - 1]
@@ -616,7 +630,7 @@
       const latest = new Map();
       if (session.dragPreview) moves.push(session.dragPreview);
       for (const move of moves) latest.set(move.pieceId, move);
-      const labels = [];
+      const entries = [];
       const highlighted = new Set();
       if (session.routeState !== state) {
         session.routeState = state;
@@ -647,24 +661,51 @@
             "stroke-opacity": 0.65, filter: "url(#lfs-route-threat-glow)"
           }));
         }
-        if (routes.edges.length) {
-          const radius = settings.userArrowCornerRadiusPercent;
-          const d = routes.turns.length
-            ? routes.turns.map(turn => getPathPointsData(turn.points, blackOrientation, radius, turn)).join(" ")
-            : getPathPointsData(routes.edges[0], blackOrientation, radius);
-          svg.append(createSvgElement("path", { ...getArrowAttributes(color, true), d }));
+        entries.push({ pieceId, color, to, routes });
+      }
+      const { segments, stops } = boardLogic.layoutPreviewRoutes(entries, blackOrientation, settings.userArrowCornerRadiusPercent);
+      const palette = new Map();
+      const shade = (color, tint) => {
+        const key = color + tint;
+        if (!palette.has(key)) palette.set(key, routeColor(color, tint));
+        return palette.get(key);
+      };
+      for (const { b, d, tint } of segments) {
+        svg.append(createSvgElement("path", {
+          ...getArrowAttributes(b.color, true), stroke: shade(b.color, tint), d,
+          "data-route-piece": b.pieceId, "data-route-step": b.number
+        }));
+      }
+      for (const stop of stops) {
+        const { key, pieceId, number, square, color, tint } = stop;
+        const value = Number.isFinite(number) ? String(number) : "\u221e";
+        const isTarget = pieceIds[square.row][square.col] === pieceId;
+        let { x, y, radius } = stop;
+        if (isTarget) {
+          // Offset only the label, leaving the route aimed at the piece.
+          const { row, col } = screenSquare(square, blackOrientation);
+          const corner = row === 0 && col === 7;
+          const inset = corner ? 3.45 : 1.95;
+          x = (col + 1) * 12.5 - inset;
+          y = row * 12.5 + inset;
+          radius = corner ? 1.65 : 1.9;
         }
-        const { row, col } = screenSquare(to, blackOrientation);
-        const x = col * 12.5 + 10, y = row * 12.5 + 2.5;
+        const tone = !settings.monochromeBoard && (square.row + square.col) % 2 ? "dark" : "light";
+        svg.append(createSvgElement("circle", {
+          cx: x, cy: y, r: radius, fill: `var(--lfs-board-${tone}-active)`
+        }));
         const label = createSvgElement("text", {
-          x, y: y + 1.1, "text-anchor": "middle", fill: "white",
-          "font-size": 3.2, "font-weight": 700, "font-family": "sans-serif"
+          x, y, "text-anchor": "middle", dy: "0.35em",
+          fill: shade(color, tint),
+          "font-size": radius * (value.length > 1 ? 1.26 : 1.64),
+          "font-weight": 800, "font-family": "Arial, sans-serif",
+          "data-route-piece": pieceId, "data-square": key, "data-route-step": value
         });
-        label.textContent = Number.isFinite(routes.distance) ? String(routes.distance) : "\u221e";
-        labels.push(createSvgElement("circle", { cx: x, cy: y, r: 2.35, fill: "#17212b", stroke: "white", "stroke-width": 0.18 }), label);
+        if (isTarget) label.dataset.routeEnd = "";
+        label.textContent = value;
+        svg.append(label);
       }
       svg.style.setProperty("z-index", "4", "important");
-      svg.append(...labels);
       return;
     }
     const pathsByPiece = new Map();
@@ -760,7 +801,7 @@
     }
     const pieceIds = session.dragPreview
       ? movePieceIds(session.states[session.index], session.pieceIdStates[session.index],
-        session.dragPreview.from, session.dragPreview.to)
+        session.dragPreview.from, session.dragPreview.to, analysisMode)
       : session.pieceIdStates[session.index];
     session.svg = createSvgElement("svg", { viewBox: "0 0 100 100", "aria-hidden": "true" });
     session.svg.classList.add("lfs-move-preview-paths");
@@ -979,14 +1020,14 @@
     return board.map((rank, row) => rank.map((piece, col) => piece ? `${piece[0]}-${row}-${col}` : ""));
   }
 
-  function movePieceIds(state, pieceIds, from, to) {
+  function movePieceIds(state, pieceIds, from, to, placement = false) {
     const next = pieceIds.map(rank => [...rank]);
     const piece = state.board[from.row][from.col];
     const pieceId = next[from.row][from.col];
     if (!pieceId) return next;
-    if (!analysisMode && piece[1] === "P" && state.enPassant?.row === to.row && state.enPassant.col === to.col
+    if (!placement && piece[1] === "P" && state.enPassant?.row === to.row && state.enPassant.col === to.col
       && !state.board[to.row][to.col] && from.col !== to.col) next[from.row][to.col] = "";
-    if (!analysisMode && piece[1] === "K" && Math.abs(to.col - from.col) === 2) {
+    if (!placement && piece[1] === "K" && Math.abs(to.col - from.col) === 2) {
       const rookFrom = to.col > from.col ? 7 : 0;
       const rookTo = to.col > from.col ? 5 : 3;
       next[from.row][rookTo] = next[from.row][rookFrom];
@@ -1088,7 +1129,7 @@
     const pieceId = currentPieceIds[from.row][from.col];
     const nextState = previewMove(state, from, to, promotion);
     if (!nextState) return false;
-    const nextPieceIds = movePieceIds(state, currentPieceIds, from, to);
+    const nextPieceIds = movePieceIds(state, currentPieceIds, from, to, analysisMode);
     if (startsSession) {
       restore();
       if (!startSession(board, initial)) return false;
@@ -1183,7 +1224,7 @@
     analysisMode = !analysisMode;
     const notice = document.createElement("div");
     notice.setAttribute("role", "status");
-    notice.style.cssText = "position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99999;background:#17212b;color:white;padding:6px 12px;border-radius:6px;pointer-events:none";
+    notice.style.cssText = "position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99999;background:var(--c-bg-box,#262626);color:var(--c-font,#eee);padding:8px 14px;pointer-events:none";
     notice.textContent = analysisMode ? "P \u00b7 Wegeanalyse" : "P \u00b7 Zugvorschau";
     document.body.append(notice);
     setTimeout(() => notice.remove(), 1000);

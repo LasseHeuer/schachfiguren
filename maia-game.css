@@ -19,7 +19,7 @@
 * { box-sizing: border-box; }
 
 body {
-  min-width: 320px;
+  min-width: 0;
   min-height: 100vh;
   margin: 0;
   background: var(--page);
@@ -45,7 +45,6 @@ button, select, input { color: inherit; }
 
 .maia-header {
   padding-bottom: 1.4rem;
-  border-bottom: 1px solid var(--line);
 }
 
 .maia-header h1 { margin: 0; font-size: clamp(1.35rem, 2.5vw, 1.8rem); letter-spacing: -0.035em; }
@@ -53,60 +52,146 @@ button, select, input { color: inherit; }
 .maia-back-link { padding: 0; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 0.92rem; text-decoration: none; cursor: pointer; }
 .maia-back-link:hover { color: var(--text); }
 
-body:has(#setup-screen:not([hidden])) { min-width: 0; background: var(--panel); }
-body:has(#setup-screen:not([hidden])) .maia-shell { width: min(34rem, 100% - 2rem); padding: 1.25rem 0 0.85rem; }
-body:has(#setup-screen:not([hidden])) .maia-header { padding: 0 0 0.8rem; }
+body:has(#setup-screen:not([hidden])) { background: var(--panel); }
+body:has(#setup-screen:not([hidden])) .maia-shell {
+  width: min(34rem, 100% - 2.5rem);
+  padding: 1.25rem 0;
+}
+body:has(#setup-screen:not([hidden])) .maia-header { padding: 0 1.5rem 0 0; }
 body:has(#setup-screen:not([hidden])) .maia-header .maia-eyebrow { display: none; }
 body:has(#setup-screen:not([hidden])) .maia-header h1 { font-size: 1.25rem; }
-body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.7rem; font-size: 0.7rem; }
+body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.9rem; font-size: 0.7rem; }
 .maia-footer a { color: inherit; }
-.maia-setup { display: grid; gap: 0.85rem; padding-top: 0.85rem; }
-.maia-setup .maia-form-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.55rem; }
-.maia-setup .maia-form-grid :is(select, input) { min-width: 0; min-height: 2.2rem; padding: 0.35rem 0.45rem; }
-.maia-setup .maia-style-control { grid-template-columns: minmax(0, 1fr) auto; }
-.maia-setup .maia-style-control-heading { grid-column: 1; font-weight: 500; }
-.maia-setup .maia-style-control output { grid-area: 1 / 2; }
-.maia-setup .maia-style-control input,
-.maia-setup .maia-style-control-range { grid-column: 1 / -1; min-width: 0; }
-.maia-card { min-width: 0; padding: clamp(1rem, 2.6vw, 1.45rem); border: 1px solid var(--line); border-radius: 0.7rem; background: var(--panel); }
-.maia-card h2, .maia-move-heading h2 { margin: 0; font-size: 1.15rem; letter-spacing: -0.025em; }
-.maia-muted { margin: 0; color: var(--muted); font-size: 0.78rem; font-variant-numeric: tabular-nums; }
-
-.maia-game-options { display: grid; gap: 1rem; }
-.maia-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.85rem; }
-.maia-form-grid label { display: grid; align-content: start; gap: 0.4rem; color: var(--muted); font-size: 0.82rem; }
-.maia-form-grid select, .maia-form-grid input { width: 100%; min-height: 2.65rem; padding: 0.55rem 0.65rem; border: 1px solid var(--line); border-radius: 0.4rem; background: var(--page); }
-.maia-form-grid select:focus, .maia-form-grid input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.maia-setup { display: grid; gap: 1.15rem; padding-top: 1.25rem; font-size: 0.85rem; }
+.maia-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: 0.85rem; }
+.maia-form-grid label, #lc0-model-label { display: grid; align-content: start; gap: 0.4rem; min-width: 0; }
+.maia-form-grid :is(select, input), #lc0-model, #self-play-continuations,
+.maia-self-play-task-editor :is(textarea, input:not([type="checkbox"])) {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.4rem;
+  padding: 0.5rem;
+  border: 0;
+  border-radius: 0;
+  background: var(--game-field);
+  color: var(--game-ink);
+  font: inherit;
+}
 .maia-setup .maia-seed-field { grid-column: 1 / -1; }
-.maia-local-note { margin: 0; color: var(--muted); font-size: 0.8rem; line-height: 1.5; }
+.maia-setup summary { cursor: pointer; }
+.maia-setup details { line-height: 1.5; }
+.maia-setup > label:has(input[type="checkbox"]) { display: flex; align-items: center; gap: 0.5rem; }
+.maia-setup input[type="checkbox"] { margin: 0; accent-color: var(--accent); }
+.maia-card { min-width: 0; padding: 1rem; background: var(--game-surface); }
+.maia-move-heading h2 { margin: 0; font-size: 1.15rem; }
+.maia-muted, .maia-local-note { margin: 0; color: var(--game-dim); font-size: 0.78rem; line-height: 1.45; }
 .maia-engine-status { color: var(--muted); font-size: 0.82rem; }
-.maia-engine-status:empty { position: absolute; }
+.maia-engine-status:empty { display: none; }
 .maia-engine-status[data-error="true"] { color: var(--c-bad, #ff9696); }
-.maia-button { min-height: 2.65rem; padding: 0.55rem 0.9rem; border: 1px solid var(--line); border-radius: 0.35rem; background: var(--lfs-button-background-active, var(--panel-raised)); color: var(--text); font-weight: 550; text-transform: uppercase; cursor: pointer; }
-.maia-button:hover:not(:disabled) { filter: brightness(1.14); }
-.maia-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.maia-button:disabled { cursor: wait; opacity: 0.68; }
-.maia-button-primary { min-height: 3rem; padding-inline: 1rem 1.2rem; border-color: var(--line); background: var(--lfs-button-background-active, var(--panel-raised)); color: var(--text); }
+.maia-button, .maia-promotion-choices button, .maia-move-choices button {
+  min-height: 2.5rem;
+  padding: 0.55rem 0.9rem;
+  border: 0;
+  background: var(--game-field);
+  color: var(--game-ink);
+  font-weight: 600;
+  cursor: pointer;
+}
 .maia-button-quiet { background: transparent; }
-.maia-button-quiet:hover:not(:disabled) { background: var(--panel-raised); }
-#start-game { width: 100%; min-height: 2.5rem; }
-#self-play-setup { width: 100%; min-width: 0; margin: 0; }
-#self-play-setup .maia-form-grid { grid-template-columns: minmax(0, 1fr); margin-top: 1rem; }
-#self-play-settings input { width: 100%; }
-#self-play-task-count { margin: 0; }
-.maia-session-controls { display: grid; gap: 0.65rem; padding: 0.75rem; border: 1px solid var(--line); border-radius: 0.45rem; background: var(--page); }
-.maia-session-toggle { display: flex; align-items: center; gap: 0.55rem; color: var(--text); font-weight: 650; }
-.maia-session-toggle input { width: 1.1rem; height: 1.1rem; accent-color: var(--accent); }
-.maia-session-duration { display: grid; gap: 0.35rem; color: var(--muted); font-size: 0.82rem; }
-.maia-session-duration input[type="range"] { min-height: 1.2rem; padding: 0; accent-color: var(--accent); }
-.maia-session-duration output { color: var(--accent); font-variant-numeric: tabular-nums; }
-.maia-self-play-session-clock { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.7rem 0.85rem; border: 1px solid var(--line); border-radius: 0.45rem; background: var(--panel-raised); }
-.maia-self-play-session-clock[hidden] { display: none; }
-.maia-self-play-session-clock time { color: var(--accent); font-size: 1.3rem; font-variant-numeric: tabular-nums; font-weight: 750; }
+.maia-button-primary { background: var(--game-ink); color: var(--game-surface); }
+.maia-button:disabled { cursor: wait; opacity: 0.6; }
+.maia-button:hover:not(:disabled), .maia-promotion-choices button:hover, .maia-move-choices button:hover {
+  background: var(--game-hover);
+  color: var(--game-ink);
+}
+#start-game { width: 100%; min-height: 2.75rem; }
+
+/* The native board already provides the page header and outer column gap. */
+:root[data-self-play].maia-native-board .maia-header {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 1;
+  padding: 0;
+}
+:root[data-self-play].maia-native-board .maia-header > div { display: none; }
+:root[data-self-play].maia-native-board #close-maia-game {
+  width: 32px;
+  height: 32px;
+  font-size: 0;
+  text-align: center;
+}
+:root[data-self-play].maia-native-board #close-maia-game::before { content: "×"; font: 20px/1 sans-serif; }
+:root[data-self-play].maia-native-board .maia-shell { width: 100%; padding: 0; }
+:root[data-self-play].maia-native-board body { scrollbar-width: thin; }
+#self-play-setup { container-type: inline-size; }
+#self-play-form {
+  display: grid;
+  gap: 18px 24px;
+  margin-top: 16px;
+}
+#self-play-settings { display: contents; }
+#self-play-settings section, .maia-session-controls {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: 7px;
+}
+#self-play-settings h3 {
+  margin: 0 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--game-dim);
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+}
+#self-play-task-count { font-size: 12px; }
+#self-play-status { grid-column: 1 / -1; margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+#self-play-status:empty { display: none; }
+.maia-session-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.maia-session-toggle input {
+  appearance: none;
+  margin: 0;
+  padding: 3px;
+  width: 30px;
+  height: 17px;
+  background: color-mix(in srgb, var(--game-ink) 25%, var(--game-surface));
+  cursor: pointer;
+}
+.maia-session-toggle input::before {
+  content: "";
+  display: block;
+  width: 11px;
+  height: 11px;
+  background: var(--game-ink);
+}
+.maia-session-toggle input:checked { background: var(--game-ink); }
+.maia-session-toggle input:checked::before { background: var(--game-surface); transform: translateX(13px); }
+@media (max-height: 645px) and (max-width: 460px) {
+  #self-play-form { row-gap: 12px; margin-top: 12px; }
+  #self-play-settings section, .maia-session-controls { gap: 4px; }
+  #self-play-setup input[type="range"] { height: 19px; }
+}
+@container (min-width: 430px) {
+  #self-play-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #self-play-settings section:last-child { grid-area: 1 / 2; }
+}
+@container (min-width: 720px) {
+  #self-play-form { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  #self-play-settings section:last-child { grid-area: auto; }
+}
+.maia-self-play-session-clock { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.75rem; margin-bottom: 1rem; background: var(--game-field); }
+.maia-self-play-session-clock time { font-size: 1.3rem; font-variant-numeric: tabular-nums; font-weight: 600; }
 .maia-self-play-task-editor { display: grid; gap: 0.55rem; }
 .maia-self-play-task-editor label { color: var(--muted); font-size: 0.82rem; }
-.maia-self-play-task-editor textarea,
-.maia-self-play-task-editor input { width: 100%; min-height: 2.65rem; padding: 0.55rem 0.65rem; border: 1px solid var(--line); border-radius: 0.4rem; background: var(--page); color: var(--text); font: inherit; }
 .maia-self-play-task-editor textarea { resize: vertical; }
 .maia-self-play-task-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 #self-play-fallback-nav { display: flex; flex-wrap: wrap; gap: 0.45rem; padding-top: 0.65rem; }
@@ -130,14 +215,6 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.7rem; font-s
 .maia-native-board #self-play-fallback-nav { display: none; }
 :root:not([data-maia-playing="true"]) #close-maia-game { display: none; }
 
-.maia-style-controls { display: grid; gap: 0.75rem; }
-.maia-style-control { display: grid; gap: 0.3rem; color: var(--muted); font-size: 0.78rem; }
-.maia-style-control-heading, .maia-style-control-range { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
-.maia-style-control-heading { color: var(--text); font-size: 0.82rem; font-weight: 600; }
-.maia-style-control output { color: var(--accent); font-variant-numeric: tabular-nums; }
-.maia-style-control input[type="range"] { width: 100%; min-height: 1.15rem; margin: 0; accent-color: var(--accent); }
-.maia-style-control-range { font-size: 0.68rem; }
-
 .maia-game-screen { padding-top: 1.1rem; }
 .maia-native-board .maia-board-column { display: none; }
 .maia-native-board .maia-board-layout { display: block; }
@@ -146,15 +223,15 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.7rem; font-s
 .maia-game-topbar p { margin: 0; font-weight: 650; }
 .maia-board-layout { display: grid; grid-template-columns: minmax(170px, 210px) minmax(0, 1.25fr) minmax(250px, 330px); align-items: start; gap: clamp(0.8rem, 2vw, 1.6rem); }
 :root[data-self-play]:not(.maia-native-board) .maia-board-layout { grid-template-columns: minmax(170px, 210px) minmax(0, 1fr) minmax(220px, 330px); }
-.maia-style-panel { display: grid; align-content: start; gap: 0.8rem; min-width: 0; padding: 1rem; border: 1px solid var(--line); border-radius: 0.6rem; background: var(--panel); }
-.maia-style-panel h2 { margin: -0.65rem 0 0.15rem; font-size: 1rem; }
+.maia-style-panel { display: grid; align-content: start; gap: 0.8rem; }
+.maia-style-panel .maia-eyebrow { display: none; }
 .maia-board-column { min-width: 0; width: min(100%, 720px); margin: 0 auto; }
 .maia-flip-mount { position: relative; }
 .maia-player-strip { justify-content: flex-start; min-height: 2.5rem; padding: 0.45rem 0.6rem; color: var(--muted); font-size: 0.84rem; }
 .maia-player-mark { width: 0.9rem; height: 0.9rem; border: 1px solid #555; border-radius: 50%; }
 .maia-white-mark { background: #eee; }
 .maia-black-mark { background: #252525; }
-.maia-board { display: grid; width: 100%; aspect-ratio: 1; grid-template-columns: repeat(8, minmax(0, 1fr)); grid-template-rows: repeat(8, minmax(0, 1fr)); overflow: hidden; border-radius: 0.2rem; box-shadow: 0 0.8rem 2.2rem #0005; touch-action: manipulation; }
+.maia-board { display: grid; width: 100%; aspect-ratio: 1; grid-template-columns: repeat(8, minmax(0, 1fr)); grid-template-rows: repeat(8, minmax(0, 1fr)); overflow: hidden; touch-action: manipulation; }
 .maia-square { position: relative; display: grid; place-items: center; min-width: 0; min-height: 0; padding: 0; border: 0; cursor: pointer; }
 .maia-square-light { background: var(--light-square); }
 .maia-square-dark { background: var(--dark-square); }
@@ -173,15 +250,15 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.7rem; font-s
 .maia-square img[data-color="black"] { filter: brightness(0.05) drop-shadow(0 1px 1px #fff8); }
 .maia-square-legal::after { position: absolute; width: 23%; height: 23%; border-radius: 50%; background: #1d251e60; content: ""; pointer-events: none; }
 .maia-square-legal.maia-square-occupied::after { width: 90%; height: 90%; border: 4px solid #1d251e77; background: transparent; }
-.maia-move-panel { display: flex; min-height: min(76vw, 720px); flex-direction: column; padding: 1rem; border: 1px solid var(--line); border-radius: 0.6rem; background: var(--panel); }
-.maia-move-heading { align-items: start; padding-bottom: 0.8rem; border-bottom: 1px solid var(--line); }
+.maia-move-panel { display: flex; min-height: min(76vw, 720px); flex-direction: column; padding: 1rem; background: var(--game-surface); }
+.maia-move-heading { align-items: start; padding-bottom: 0.8rem; }
 .maia-move-heading .maia-muted { padding-top: 1.25rem; }
 .maia-move-list { display: grid; align-content: start; grid-template-columns: 2.1rem 1fr 1fr; gap: 0.1rem 0.35rem; min-height: 0; max-height: 56vh; margin: 0; padding: 0.65rem 0.15rem; overflow: auto; list-style: none; font-variant-numeric: tabular-nums; }
 .maia-move-number { color: var(--muted); font-size: 0.78rem; }
 .maia-move { min-height: 1.65rem; padding: 0.1rem 0.35rem; border-radius: 0.2rem; font-size: 0.87rem; }
-.maia-move-latest { background: #376caa55; }
+.maia-move-latest { background: var(--game-hover); }
 .maia-promotion-choices, .maia-move-choices { display: flex; flex-wrap: wrap; gap: 0.4rem; padding: 0.65rem 0; }
-.maia-promotion-choices button, .maia-move-choices button { flex: 1 1 auto; min-height: 2.3rem; border: 1px solid var(--line); border-radius: 0.35rem; background: var(--lfs-button-background-active, var(--panel-raised)); color: var(--text); cursor: pointer; }
+.maia-promotion-choices button, .maia-move-choices button { flex: 1 1 auto; }
 .maia-resign-button { width: 100%; margin-top: auto; }
 .maia-game-local-note { padding-top: 0.75rem; }
 .maia-footer { padding-top: 1.5rem; color: var(--muted); font-size: 0.76rem; text-align: center; }
@@ -209,10 +286,13 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.7rem; font-s
   .maia-game-topbar .maia-button { min-height: 2.4rem; padding: 0.4rem 0.6rem; font-size: 0.82rem; }
 }
 
-@media (max-width: 380px) {
-  body:has(#setup-screen:not([hidden])) .maia-shell { width: calc(100% - 1.5rem); }
-  .maia-setup .maia-form-grid { gap: 0.4rem; }
-  .maia-setup .maia-form-grid select { padding-inline: 0.25rem 0; font-size: 0.75rem; }
+@media (min-width: 460px) {
+  #setup-style-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 1.5rem; }
+}
+@media (max-width: 459px) {
+  .maia-setup .maia-form-grid:has(#engine) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .maia-setup label:has(#engine) { grid-column: 1 / -1; }
+  .maia-setup .maia-form-grid:has(#engine):has(label[hidden] #engine) { grid-template-columns: 1fr; }
 }
 
 :root.light .maia-square img[data-color="white"] { filter: brightness(0) invert(1) drop-shadow(0 2px 2px #0008); }
@@ -224,45 +304,12 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.7rem; font-s
   min-height: min(60vh, 30rem);
 }
 
-#self-play-setup .maia-form-grid { gap: 0.55rem; margin-top: 0.65rem; }
-.maia-session-controls { gap: 0.4rem; padding: 0.55rem; }
-#self-play-settings label,
-.maia-session-duration,
-.maia-style-control {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 8ch;
-  align-items: center;
-  gap: 0.12rem 0.55rem;
-}
-#self-play-settings label > span,
-.maia-session-duration > span,
-.maia-style-control-heading { grid-column: 1 / -1; }
-#self-play-settings input[type="range"],
-.maia-session-duration input[type="range"] {
-  width: 100%;
-  min-width: 0;
-  min-height: 1.15rem;
-  padding: 0;
-  margin: 0;
-  accent-color: var(--accent);
-}
-#self-play-settings output,
-.maia-session-duration output,
-.maia-style-control output {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.maia-style-controls { gap: 0.55rem; }
-.maia-style-control-range { grid-column: 1; }
-
 #self-play-task-editor {
   width: min(28rem, calc(100% - 2rem));
   margin: auto;
   padding: 1.25rem;
-  border: 1px solid var(--line);
-  border-radius: 0.65rem;
-  background: var(--panel-raised);
+  border: 0;
+  background: var(--game-surface);
   color: var(--text);
 }
 #self-play-task-editor::backdrop { background: rgb(0 0 0 / 60%); }
@@ -285,7 +332,6 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.7rem; font-s
   overflow-wrap: anywhere;
 }
 
-#self-play-settings input[type="range"] { border: 0; background: transparent; }
 :root:has(#self-play-task-editor[open]),
 :root:has(#self-play-task-editor[open]) body { background: transparent; }
 #game-screen:has(#self-play-task-card:not([hidden])) > .maia-game-topbar { display: none; }
@@ -351,34 +397,33 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.7rem; font-s
   stroke: var(--accent);
   stroke-width: 3px;
 }
-#lc0-setup { margin-block: 0.75rem; }
-#lc0-model { display: block; width: 100%; margin-top: 0.25rem; }
-.lc0-odds { margin-top: 0.75rem; padding: 0.5rem; border: 1px solid var(--border); }
-#lc0-odds { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+#lc0-setup { display: grid; gap: 1rem; }
+.lc0-odds { min-width: 0; margin: 0; padding: 0; border: 0; }
+.lc0-odds legend { margin-bottom: 0.55rem; padding: 0; }
+#lc0-odds { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.4rem; }
+#lc0-odds button[aria-pressed="true"] { background: var(--game-hover); font-weight: 700; }
+#lc0-odds button:hover { background: var(--game-hover); }
 #lc0-odds button {
-  background-color: #3a3d42;
+  background: var(--game-field);
+  cursor: pointer;
   border: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.25rem;
   min-height: 2.5rem;
-  padding: 0.3rem 0.5rem;
+  padding: 0.3rem 0;
   font-variant-numeric: tabular-nums;
 }
 .lc0-odds-piece {
-  width: 1.6rem;
-  height: 1.6rem;
+  width: min(1.6rem, 7vw);
+  height: min(1.6rem, 7vw);
   flex: none;
   background: currentColor;
   mask: center / contain no-repeat;
 }
 
-.maia-opponent-info {
-  border-block-start: 1px solid var(--line);
-  padding-block-start: 0.65rem;
-  margin-block: 0.75rem;
-}
+.maia-opponent-info { line-height: 1.4; }
 .maia-opponent-info-heading h2 {
   margin: 0;
   color: var(--text);
@@ -429,7 +474,7 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.7rem; font-s
   align-content: center;
   gap: min(1.5vw, 1rem);
   min-height: 100dvh;
-  width: min(96%, 56rem);
+  width: min(100% - 2rem, 56rem);
   margin: auto;
   container-type: inline-size;
 }
@@ -458,17 +503,10 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.7rem; font-s
   stroke-linejoin: round;
 }
 #self-play-variants span { display: grid; align-items: center; height: 2.5em; }
-#self-play-variants button::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(115deg, transparent 30%, #fff2 50%, transparent 70%);
-  transform: translateX(-100%);
-  pointer-events: none;
-}
-@media (prefers-reduced-motion: no-preference) {
-  #self-play-variants button:is(:hover, :focus-visible)::after {
-    transform: translateX(100%);
-    transition: transform 650ms ease-out;
-  }
+#self-play-variants button:nth-child(2) { background: var(--game-surface); }
+#self-play-variants button:is(:hover, :focus-visible) { background: var(--game-hover); }
+@media (max-width: 430px) {
+  #self-play-variants { grid-template-columns: 1fr; gap: 0.5rem; }
+  #self-play-variants button { grid-template-columns: 2rem 1fr; gap: 1rem; align-items: center; justify-items: start; padding: 1rem; aspect-ratio: auto; font-size: 13px; }
+  #self-play-variants svg { width: 2rem; }
 }

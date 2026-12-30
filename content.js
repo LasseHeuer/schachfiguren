@@ -237,6 +237,11 @@
   let analysisClocks = null;
   const zenClockMaxTimes = new Map();
   const zenClockProgress = new Map();
+  const miniTimelines = new Map();
+  let miniClockSerial = 0;
+  let miniClockFrame = 0;
+  let miniClockResize;
+  let miniClockVisibility;
   let normalRoundApp;
   let normalRoundSide;
   let normalRoundTable;
@@ -998,11 +1003,8 @@
     });
   }
 
-  function ensureZenClockOverlay() {
-    if (zenClockOverlay) return;
-    zenClockOverlay = document.createElement("div");
-    zenClockOverlay.id = "lfs-zen-clock-overlay";
-    zenClockRows = {};
+  function createClockRows(overlay, suffix = "") {
+    const rows = {};
     for (const side of ["top", "bottom"]) {
       const row = document.createElement("div");
       row.className = "lfs-zen-clock";
@@ -1017,7 +1019,7 @@
       bar.setAttribute("aria-hidden", "true");
       const defs = document.createElementNS(svgNamespace, "defs");
       const gradient = document.createElementNS(svgNamespace, "linearGradient");
-      gradient.id = `lfs-zen-clock-end-${side}`;
+      gradient.id = `lfs-zen-clock-end-${side}${suffix}`;
       gradient.setAttribute("gradientUnits", "userSpaceOnUse");
       for (const [offset, opacity] of [["0%", 0], [`${100 - settings.zenClockActiveEndBlendPercent}%`, 1], ["100%", 1]]) {
         const stop = document.createElementNS(svgNamespace, "stop");
@@ -1037,9 +1039,17 @@
       end.style.stroke = `url(#${gradient.id})`;
       bar.append(defs, ...paths);
       row.append(time, bar);
-      zenClockOverlay.append(row);
-      zenClockRows[side] = { row, time, bar, fill, warning, end, gradient };
+      overlay.append(row);
+      rows[side] = { row, time, bar, fill, warning, end, gradient };
     }
+    return rows;
+  }
+
+  function ensureZenClockOverlay() {
+    if (zenClockOverlay) return;
+    zenClockOverlay = document.createElement("div");
+    zenClockOverlay.id = "lfs-zen-clock-overlay";
+    zenClockRows = createClockRows(zenClockOverlay);
     const svgNamespace = "http://www.w3.org/2000/svg";
     zenPuzzleOutline = document.createElementNS(svgNamespace, "svg");
     zenPuzzleOutline.setAttribute("class", "lfs-zen-clock-bar lfs-zen-puzzle-outline");
@@ -1068,23 +1078,22 @@
     return match[0].replace(",", ".").split(":").reduce((total, part) => total * 60 + Number(part), 0);
   }
 
-  function zenClockColorForSide(side) {
-    const board = zenBoard?.querySelector("cg-board");
+  function zenClockColorForSide(side, board = zenBoard?.querySelector("cg-board")) {
     const blackOrientation = board?.closest(".cg-wrap")?.classList.contains("orientation-black") ?? false;
     return side === "top" ? (blackOrientation ? "white" : "black") : (blackOrientation ? "black" : "white");
   }
 
-  function rememberZenClockMaximum(color, remaining = null) {
+  function rememberZenClockMaximum(color, remaining = null, maxima = zenClockMaxTimes) {
     if (remaining === null) return null;
-    const maximum = Math.max(zenClockMaxTimes.get(color) ?? remaining, remaining);
-    zenClockMaxTimes.set(color, maximum);
+    const maximum = Math.max(maxima.get(color) ?? remaining, remaining);
+    maxima.set(color, maximum);
     return { remaining, maximum };
   }
 
-  function updateZenClock(side, source, now = performance.now()) {
-    const clockRow = zenClockRows[side];
+  function updateZenClock(side, source, now = performance.now(), timeline = null) {
+    const clockRow = (timeline?.rows ?? zenClockRows)[side];
     const { row, time } = clockRow;
-    row.hidden = !source;
+    if (row.hidden !== !source) row.hidden = !source;
     if (!source) {
       row.removeAttribute("data-running");
       row.removeAttribute("data-critical");
@@ -1097,11 +1106,12 @@
     // Key by player colour, not by DOM element: flipping the board (F) swaps or
     // recreates the clock elements, but the colour's maximum and sub-second
     // estimate must follow the player so the timeline keeps its ratio.
-    const color = zenClockColorForSide(side);
-    const clockTime = rememberZenClockMaximum(color, reading);
+    const color = timeline ? row.dataset.playerColor : zenClockColorForSide(side);
+    const clockTime = rememberZenClockMaximum(color, reading, timeline?.maxima);
+    const estimates = timeline?.progress ?? zenClockProgress;
     const running = face.matches(".running") || source.matches(".running")
       || (face !== source && Boolean(source.querySelector(".running")));
-    let progress = zenClockProgress.get(color);
+    let progress = estimates.get(color);
     if (reading !== null && (!progress || progress.reading !== reading || progress.running !== running)) {
       let remaining = reading;
       if (running && progress?.running && reading <= progress.reading) {
@@ -1110,7 +1120,7 @@
         if (predicted >= reading && predicted - reading <= 1.1) remaining = predicted;
       }
       progress = { reading, remaining, timestamp: now, running };
-      zenClockProgress.set(color, progress);
+      estimates.set(color, progress);
     }
     const remaining = reading === null ? null : running
       ? Math.max(0, progress.remaining - (now - progress.timestamp) / 1000)
@@ -1120,8 +1130,8 @@
       : 10;
     row.toggleAttribute("data-running", running);
     row.toggleAttribute("data-critical", remaining !== null && remaining <= criticalThreshold);
-    const showTime = !settings.zenClockShowTimeOnlyWhenLow || remaining !== null && remaining <= 10;
-    time.hidden = !showTime;
+    const showTime = !timeline && (!settings.zenClockShowTimeOnlyWhenLow || remaining !== null && remaining <= 10);
+    if (time.hidden !== !showTime) time.hidden = !showTime;
     if (showTime && time.textContent !== nextText) time.textContent = nextText;
     clockRow.progress = clockTime
       ? clockTime.maximum > 0 ? Math.max(0, Math.min(100, remaining / clockTime.maximum * 100)) : 0
@@ -1162,18 +1172,17 @@
     if (!document.hidden) zenClockProgressFrame = requestAnimationFrame(animateZenClockProgress);
   }
 
-  function positionZenClock(side, boardRect) {
-    const clockRow = zenClockRows[side];
+  function positionZenClock(side, boardRect, timeline = null) {
+    const clockRow = (timeline?.rows ?? zenClockRows)[side];
     const { row, bar, fill, warning, end, gradient } = clockRow;
     if (row.hidden) return;
-    const rowHeight = row.getBoundingClientRect().height;
-    row.style.left = `${boardRect.left}px`;
-    row.style.width = `${boardRect.width}px`;
-    const scale = Number.parseFloat(document.documentElement.style.getPropertyValue("--lfs-board-ui-scale")) || 1;
+    const local = timeline || zenClockOverlay.hasAttribute("data-board-local");
+    const scale = timeline?.scale ?? (Number.parseFloat(document.documentElement.style.getPropertyValue("--lfs-board-ui-scale")) || 1);
     const margin = settings.zenClockMarginPx * scale;
-    const thickness = Number.parseFloat(zenClockOverlay.style.getPropertyValue("--lfs-zen-clock-line-thickness"));
+    const thickness = timeline?.thickness ?? Number.parseFloat(zenClockOverlay.style.getPropertyValue("--lfs-zen-clock-line-thickness"));
     const pixelRatio = window.devicePixelRatio || 1;
-    const overlap = 0.5 / pixelRatio;
+    // A one-pixel line would otherwise disappear behind the board after rounding.
+    const overlap = thickness * pixelRatio <= 1 ? 0 : 0.5 / pixelRatio;
     const distance = margin + thickness / 2 - overlap;
     const padding = margin + thickness - overlap;
     // Align stroke edges to device pixels while keeping them inside the board edge.
@@ -1211,6 +1220,10 @@
     gradient.children[1].setAttribute("offset", `${100 - settings.zenClockActiveEndBlendPercent}%`);
     clockRow.lastStrokeProgress = -1;
     updateZenClockStroke(clockRow);
+    if (local) return;
+    row.style.left = `${boardRect.left}px`;
+    row.style.width = `${boardRect.width}px`;
+    const rowHeight = row.getBoundingClientRect().height;
     const top = side === "top"
       ? boardRect.top - padding - settings.zenClockLineGapPx * scale - rowHeight
       : boardRect.bottom + padding + settings.zenClockLineGapPx * scale;
@@ -1413,11 +1426,123 @@
     return running;
   }
 
+  // Use the board's scrolling coordinate system. Neither a scroll event nor a
+  // new viewport measurement is needed to keep the bar attached to the board.
+  function localClockRect(board, wrapper) {
+    const rect = board.getBoundingClientRect();
+    const host = wrapper.getBoundingClientRect();
+    const left = rect.left - host.left - wrapper.clientLeft;
+    const top = rect.top - host.top - wrapper.clientTop;
+    return { left, top, width: rect.width, height: rect.height, bottom: top + rect.height };
+  }
+
+  function tickMiniClock(timeline, now, runningOnly = false) {
+    // Clock mutations refresh both players. Between them only running clocks change.
+    timeline.running = false;
+    for (const side of ["top", "bottom"]) {
+      if (runningOnly && !timeline.rows[side].row.hasAttribute("data-running")) continue;
+      if (updateZenClock(side, timeline.sources[side], now, timeline)) timeline.running = true;
+    }
+  }
+
+  function animateMiniClocks(now) {
+    miniClockFrame = 0;
+    if (document.hidden) return;
+    let running = false;
+    for (const timeline of miniTimelines.values()) {
+      if (!timeline.visible || !timeline.running) continue;
+      tickMiniClock(timeline, now, true);
+      running ||= timeline.running;
+    }
+    if (running) miniClockFrame = requestAnimationFrame(animateMiniClocks);
+  }
+
+  function scheduleMiniClocks() {
+    if (!miniClockFrame && !document.hidden) miniClockFrame = requestAnimationFrame(animateMiniClocks);
+  }
+
+  function removeMiniTimeline(game, timeline) {
+    miniClockResize?.unobserve(timeline.board);
+    miniClockVisibility?.unobserve(timeline.board);
+    timeline.overlay.remove();
+    miniTimelines.delete(game);
+  }
+
+  function syncMiniTimelines() {
+    const enabled = settings.enabled && !document.documentElement.hasAttribute("data-lfs-zen-mode");
+    const games = new Set(enabled ? document.querySelectorAll(".mini-game:has(.mini-game__clock, .clock)") : []);
+    for (const [game, timeline] of miniTimelines) {
+      if (!games.has(game) || !game.contains(timeline.board)) removeMiniTimeline(game, timeline);
+    }
+    if (!games.size) return;
+    if (typeof ResizeObserver === "function") miniClockResize ??= new ResizeObserver(scheduleZenClockUpdate);
+    if (typeof IntersectionObserver === "function") miniClockVisibility ??= new IntersectionObserver(entries => {
+      for (const { target, isIntersecting } of entries) {
+        const timeline = miniTimelines.get(target.closest(".mini-game"));
+        if (!timeline || timeline.board !== target) continue;
+        timeline.visible = isIntersecting;
+        if (isIntersecting && timeline.running) scheduleMiniClocks();
+      }
+    });
+    const now = performance.now();
+    const ratio = window.devicePixelRatio || 1;
+    for (const game of games) {
+      const board = game.querySelector(".cg-wrap cg-board");
+      const wrapper = board?.closest(".cg-wrap");
+      let timeline = miniTimelines.get(game);
+      if (!wrapper || game.querySelector(".mini-game__result")) {
+        if (timeline) removeMiniTimeline(game, timeline);
+        continue;
+      }
+      if (!timeline) {
+        const overlay = document.createElement("div");
+        overlay.className = "lfs-mini-clock-overlay";
+        overlay.setAttribute("aria-hidden", "true");
+        timeline = {
+          board, overlay, rows: createClockRows(overlay, "-" + ++miniClockSerial),
+          maxima: new Map(), progress: new Map(), visible: true
+        };
+        miniTimelines.set(game, timeline);
+        miniClockResize?.observe(board);
+        miniClockVisibility?.observe(board);
+      }
+      const gameId = game.getAttribute("data-live") || game.pathname?.match(/^\/(?:game\/)?([a-z0-9]{8})/i)?.[1];
+      if (gameId && timeline.gameId !== gameId) {
+        timeline.gameId = gameId;
+        timeline.maxima.clear();
+        timeline.progress.clear();
+      }
+      const rect = localClockRect(board, wrapper);
+      let clocks = visibleClocks(game).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+      // Narrow layouts can hide the clock text but still publish both times in board order.
+      if (clocks.length < 2) {
+        const sources = game.querySelectorAll(".mini-game__clock");
+        if (sources.length > clocks.length) clocks = [...sources];
+      }
+      timeline.sources = { top: clocks[0], bottom: clocks.length > 1 ? clocks.at(-1) : null };
+      timeline.scale = Math.min(1, Math.max(0.6, rect.width / 480));
+      timeline.thickness = Math.max(1, Math.round(settings.zenClockLineThicknessPx * timeline.scale * ratio)) / ratio;
+      timeline.overlay.style.setProperty("--lfs-zen-clock-line-thickness", timeline.thickness + "px");
+      if (timeline.overlay.parentElement !== wrapper) wrapper.append(timeline.overlay);
+      for (const side of ["top", "bottom"]) {
+        timeline.rows[side].row.dataset.playerColor = zenClockColorForSide(side, board);
+      }
+      tickMiniClock(timeline, now);
+      if (rect.width && rect.height) {
+        positionZenClock("top", rect, timeline);
+        positionZenClock("bottom", rect, timeline);
+      }
+      if (timeline.running && timeline.visible) scheduleMiniClocks();
+    }
+  }
+
   function syncZenClockOverlayForBoard() {
     syncSelfPlayTurnOutline();
     const board = zenBoard?.isConnected ? zenBoard.querySelector("cg-board") : null;
-    const boardRect = board?.getBoundingClientRect();
+    syncMiniTimelines();
     const miniGame = board?.closest(".mini-game");
+    const zen = document.documentElement.hasAttribute("data-lfs-zen-mode");
+    const local = !zen && !miniGame && settings.enabled && board?.closest(".cg-wrap");
     if (board) {
       // Featured games and live previews can change games on the same URL.
       const gameId = miniGame?.getAttribute("data-live")
@@ -1433,13 +1558,23 @@
     const root = miniGame ?? zenBoard?.closest(".round__app, .analyse__board, .analyse, .bot-game, .puzzle, .study__main, .study, main")
       ?? zenBoard?.parentElement;
     const isAnalysis = Boolean(zenBoard?.closest(".analyse"));
-    return syncZenClockOverlay(board && root && !isAnalysis ? visibleClocks(root) : [], boardRect, isAnalysis ? analysisClocks : null);
+    const clocks = board && root && !isAnalysis && (!miniGame || zen) ? visibleClocks(root) : [];
+    const host = local && (clocks.length || isAnalysis && analysisClocks) ? local : null;
+    if (host) ensureZenClockOverlay();
+    if (zenClockOverlay) {
+      zenClockOverlay.toggleAttribute("data-board-local", Boolean(host));
+      const parent = host || document.documentElement;
+      if (zenClockOverlay.parentElement !== parent) parent.append(zenClockOverlay);
+    }
+    const boardRect = host ? localClockRect(board, host) : board?.getBoundingClientRect();
+    return syncZenClockOverlay(clocks, boardRect, isAnalysis ? analysisClocks : null);
   }
 
   function scheduleZenClockUpdate() {
-    cancelAnimationFrame(zenClockFrame);
+    if (zenClockFrame) return;
     cancelAnimationFrame(zenClockProgressFrame);
     zenClockFrame = requestAnimationFrame(() => {
+      zenClockFrame = 0;
       syncZenClockOverlayForBoard();
     });
   }
@@ -2468,6 +2603,8 @@
     if (document.hidden) {
       cancelAnimationFrame(zenClockFrame);
       cancelAnimationFrame(zenClockProgressFrame);
+      cancelAnimationFrame(miniClockFrame);
+      zenClockFrame = miniClockFrame = 0;
       return;
     }
     scheduleZenClockUpdate();
@@ -2479,7 +2616,7 @@
   document.addEventListener("scroll", () => {
     scheduleBoardAnchoredElements();
     schedulePvPreviewSync();
-    scheduleZenClockUpdate();
+    if (zenClockOverlay?.hasAttribute("data-active") && !zenClockOverlay.hasAttribute("data-board-local")) scheduleZenClockUpdate();
   }, true);
   window.visualViewport?.addEventListener("scroll", scheduleBoardAnchoredElements);
 
@@ -2567,17 +2704,17 @@
     const isZenClockMutation = record => {
       const target = targetElement(record);
       if (record.attributeName === "data-live" || record.attributeName === "href") {
-        return Boolean(target?.matches(".mini-game") && (target === zenClockGame?.miniGame || target.contains(zenBoard)));
+        return Boolean(target?.matches(".mini-game"));
       }
       return Boolean(target?.closest(".rclock, .clock, .mini-game__clock"));
     };
     const isZenMaterialMutation = record => Boolean(targetElement(record)?.closest(".material"));
     const isZenOverlayMutation = record => {
       const target = targetElement(record);
-      if (target?.closest("#lfs-zen-clock-overlay")) return true;
+      if (target?.closest("#lfs-zen-clock-overlay, .lfs-mini-clock-overlay")) return true;
       const nodes = [...record.addedNodes, ...record.removedNodes];
       return nodes.length > 0 && nodes.every(node => node === zenClockOverlay
-        || node.nodeType === Node.ELEMENT_NODE && (node.id === "lfs-zen-clock-overlay" || node.closest("#lfs-zen-clock-overlay"))
+        || node.nodeType === Node.ELEMENT_NODE && (node.id === "lfs-zen-clock-overlay" || node.closest("#lfs-zen-clock-overlay, .lfs-mini-clock-overlay"))
         || node.parentElement?.closest("#lfs-zen-clock-overlay"));
     };
     const zenMode = document.documentElement.hasAttribute("data-lfs-zen-mode");
@@ -2605,7 +2742,7 @@
         && !changedNodes.some(node => containsMatchingElement(node, boardMountSelector))) return false;
       const isBoardLayout = Boolean(target?.closest(".puzzle, .analyse, .round__app, .bot-game, .study__main, .mini-game, main"))
         || changedNodes.some(node => containsMatchingElement(node, boardMountSelector));
-      return isBoardLayout && (!zenMode || !isZenClockMutation(record) && !isZenMaterialMutation(record) && !isZenOverlayMutation(record));
+      return isBoardLayout && !isZenClockMutation(record) && !isZenOverlayMutation(record) && (!zenMode || !isZenMaterialMutation(record));
     });
     if (hasLayoutMutation) {
       syncBoardLayout();
@@ -2614,7 +2751,23 @@
       scheduleZenClockUpdate();
     }
     if (isAnalysisAutoDisabled() !== lastAnalysisAutoDisabled) apply(document.documentElement);
-    if (records.some(isZenClockMutation)) scheduleZenClockUpdate();
+    if (!hasLayoutMutation) {
+      const dirty = new Set();
+      for (const record of records) {
+        if (!isZenClockMutation(record)) continue;
+        const game = targetElement(record)?.closest(".mini-game");
+        const timeline = miniTimelines.get(game);
+        if (!timeline || record.attributeName === "data-live" || record.attributeName === "href") {
+          scheduleZenClockUpdate();
+          break;
+        }
+        dirty.add(timeline);
+      }
+      for (const timeline of dirty) {
+        tickMiniClock(timeline, performance.now());
+        if (timeline.running && timeline.visible) scheduleMiniClocks();
+      }
+    }
     if (zenMode) {
       if (records.some(isZenMaterialMutation)) {
         if (restorePlaylistZenMode) scheduleZenCenter();

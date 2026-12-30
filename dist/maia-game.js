@@ -3192,7 +3192,7 @@
   function renderSelfPlayStatus() {
     renderSelfPlayTaskCount();
     const target = document.querySelector('#self-play-settings input[name="maxGames"]');
-    target.nextElementSibling.textContent = `${selfPlayGameCount(selfPlayState)} / ${target.value}`;
+    renderSelfPlaySetting(target);
     const { nodeId, position } = selfPlaySnapshot();
     const color = position.turn === "white" ? "Wei\xDF" : "Schwarz";
     const variations = currentSelfPlayContinuations();
@@ -3207,7 +3207,37 @@
   }
   function renderSelfPlayTaskCount() {
     const count = document.querySelector("#self-play-task-count");
-    if (count) count.textContent = `${selfPlayState.tasks.length} Aufgaben im Fundus | Anzeigeanteil: ${selfPlayState.settings.taskPercent}%`;
+    const total = selfPlayState.tasks.length;
+    if (count) count.textContent = `${total} ${total === 1 ? "Aufgabe" : "Aufgaben"} im Fundus`;
+  }
+  function renderSelfPlaySetting(input) {
+    const value = Number(input.value);
+    let text;
+    switch (input.name) {
+      case "maxGames":
+        text = `${selfPlayGameCount(selfPlayState)} / ${value}`;
+        break;
+      case "newGameEvery":
+        text = value ? `${value} ${value === 1 ? "Zug" : "Z\xFCgen"}` : "Aus";
+        break;
+      case "moveInterval":
+        text = `${value} ${value === 1 ? "Zug" : "Z\xFCge"}`;
+        break;
+      case "reviewEvery":
+        text = `${value} ${value === 1 ? "Partie" : "Partien"}`;
+        break;
+      case "sessionMinutes":
+      case "minuteInterval":
+        text = `${value} min`;
+        break;
+      case "taskPercent":
+        text = `${value} %`;
+        break;
+      default:
+        text = `${value.toLocaleString("de-DE")}\xD7`;
+    }
+    input.nextElementSibling.textContent = text;
+    input.setAttribute("aria-valuetext", text);
   }
   function viewMove(index) {
     if (savingSelfPlay) return;
@@ -3572,7 +3602,6 @@
     const status = document.querySelector("#self-play-status");
     const sessionTimer = form.elements.namedItem("sessionTimer");
     const sessionMinutes = form.elements.namedItem("sessionMinutes");
-    const sessionMinutesOutput = sessionMinutes.nextElementSibling;
     document.querySelector(".maia-board-layout").prepend(setup);
     form.onsubmit = (event) => event.preventDefault();
     document.documentElement.dataset.selfPlay = "";
@@ -3611,7 +3640,7 @@
       });
     };
     sessionMinutes.oninput = () => {
-      sessionMinutesOutput.textContent = `${sessionMinutes.value} min`;
+      renderSelfPlaySetting(sessionMinutes);
       void updateSelfPlay((state) => {
         state.settings.sessionMinutes = Number(sessionMinutes.value);
         return true;
@@ -3619,20 +3648,16 @@
         status.textContent = error.message;
       });
     };
-    for (const [key, { label, min, max, step }] of Object.entries(SELF_PLAY_SETTINGS)) {
-      if (key === "poolSize" || key === "sessionMinutes") continue;
-      const field = document.createElement("label");
-      const title = document.createElement("span");
-      title.textContent = label;
+    for (const field of controls.querySelectorAll("[data-setting]")) {
+      const key = field.dataset.setting;
+      const { label, min, max, step } = SELF_PLAY_SETTINGS[key];
+      field.title = label;
       const input = document.createElement("input");
       Object.assign(input, { name: key, type: "range", min, max, step });
-      const output = document.createElement("output");
-      const updateValue = () => {
-        output.textContent = key === "maxGames" ? `${selfPlayGameCount(selfPlayState)} / ${input.value}` : key === "taskPercent" ? `${input.value}%` : input.value;
-      };
+      input.setAttribute("aria-label", label);
       input.oninput = () => {
         const value = Number(input.value);
-        updateValue();
+        renderSelfPlaySetting(input);
         void updateSelfPlay((state) => {
           const oldTaskPercent = state.settings.taskPercent;
           startSelfPlay(state, { ...state.settings, [key]: value }, Date.now());
@@ -3643,14 +3668,12 @@
             status.textContent = "";
             showSelfPlayActive(selfPlayState.active);
           }
-          if (key === "taskPercent") renderSelfPlayTaskCount();
-          updateValue();
+          renderSelfPlaySetting(input);
         }).catch((error) => {
           status.textContent = error.message;
         });
       };
-      field.append(title, input, output);
-      controls.append(field);
+      field.append(input, document.createElement("output"));
     }
     void loadSettings().then(async (state) => {
       selfPlayState = state;
@@ -3665,8 +3688,7 @@
         if (!input) continue;
         if (input.type === "checkbox") input.checked = value;
         else input.value = value;
-        if (key === "sessionTimer") continue;
-        input.nextElementSibling.textContent = key === "maxGames" ? `${selfPlayGameCount(selfPlayState)} / ${value}` : key === "taskPercent" ? `${value}%` : key === "sessionMinutes" ? `${value} min` : value;
+        if (input.type === "range") renderSelfPlaySetting(input);
       }
       refreshSelfPlaySessionClock();
       if (selfPlayState.active) showSelfPlayActive(selfPlayState.active);
