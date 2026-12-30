@@ -9,7 +9,7 @@
   <body>
     <main class="popup">
       <header class="topbar">
-        <div class="brand"><span class="brand-mark">Lf</span><strong>Lichess</strong></div>
+        <div class="brand"><img class="brand-mark" src="extension-icon.png" alt=""><strong>Lichess</strong></div>
         <label class="power-toggle" title="Erweiterung ein- oder ausschalten"><span>Aktiv</span><input type="checkbox" data-setting="enabled" role="switch"></label>
       </header>
       <p id="page-status" role="status">Verbindung wird geprueft …</p>
@@ -360,9 +360,9 @@
       </section>
 
       <section class="panel" id="panel-drehung" role="tabpanel" aria-labelledby="tab-drehung" data-panel="drehung" hidden>
-        <label class="switch-setting"><span><strong>Brettdrehung im Self Play</strong><small>Beim Wechsel zur n&auml;chsten Stellung</small></span><input type="checkbox" data-setting="boardFlipEnabled" role="switch"></label>
+        <label class="switch-setting"><span><strong>Brettdrehung</strong><small>Bei R&auml;tseln und im Self Play</small></span><input type="checkbox" data-setting="boardFlipEnabled" role="switch"></label>
         <div class="flip-stage">
-          <div class="flip-board" aria-hidden="true"></div>
+          <div class="flip-mount" aria-hidden="true"><div class="flip-board"></div></div>
           <div class="flip-actions">
             <strong>Vorschau</strong>
             <span id="flip-note">Regler bewegen, um die Drehung zu testen.</span>
@@ -380,6 +380,7 @@
           <label class="range-setting" title="Dauer des Verblassens nach Partieende"><span>Verblassen nach Partieende</span><output data-value-for="boardFlipEndFadeMs"></output><input type="range" min="100" max="3000" step="50" data-setting="boardFlipEndFadeMs"></label>
           <label class="range-setting" title="Drehung einschlie&szlig;lich Nachwippen"><span>Gesamtdauer</span><output data-value-for="boardFlipDurationMs"></output><input type="range" min="150" max="1800" step="5" data-setting="boardFlipDurationMs"></label>
           <label class="range-setting" title="St&auml;rke der r&auml;umlichen Wirkung"><span>Perspektive</span><output data-value-for="boardFlipPerspectivePercent"></output><input type="range" min="0" max="100" step="1" data-setting="boardFlipPerspectivePercent"></label>
+          <label class="range-setting" title="Dicke in Prozent der Brettbreite. Bei 0 % bleibt das Brett flach."><span>Brettdicke</span><output data-value-for="boardFlipThicknessPercent"></output><input type="range" min="0" max="5" step="0.1" data-setting="boardFlipThicknessPercent"></label>
           <label class="range-setting" title="Neigung der Drehachse"><span>Seitliche Neigung</span><output data-value-for="boardFlipTiltDeg"></output><input type="range" min="0" max="10" step="0.1" data-setting="boardFlipTiltDeg"></label>
           <label class="range-setting" title="Nach vorne oder hinten kippen"><span>Kippen</span><output data-value-for="boardFlipPitchDeg"></output><input type="range" min="-12" max="12" step="0.1" data-setting="boardFlipPitchDeg"></label>
           <label class="range-setting" title="Verkleinerung beim Wechsel der Brettseite"><span>Verkleinerung</span><output data-value-for="boardFlipShrinkPercent"></output><input type="range" min="0" max="40" step="0.5" data-setting="boardFlipShrinkPercent"></label>
@@ -419,8 +420,8 @@
             <strong>Zugvorschau</strong>
             <span id="timing-length"></span>
             <div class="timing-track" aria-hidden="true"><div></div></div>
-            <button type="button" data-replay="forward">▶ Vorwärts</button>
-            <button type="button" data-replay="reverse">◀ Rücklauf</button>
+            <button type="button" data-replay="forward">Vorwärts</button>
+            <button type="button" data-replay="reverse">Rücklauf</button>
           </div>
         </div>
         <div class="range-grid single-range">
@@ -548,7 +549,7 @@
       </section>
 
       <section class="color-picker" id="color-picker" aria-labelledby="color-picker-title" hidden>
-        <header class="color-picker-header"><strong id="color-picker-title">Farbe</strong><button id="close-color-picker" type="button" aria-label="Farbauswahl schliessen"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button></header>
+        <header class="color-picker-header"><strong id="color-picker-title">Farbe</strong><button id="close-color-picker" type="button" aria-label="Farbauswahl schliessen"></button></header>
         <output class="color-preview" id="color-picker-preview">oklch(1 0 0)</output>
         <div class="sv-field" id="color-picker-sv" role="group" tabindex="0" aria-label="Farbstaerke horizontal, Helligkeit vertikal. Pfeiltasten zum Anpassen, Shift fuer feine Schritte."><canvas id="color-picker-cl-canvas" width="256" height="128" aria-hidden="true"></canvas><span class="sv-field-thumb" id="color-picker-sv-thumb"></span></div>
         <label class="picker-range"><span>Farbton</span><input id="color-picker-hue" type="range" min="0" max="360" step="0.1"><output id="color-picker-hue-value"></output></label>
@@ -559,6 +560,7 @@
 
       <footer class="footer"><span id="save-status" role="status" aria-live="polite">Automatisch gespeichert</span><div class="footer-actions"><button id="export-settings" type="button">Export</button><button id="copy-settings" type="button">Zwischenablage</button><button id="reset-settings" type="button">Zuruecksetzen</button></div></footer>
     </main>
+    <script src="ui-icons.js"></script>
     <script src="colors.js"></script>
     <script src="settings.js"></script>
     <script src="sound-catalog.js"></script>

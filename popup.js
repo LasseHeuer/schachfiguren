@@ -1,4 +1,8 @@
 (() => {
+  document.getElementById("close-color-picker").append(LichessIcons.create("close", 14));
+  for (const button of document.querySelectorAll("[data-replay]")) {
+    button.prepend(LichessIcons.create(button.dataset.replay === "forward" ? "next" : "previous", 13));
+  }
   const controls = [...document.querySelectorAll("[data-setting]")];
   const colors = globalThis.LichessColors;
   const soundCatalog = globalThis.LichessSoundCatalog;

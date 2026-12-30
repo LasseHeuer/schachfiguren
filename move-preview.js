@@ -1160,11 +1160,7 @@
       lockButton.title = "Dauerhafte Vorschau (AltGr)";
       lockButton.setAttribute("aria-label", lockButton.title);
       lockButton.addEventListener("click", toggleLock);
-      const eye = createSvgElement("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
-        "stroke-width": 2, "aria-hidden": true });
-      eye.append(createSvgElement("path", { d: "M2 12Q12 -3 22 12Q12 27 2 12Z" }),
-        createSvgElement("circle", { cx: 12, cy: 12, r: 3, fill: "currentColor" }));
-      lockButton.append(eye);
+      lockButton.append(LichessIcons.create("eye"));
       modeButton = document.createElement("button");
       modeButton.type = "button";
       modeButton.id = "lfs-preview-mode";
@@ -1176,13 +1172,7 @@
       modeButton.dataset.mode = mode;
       modeButton.title = mode + " (P) - Modus wechseln";
       modeButton.setAttribute("aria-label", modeButton.title);
-      const svg = createSvgElement("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
-        "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": true });
-      svg.append(createSvgElement("circle", { cx: 5, cy: 19, r: 2 }),
-        createSvgElement("path", { d: analysisMode
-          ? "M7 19h2a5 5 0 0 0 5-5V9a4 4 0 0 1 4-4h3m-4-3 4 3-4 3M5 17V5m-3 3 3-3 3 3"
-          : "M7 17 20 4M10 4h10v10" }));
-      modeButton.replaceChildren(svg);
+      modeButton.replaceChildren(LichessIcons.create(analysisMode ? "paths" : "preview"));
     }
     if (lockButton.ariaPressed !== String(locked)) lockButton.ariaPressed = String(locked);
     if (!modeButton.isConnected || !lockButton.isConnected) globalThis.LichessBoardOverlay.getIconMenu().prepend(modeButton, lockButton);

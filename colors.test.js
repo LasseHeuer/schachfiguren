@@ -45,23 +45,22 @@ test("piece hover reacts immediately and only checks the latest fallback positio
   };
   const container = { querySelector: () => board };
   const overlay = new Element();
+  const handlers = {};
   const context = vm.createContext({
     Element,
-    document: { documentElement: {}, addEventListener() {}, elementFromPoint: () => overlay },
+    document: { documentElement: {}, addEventListener(type, handler) { handlers[type] = handler; }, elementFromPoint: () => overlay },
     window: { addEventListener() {} },
     MutationObserver: class { observe() {} },
     requestAnimationFrame(callback) { frames.set(++nextFrame, callback); return nextFrame; },
     cancelAnimationFrame(id) { frames.delete(id); }
   });
   const source = readFileSync(join(__dirname, "piece-bounce.js"), "utf8");
-  vm.runInContext(source.replace("  globalThis.LichessPieceBounce = { update };", `
-    globalThis.testing = { update, updateHoveredPiece };
-  `), context);
-  const api = context.testing;
+  vm.runInContext(source, context);
+  const api = context.LichessPieceBounce;
   api.update({ enabled: true, pieceBounceEnabled: true, disableAnimations: false, pieceBounceLoop: false,
     pieceBounceStyle: "wiggle-only", pieceBounceWiggleCurve: [0.2, -14, 0.6, -88],
     pieceBounceWiggleAngle: 5, pieceBounceWiggleDuration: 500, pieceBounceTiming: 0 });
-  const move = (target, clientX) => api.updateHoveredPiece({ type: "pointermove", pointerType: "mouse", target, clientX, clientY: 100 });
+  const move = (target, clientX) => handlers.pointermove({ type: "pointermove", pointerType: "mouse", target, clientX, clientY: 100 });
 
   move(pieceA, 100);
   assert.equal(pieceA.animateCount, 1, "direct piece hits start without waiting for an animation frame");
@@ -1423,10 +1422,12 @@ test("endgame badges stay above the zen clock timelines", () => {
   const { join } = require("node:path");
   const css = readFileSync(join(__dirname, "extension.css"), "utf8");
   const layer = pattern => Number(css.match(pattern)?.[1]);
+  const tint = layer(/html:not\(\[data-lfs-disabled\]\)::after\s*\{[^}]*?z-index:\s*(\d+);/);
   const overlay = layer(/#lfs-zen-clock-overlay\[data-active\][\s\S]*?z-index:\s*(\d+)\s*!important;/);
   const board = layer(/body \.cg-wrap\s*\{\s*position:\s*relative;\s*z-index:\s*(\d+)\s*!important;/);
   const badges = layer(/\.cg-wrap > cg-container > \.cg-custom-svgs\s*\{\s*z-index:\s*(\d+)\s*!important;/);
   assert.ok(Number.isFinite(overlay) && Number.isFinite(board) && Number.isFinite(badges));
+  assert.ok(tint < overlay, "the desaturation layer must stay below the player colors");
   assert.ok(overlay < board, "the timelines must stay below the board so the badges on the king remain on top");
   assert.equal(badges, 2147483647, "the endgame badges keep the highest layer inside the board");
 });
@@ -4510,7 +4511,7 @@ ${marker}`);
     --lfs-piece-wp:url('/cage/cage_p.svg'); --lfs-piece-wn:url('/cage/cage_n.svg'); }</style>
   <script>window.chrome = { runtime: { getURL: path => location.origin + '/' + path } };</script>
   <script src="/colors.js"></script><script src="/settings.js"></script><script src="/king-movement-fields.js"></script>
-    <script src="/board-overlay.js"></script><script src="/highlight-line-preview.js"></script><script src="/threat-coding.js"></script><script src="/board-hover-cursor.js"></script><script src="/selected-piece-wedge.js"></script>
+    <script src="/ui-icons.js"></script><script src="/board-overlay.js"></script><script src="/highlight-line-preview.js"></script><script src="/threat-coding.js"></script><script src="/board-hover-cursor.js"></script><script src="/selected-piece-wedge.js"></script>
   </body></html>`;
   const server = createServer((request, response) => {
     const path = new URL(request.url, "http://localhost").pathname;
@@ -4520,7 +4521,7 @@ ${marker}`);
       response.end(html);
       return;
     }
-    if (["/board-flip.mjs", "/dist/maia-board.js", "/board-overlay.js", "/highlight-line-preview.js", "/colors.js", "/settings.js", "/king-movement-fields.js", "/threat-coding.js", "/board-hover-cursor.js"].includes(path)) {
+    if (["/board-flip.mjs", "/dist/maia-board.js", "/ui-icons.js", "/board-overlay.js", "/highlight-line-preview.js", "/colors.js", "/settings.js", "/king-movement-fields.js", "/threat-coding.js", "/board-hover-cursor.js"].includes(path)) {
       response.setHeader("Content-Type", "text/javascript; charset=utf-8");
       response.end(readFileSync(join(root, path.slice(1))));
       return;
@@ -5387,6 +5388,51 @@ ${clockMarker}`));
       await send("Emulation.setDeviceMetricsOverride", { width: 512, height: 512, deviceScaleFactor: 1, mobile: false });
       assert.deepEqual(runtimeErrors, []);
     });
+    await t.test("clock and puzzle outlines retain player colors through full hover desaturation with and without Zen", async () => {
+      await evaluate(`(() => {
+        const style = document.createElement('style');
+        style.id = 'outline-test-style';
+        style.textContent = 'html::after { transition:none !important; background:#222 !important; backdrop-filter:saturate(0) !important }'
+          + 'body > * { display:none !important } #lfs-zen-clock-overlay { --lfs-white-piece-color:#f40; --lfs-black-piece-color:#0cf }';
+        document.head.append(style);
+        const board = document.createElement('div');
+        board.className = 'puzzle puzzle__board cg-wrap orientation-white';
+        board.innerHTML = '<cg-board></cg-board>';
+        board.dataset.lfsPuzzleTurn = 'white';
+        document.body.prepend(board);
+        window.testPuzzle = board;
+        clockTesting.setBoard(board);
+        clockTesting.configure({ zenClockLineThicknessPx: 8, zenClockMarginPx: 0 });
+        document.documentElement.setAttribute('data-lfs-board-hover', '');
+      })()`);
+      try {
+        for (const zen of [false, true]) for (const puzzle of [true, false]) {
+          await evaluate(`(() => {
+            document.documentElement.toggleAttribute('data-lfs-zen-mode', ${zen});
+            const rect = { left: 80, top: 80, width: 320, height: 320, bottom: 400 };
+            clockTesting.syncZenClockOverlay([], rect, ${puzzle ? 'null' : '{ black: 100, white: 100 }'});
+          })()`);
+          const { data } = await send("Page.captureScreenshot", {
+            format: "png", clip: { x: 240, y: 76, width: 1, height: 1, scale: 1 }
+          });
+          const pixel = await evaluate(`(async () => {
+            const img = new Image();
+            img.src = 'data:image/png;base64,${data}';
+            await img.decode();
+            const ctx = document.createElement('canvas').getContext('2d');
+            ctx.drawImage(img, 0, 0);
+            return [...ctx.getImageData(0, 0, 1, 1).data];
+          })()`);
+          assert.deepEqual(pixel, puzzle ? [255, 68, 0, 255] : [0, 204, 255, 255], `zen=${zen} puzzle=${puzzle}`);
+        }
+      } finally {
+        await evaluate(`document.querySelector('#outline-test-style').remove();
+          document.documentElement.removeAttribute('data-lfs-board-hover');
+          document.documentElement.removeAttribute('data-lfs-zen-mode');
+          clockTesting.syncZenClockOverlay([], null);
+          testPuzzle.remove(); delete window.testPuzzle;`);
+      }
+    });
     await t.test("zen controls become opaque on hover", async () => {
       await evaluate(`(() => {
         document.documentElement.setAttribute('data-lfs-zen-mode', '');
@@ -5410,6 +5456,60 @@ ${clockMarker}`));
         await send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] });
       }
       await evaluate("document.documentElement.removeAttribute('data-lfs-zen-mode'); document.querySelectorAll('[data-test-zen-control]').forEach(element => element.remove())");
+    });
+    await t.test("review thumb grows on hover and drag without covering the track", async () => {
+      await evaluate(`(async () => {
+        const image = new Image();
+        image.src = '/system_rund_4/bq.svg';
+        await image.decode();
+        const slider = document.createElement('input');
+        slider.type = 'range';
+        slider.id = 'test-review';
+        slider.className = 'lfs-review-slider';
+        slider.style.cssText = 'position:fixed;left:64px;top:100px;width:320px;z-index:2147483647;'
+          + '--lfs-thumb-transition:none;--lfs-review-thumb-image:url(/system_rund_4/bq.svg);'
+          + '--lfs-board-light-active:#444;--lfs-board-dark-active:#444;--lfs-board-gap-active:#444;'
+          + '--lfs-engine-arrow-color:transparent;--lfs-check-square-color:transparent';
+        document.body.append(slider);
+      })()`);
+      const mouse = (type, x, buttons) => send('Input.dispatchMouseEvent', {
+        type, x, y: 115, button: type === 'mouseMoved' && !buttons ? 'none' : 'left', buttons, clickCount: 1
+      });
+      const measure = async () => {
+        const { data } = await send("Page.captureScreenshot", {
+          format: 'png', clip: { x: 64, y: 100, width: 320, height: 30, scale: 1 }
+        });
+        return evaluate(`(async () => {
+          const image = new Image();
+          image.src = 'data:image/png;base64,${data}';
+          await image.decode();
+          const canvas = document.createElement('canvas');
+          canvas.width = 320;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(image, 0, 0);
+          const pixels = ctx.getImageData(0, 0, 320, 30).data;
+          let count = 0;
+          for (let i = 0; i < pixels.length; i += 4) {
+            if (pixels[i + 2] - pixels[i] > 80) count++;
+          }
+          return { count, corner: [...ctx.getImageData(147, 7, 1, 1).data] };
+        })()`);
+      };
+      try {
+        await mouse('mouseMoved', 10, 0);
+        const idle = await measure();
+        assert.ok(idle.count > 0);
+        assert.deepEqual(idle.corner, [68, 68, 68, 255]);
+        await mouse('mouseMoved', 224, 0);
+        const hover = await measure();
+        await mouse('mousePressed', 224, 1);
+        await mouse('mouseMoved', 280, 1);
+        const drag = await measure();
+        assert.ok(drag.count > hover.count && hover.count > idle.count, JSON.stringify({ idle, hover, drag }));
+      } finally {
+        await mouse('mouseReleased', 280, 0);
+        await evaluate("document.getElementById('test-review').remove()");
+      }
     });
     await t.test("zen restore keeps the board and playlist slider hidden until centering is ready", async () => {
       const visibility = await evaluate(`(() => {
@@ -5451,6 +5551,13 @@ ${clockMarker}`));
       assert.ok(contentSource.includes(marker));
       await evaluate(contentSource.replace(marker, `
         globalThis.zenTesting = {
+          roundOutline(face) {
+            const before = settings;
+            try {
+              settings = normalize({ boardFieldShape: "round", boardRoundPercent: 100, boardBevelEnabled: true });
+              syncTurnOutline(face);
+            } finally { settings = before; }
+          },
           centerZenBoard, syncBoardLayout, findMainBoard, setBoard(value) { zenBoard = value; }, clearZenOffset, setZenMode,
           syncBoardSizeCap, observeZenBoardSize, handleViewportChange, syncBoardAnchoredElements, syncPvLineSliders,
           syncZenClockOverlayForBoard, setAnalysisClocks(value) { analysisClocks = value; },
@@ -5559,20 +5666,76 @@ ${marker}`));
           const limit = performance.now() + 3000;
           while (wrap.inert && performance.now() < limit) {
             await new Promise(resolve => requestAnimationFrame(resolve));
-            const moving = wrap.querySelectorAll('piece.anim');
-            if (moving.length === 2) overlap = true;
-            for (const piece of moving) {
-              seen.add(piece.cgKey);
-              if (piece.cgKey === 'e4') {
-                const offset = parseFloat(getComputedStyle(piece).translate.split(' ')[1]);
-                if (offset > 0 && offset < 200) inMotion = true;
+            const buffer = wrap.querySelector('cg-board[data-lfs-puzzle-buffer]');
+            if (!buffer || getComputedStyle(buffer.parentElement).opacity === '0') continue;
+            let moving = 0;
+            for (const piece of buffer.querySelectorAll('piece')) {
+              const point = new DOMMatrix(getComputedStyle(piece).transform);
+              const row = point.f / piece.offsetHeight, col = point.e / piece.offsetWidth;
+              if (piece.cgKey === 'e2' && row < 6 && row > 4) {
+                inMotion = true;
+                seen.add('e4');
+                moving++;
+              }
+              if (piece.cgKey === 'e8' && col > 4 && col < 5) {
+                seen.add('f8');
+                moving++;
               }
             }
+            if (moving === 2) overlap = true;
           }
           return [seen.has('e4'),seen.has('f8'),overlap,inMotion,wrap.inert,wrap.querySelector('piece.black.king')?.cgKey];
         } finally { board.destroy(); wrap.remove(); }
       })()`);
       assert.deepEqual(result, [true,true,true,true,false,'f8']);
+    });
+    await t.test("Self Play keeps outgoing piece transforms frozen until the edge and releases on cancellation", async () => {
+      const result = await evaluate(`(async () => {
+        const { createBoard } = await import('/dist/maia-board.js');
+        const fixture = document.createElement('div');
+        fixture.className = 'is2d main-board';
+        fixture.innerHTML = '<div style="width:400px;height:400px;position:relative"></div>';
+        document.body.prepend(fixture);
+        const wrap = fixture.firstChild;
+        const api = createBoard(wrap);
+        const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+        const state = { orientation:'white', turn:'white', dests:[], fen:'4k3/8/8/8/8/8/4P3/4K3', instant:true };
+        try {
+          api.update(state);
+          await frame();
+          const pawn = wrap.querySelector('piece.pawn');
+          const king = wrap.querySelector('piece.black.king');
+          const move = pawn.animate([{ transform:'translate(400%,600%)' },{ transform:'translate(400%,400%)' }], 3000);
+          const turn = king.animate([{ transform:'rotate(180deg)' },{ transform:'rotate(270deg)' }],
+            { duration:3000, pseudoElement:'::before' });
+          move.currentTime = turn.currentTime = 900;
+          await frame();
+          const pose = () => [getComputedStyle(pawn).transform, getComputedStyle(king,'::before').transform];
+          const before = pose();
+          const next = { ...state, flip:true, orientation:'black', turn:'black' };
+          api.update(next, null, { ...LichessSettings.defaults, boardFlipDurationMs:1500 });
+          const away = wrap.querySelector('cg-container').getAnimations()[0];
+          const back = wrap.querySelector('[data-lfs-puzzle-buffer]').parentElement.getAnimations()[0];
+          const edge = wrap.querySelector('.lfs-board-edge');
+          const synced = away.startTime === back.startTime && away.effect.getTiming().duration === back.effect.getTiming().delay &&
+            edge?.getAnimations()[0].startTime === away.startTime && wrap.querySelectorAll('.lfs-board-edge').length === 1;
+          const same = () => JSON.stringify(before) === JSON.stringify(pose());
+          const immediate = same();
+          for (let i=0; i<4; i++) await frame();
+          const held = same() && pawn.isConnected && king.isConnected && move.playState === 'paused' && turn.playState === 'paused';
+          api.cancelFlip();
+          const released = !wrap.inert && !wrap.querySelector('[data-lfs-puzzle-intro]') && !edge.isConnected &&
+            move.playState === 'running' && turn.playState === 'running';
+          move.cancel();
+          turn.cancel();
+          api.update(next, null, { ...LichessSettings.defaults, boardFlipThicknessPercent:0 });
+          const flat = !wrap.querySelector('.lfs-board-edge') &&
+            wrap.querySelector('cg-container').getAnimations()[0].effect.getKeyframes().at(-1).transform.includes('89.5deg');
+          api.cancelFlip();
+          return { synced, immediate, held, released, flat };
+        } finally { api.destroy(); fixture.remove(); }
+      })()`);
+      assert.deepEqual(result, { synced:true, immediate:true, held:true, released:true, flat:true });
     });
     await t.test("Self Play statistics icon opens and closes the dialog in the Zen menu", async () => {
       const source = readFileSync(join(root, "puzzle-playlist.js"), "utf8");
@@ -5635,8 +5798,19 @@ ${marker}`));
           mount();
           board.closest(".cg-wrap").className = "puzzle__board cg-wrap orientation-black";
           board.closest(".cg-wrap").dataset.lfsPuzzleTurn = "white";
-          board.innerHTML = '<piece class="white rook" data-key="a1" style="display:block;width:50px;height:50px;transform:translate(700%, 600%)"></piece>';
+          board.innerHTML = '<piece class="white rook" data-key="a1" style="display:block;width:50px;height:50px;transform:translate(700%, 600%)"></piece>'
+            + '<piece class="black knight" style="display:block;width:50px;height:50px;transform:translate(200%, 300%)"></piece>';
+          const hovering = document.createElement("piece");
+          hovering.className = "white bishop";
+          hovering.style.cssText = "width:50px;height:50px;transform:translate(150%, 250%)";
+          hovering.setAttribute("data-lfs-bounce-running", "");
+          board.append(hovering);
+          const spin = hovering.animate([{ transform:"rotate(180deg)" },{ transform:"rotate(270deg)" }],
+            { duration:1000, pseudoElement:"::before" });
+          spin.pause();
+          spin.currentTime = 500;
           playlistFixture.navigateToPlaylistPuzzle("AbC12");
+          spin.cancel();
           board.replaceChildren();
           board.closest(".cg-wrap").className = "puzzle__board cg-wrap orientation-white";
           const immediate = location.pathname === "/training/AbC12" && board.parentElement.getAnimations().length === 0;
@@ -5666,11 +5840,21 @@ ${marker}`));
           const [back] = incoming.getAnimations();
           const cut = back.effect.getTiming().delay;
           const clocks = away.startTime === back.startTime && cut === away.effect.getTiming().duration;
-          const oldPosition = overlay === waitingLayer && outgoing.querySelector("piece.white.rook") === previous &&
+          const bishop = outgoing.querySelector("piece.white.bishop");
+          const oldPosition = bishop.style.transform === "translate(150%, 250%)" &&
+            Math.abs((parseFloat(bishop.style.rotate) + 360) % 360 - 45) < .01 &&
+            overlay === waitingLayer && outgoing.querySelector("piece.white.rook") === previous &&
             previous.style.transform === "translate(700%, 600%)" &&
             outgoing.parentElement.classList.contains("orientation-black") &&
+            getComputedStyle(previous, "::before").transform === "matrix(-1, 0, 0, -1, 0, 0)" &&
+            getComputedStyle(outgoing.querySelector("piece.black.knight"), "::before").transform === "none" &&
+            getComputedStyle(incoming.querySelector("piece.white.rook"), "::before").transform === "none" &&
+            getComputedStyle(incoming.querySelector("piece.black.knight"), "::before").transform === "matrix(-1, 0, 0, -1, 0, 0)" &&
             getComputedStyle(incoming).opacity === "0" && getComputedStyle(board.parentElement).opacity === "0";
           const nextLine = incoming.querySelector(".lfs-self-play-turn-outline");
+          const edge = overlay.querySelector(".lfs-board-edge");
+          const sameColor = line => edge.isConnected && edge.getBoundingClientRect().width > 1 &&
+            getComputedStyle(edge).backgroundColor === getComputedStyle(line).color;
           const outlines = !!previousLine && outgoing.contains(previousLine) &&
             previousLine.style.color === "var(--lfs-white-piece-color)" &&
             nextLine?.style.color === "var(--lfs-black-piece-color)" &&
@@ -5686,14 +5870,16 @@ ${marker}`));
             requestAnimationFrame(check);
           });
           await frameAt(cut - 90);
+          const outgoingColor = sameColor(previousLine);
           const before = back.currentTime < cut && getComputedStyle(outgoing).opacity === "1";
           const blockUntil = performance.now() + 180;
           while (performance.now() < blockUntil) {}
           await frameAt(cut + 60);
+          const edgeColor = outgoingColor && sameColor(nextLine);
           const after = before && getComputedStyle(incoming).opacity === "1" &&
             getComputedStyle(outgoing).opacity === "0" && incoming.getBoundingClientRect().width > 20;
           await new Promise(resolve => setTimeout(resolve, 1150));
-          const landed = !overlay.isConnected && board.parentElement.style.opacity === "" && active.size === 0;
+          const landed = !overlay.isConnected && !edge.parentElement && board.parentElement.style.opacity === "" && active.size === 0;
           for (let i = 0; i < 30; i++) {
             const id = "C" + String(i).padStart(4, "0");
             location.pathname = "/training/" + id;
@@ -5701,7 +5887,7 @@ ${marker}`));
             if (i % 2 === 0) document.dispatchEvent(new Event("keydown"));
             else playlistFixture.stop();
           }
-          return { visible, immediate, waiting, clocks, oldPosition, outlines, replayReady, after, landed, observed, active: active.size,
+          return { visible, immediate, waiting, clocks, oldPosition, outlines, edgeColor, replayReady, after, landed, observed, active: active.size,
             overlays: fixture.querySelectorAll("[data-lfs-puzzle-intro]").length, animations: fixture.getAnimations({ subtree: true }).length, rendered: board.parentElement.style.opacity };
         } finally {
           playlistFixture?.stop();
@@ -5712,7 +5898,48 @@ ${marker}`));
         }
       })()`);
       assert.deepEqual(result, { visible: true, immediate: true, waiting: true, clocks: true, oldPosition: true, outlines: true,
-        replayReady: true, after: true, landed: true, observed: 0, active: 0, overlays: 0, animations: 0, rendered: "" });
+        edgeColor: true, replayReady: true, after: true, landed: true, observed: 0, active: 0, overlays: 0, animations: 0, rendered: "" });
+    });
+
+    await t.test("Rounded board edges follow both corners through the flip", async () => {
+      const result = await evaluate(`(async () => {
+        const { animateBufferedBoardFlip } = await import('/dist/maia-board.js');
+        const mount = document.createElement('div');
+        mount.style.cssText = 'position:fixed;left:56px;top:56px;width:400px;height:400px;z-index:2147483647';
+        mount.innerHTML = '<cg-container style="position:absolute;inset:0"><cg-board style="width:100%;height:100%"></cg-board></cg-container>'.repeat(2);
+        document.body.append(mount);
+        const settings = { ...LichessSettings.defaults, boardFlipThicknessPercent:5,
+          boardFlipDurationMs:1000, boardFlipCurve:[0,0,1,-90], boardFlipWobblePercent:0,
+          boardFlipPitchDeg:0, boardFlipTiltDeg:0, boardFlipShrinkPercent:0, boardFlipPerspectivePercent:0 };
+        const results = [];
+        let cancel;
+        try {
+          for (const reverse of [false, true]) {
+            const [front, back] = mount.children;
+            zenTesting.roundOutline(front);
+            zenTesting.roundOutline(back);
+            cancel = animateBufferedBoardFlip(front, back, { ...settings, boardFlipReverse:reverse }, () => {});
+            const edge = mount.querySelector('.lfs-board-edge');
+            edge.style.pointerEvents = 'auto';
+            const motion = edge.getAnimations()[0];
+            motion.pause();
+            const hits = (x, y) => document.elementFromPoint(x,y) === edge;
+            for (const time of [250, 500, 750]) {
+              motion.currentTime = time;
+              const side = (reverse ? -1 : 1) * Math.sign(time - 500);
+              // At 45 degrees the 25px corner curves inward. The same row
+              // just outside the curve must stay empty. At 90 it spans both tips.
+              const x = 256 + side * 201 * Math.SQRT1_2;
+              for (const y of [58,454]) {
+                results.push(hits(x - side * 10, y) && (!side || !hits(x + side * 5, y)));
+              }
+            }
+            cancel();
+          }
+          return results;
+        } finally { cancel?.(); mount.remove(); }
+      })()`);
+      assert.deepEqual(result, Array(12).fill(true));
     });
 
     await t.test("Self Play measures a hidden board before rotating it in", async () => {
@@ -5749,6 +5976,7 @@ ${marker}`));
           await new Promise(resolve => requestAnimationFrame(resolve));
           const settings = { ...LichessSettings.defaults, boardFlipDurationMs: 200, boardFlipReplayPlyMs: 150 };
           board.update({ ...start, flip: true, finishedTransition: 'black' }, null, settings);
+          const delayedEdge = wrap.querySelector('.lfs-board-edge').getBoundingClientRect().width === 0;
           const timing = selector => wrap.querySelector(selector).getAnimations().find(a =>
             a.effect.getKeyframes().some(k => k.opacity === '0')).effect.getTiming();
           const target = wrap.querySelector('piece.rook');
@@ -5766,24 +5994,27 @@ ${marker}`));
           const ranks = [];
           const sample = () => {
             if (!wrap.inert) return;
-            if (wrap.hasAttribute('data-lfs-replaying') && wrap.querySelector('square.last-move')) intermediateMark = true;
-            const queen = wrap.querySelector('cg-board piece.black.queen');
-            const pawn = [...wrap.querySelectorAll('cg-board piece.white.pawn')].find(p => p.cgKey === 'd5');
-            if (queen && (queen.cgKey === 'd8' || queen.cgKey === 'd5')) {
+            const buffer = wrap.querySelector('cg-board[data-lfs-puzzle-buffer]');
+            if (buffer?.querySelector('square.last-move')) intermediateMark = true;
+            const queen = buffer?.querySelector('piece.black.queen');
+            const pawn = [...buffer?.querySelectorAll('piece.white.pawn') ?? []].find(p => p.cgKey === 'e4');
+            if (queen && getComputedStyle(buffer.parentElement).opacity === "1") {
               // Black orientation: rank grows down the screen. Measure in
               // board coordinates so perspective cannot mask a reversal.
-              const translate = getComputedStyle(queen).translate;
-              const offset = parseFloat(translate.split(" ")[1]) || 0;
-              const rank = Number(queen.cgKey[1]) + offset / 100;
+              const rank = 1 + new DOMMatrix(getComputedStyle(queen).transform).f / queen.offsetHeight;
               ranks.push(rank);
-              if (pawn && rank < 7.99 && rank > 5.01) approach = true;
+              const visible = pawn && getComputedStyle(pawn).opacity === "1";
+              if (visible && rank < 7.99 && rank > 5.01) approach = true;
+              if (visible && rank <= 5.01) duplicate = true;
             }
             requestAnimationFrame(sample);
           };
           let duplicate = false;
           const observer = new MutationObserver(() => {
-            const pieces = [...wrap.querySelectorAll('cg-board piece:not(.ghost)')];
-            if (new Set(pieces.map(piece => piece.cgKey)).size < pieces.length) duplicate = true;
+            for (const board of wrap.querySelectorAll('cg-board')) {
+              const pieces = [...board.querySelectorAll('piece:not(.ghost)')];
+              if (new Set(pieces.map(piece => piece.cgKey)).size < pieces.length) duplicate = true;
+            }
           });
           observer.observe(wrap, { childList: true, subtree: true });
           wrap.dataset.lfsPuzzleIntro = '';
@@ -5797,12 +6028,12 @@ ${marker}`));
           observer.disconnect();
           const continuous = ranks.every((rank, i) => rank >= 4.99 && rank <= 8.01 &&
             (!i || rank <= ranks[i - 1] + .01));
-          return [continuous, approach, duplicate, peak === settings.defenseHighlightWhiteMixPercent, queen.delay < rook.delay + rook.duration && rook.duration >= 1200, !target.hasAttribute('data-lfs-finale'), rook.delay + rook.duration < white.delay, white.delay + white.duration < black.delay,
+          return [delayedEdge, continuous, approach, duplicate, peak === settings.defenseHighlightWhiteMixPercent, queen.delay < rook.delay + rook.duration && rook.duration >= 1200, !target.hasAttribute('data-lfs-finale'), rook.delay + rook.duration < white.delay, white.delay + white.duration < black.delay,
             intermediateMark, [...wrap.querySelectorAll('square.last-move')].map(square => square.cgKey).sort().join(''),
             line.replay.length, line.lastMove.join(''), wrap.inert, wrap.querySelectorAll('piece.pawn').length, outgoing, hasOutline()];
         } finally { board.destroy(); wrap.remove(); }
       })()`);
-      assert.deepEqual(result, [true, true, false, true, true, true, true, true, false, "d5d8", 4, "d8d5", false, 14, true, true]);
+      assert.deepEqual(result, [true, true, true, false, true, true, true, true, true, false, "d5d8", 4, "d8d5", false, 14, true, true]);
     });
 
     await t.test("Self Play keeps the new Zen board visible when resizing mid-flip", async () => {
@@ -5855,23 +6086,31 @@ ${marker}`));
 
           // An inset surface exposes changes between projected and resting geometry.
           style.textContent += '.lfs-maia-board-stack cg-board{width:97%;height:97%}';
-          const transforms = () => [...wrap.querySelectorAll('cg-board > piece:not(.ghost)')]
+          const transforms = () => [...wrap.querySelectorAll('cg-board:not([data-lfs-puzzle-buffer]) > piece:not(.ghost)')]
             .map(piece => [piece.cgKey, piece.style.transform]);
           board.update({ ...start, flip: true, fen: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR' });
           const animated = stack.inert;
-          let incoming;
+          let incoming, bufferAligned = true;
           if (animated) {
             const deadline = performance.now() + 2000;
             while (stack.inert && performance.now() < deadline) {
               await frame();
-              if (stack.inert && wrap.classList.contains('orientation-white')) incoming = transforms();
+              if (stack.inert && wrap.classList.contains('orientation-white')) {
+                incoming = transforms();
+                const buffer = wrap.querySelector('cg-board[data-lfs-puzzle-buffer]');
+                const pieces = new Map([...buffer.querySelectorAll('piece')].map(p => [p.cgKey, p]));
+                bufferAligned &&= pieces.size === 32 && incoming.every(([key, transform]) => {
+                  const fixed = new DOMMatrix(transform), shown = new DOMMatrix(getComputedStyle(pieces.get(key)).transform);
+                  return Math.hypot(fixed.e - shown.e, fixed.f - shown.f) < .1;
+                });
+              }
             }
           }
           await frame();
           await frame();
           const resting = transforms();
           const size = wrap.querySelector('cg-board').getBoundingClientRect().width / 8;
-          const stableLanding = resting.length === 32 && !stack.inert &&
+          const stableLanding = bufferAligned && resting.length === 32 && !stack.inert &&
             (!animated || JSON.stringify(incoming) === JSON.stringify(resting)) &&
             resting.every(([key, transform]) => {
               const point = new DOMMatrix(transform);

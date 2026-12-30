@@ -1,4 +1,373 @@
 (() => {
+  // board-flip.mjs
+  function splitFlipCurve([x1, v1, x2, v2]) {
+    const y1 = v1 / -90, y2 = v2 / -90;
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 32; i++) {
+      const t2 = (lo + hi) / 2, u = 1 - t2;
+      const y3 = t2 * (3 * u * u * y1 + t2 * (3 * u * y2 + t2));
+      if (y3 === 0.5) {
+        lo = hi = t2;
+        break;
+      }
+      if (y3 < 0.5) lo = t2;
+      else hi = t2;
+    }
+    const t = (lo + hi) / 2;
+    function split(a, b) {
+      const first = t * a, middle = a + t * (b - a), last = b + t * (1 - b);
+      const left = first + t * (middle - first), right = middle + t * (last - middle);
+      const cut = left + t * (right - left);
+      return [first / cut, left / cut, (right - cut) / (1 - cut), (last - cut) / (1 - cut), cut];
+    }
+    const x = split(x1, x2), y = split(y1, y2);
+    const easing = (i) => "cubic-bezier(" + [x[i], y[i], x[i + 1], y[i + 1]].join(",") + ")";
+    return { cut: x[4], out: easing(0), back: easing(2) };
+  }
+  var stripWidth = 1 / 16;
+  function edgeFrame(side, angle, roll, pitch, size, offset, depth, camera, rim, segments) {
+    const rad = Math.PI / 180;
+    const sine = Math.abs(Math.sin(angle * rad));
+    const cosine = Math.abs(angle) === 90 ? 0 : -side * Math.cos(angle * rad);
+    const c = Math.cos(pitch * rad), s = Math.sin(pitch * rad);
+    const halfDepth = sine * size * depth / 2;
+    const radius = rim.radius || 0;
+    function project(end, inset, rise) {
+      const u = size * (rim.width / 2 - inset * radius);
+      const v = end * size * (rim.height / 2 - rise * radius);
+      const z = sine * u;
+      const k = 1 / Math.max(0.05, 1 - (z * c + v * s) / camera);
+      return { x: cosine * u * k, y: (v * c - z * s) * k, half: halfDepth * k };
+    }
+    if (!radius) {
+      const top2 = project(-1, 0, 0), bottom2 = project(1, 0, 0);
+      const height2 = bottom2.y - top2.y;
+      const skew = Math.atan2(bottom2.x - top2.x, height2);
+      const dx2 = (top2.x + bottom2.x) * 50 / stripWidth;
+      const dy2 = (top2.y + bottom2.y) * 50;
+      const scale = 2 * Math.max(top2.half, bottom2.half) / stripWidth;
+      return { transform: `rotate(${roll}deg) translate(${dx2}%, ${dy2}%) skewX(${skew}rad) scale(${scale}, ${height2})`, offset };
+    }
+    function corner(end) {
+      if (!rim.rounded) return [project(end, 0, 1), project(end, 1, 0)];
+      const k = sine * size / camera;
+      const a = c - k * (rim.width / 2 - radius);
+      const b = end * sine * s - k * (rim.height / 2 - radius);
+      const r = k * radius;
+      const tangent = Math.atan2(b, a) + Math.acos(Math.min(1, r / Math.hypot(a, b)));
+      const step = Math.max(0, Math.min(Math.PI / 2, tangent)) / segments;
+      const points2 = [];
+      for (let i = 0; i <= segments; i++) {
+        points2.push(project(end, 1 - Math.cos(step * i), 1 - Math.sin(step * i)));
+      }
+      return points2;
+    }
+    const points = corner(-1).reverse().concat(corner(1));
+    let left = Infinity, right = -Infinity;
+    for (const point of points) {
+      left = Math.min(left, point.x - point.half);
+      right = Math.max(right, point.x + point.half);
+    }
+    const top = points[0].y, bottom = points.at(-1).y;
+    const width = Math.max(1e-8, right - left), height = Math.max(1e-8, bottom - top);
+    const dx = (left + right) * 50 / stripWidth;
+    const dy = (top + bottom) * 50;
+    const percent = (value) => Math.round(value * 1e5) / 1e3 + "%";
+    const polygon = new Array(2 * points.length);
+    points.forEach(({ x, y, half }, i) => {
+      const row = " " + percent((y - top) / height);
+      polygon[i] = percent((x - half - left) / width) + row;
+      polygon[polygon.length - 1 - i] = percent((x + half - left) / width) + row;
+    });
+    return {
+      transform: `rotate(${roll}deg) translate(${dx}%, ${dy}%) scale(${width / stripWidth}, ${height})`,
+      clipPath: "polygon(" + polygon.join(",") + ")",
+      offset
+    };
+  }
+  function boardFlipFrames(settings, width, edgeAngle = 90, rim = { width: 1, height: 1 }) {
+    const duration = settings.boardFlipDurationMs;
+    const curve = splitFlipCurve(settings.boardFlipCurve);
+    const direction = settings.boardFlipReverse ? -1 : 1;
+    const wobble = settings.boardFlipWobblePercent / 100;
+    const tilt = settings.boardFlipTiltDeg;
+    const scale = 1 - settings.boardFlipShrinkPercent / 100;
+    const perspective = settings.boardFlipPerspectivePercent ? Math.max(1, width) * 112.5 / settings.boardFlipPerspectivePercent : 1e6;
+    const depth = (settings.boardFlipThicknessPercent ?? 0) / 100;
+    const faceDepth = Math.max(0, depth - (rim.radius ? 2 : 1) / Math.max(1, width));
+    const pose = (angle, roll, pitch, size, easing = "ease-in-out", shift = 0) => {
+      const inset = depth ? "translateX(" + shift + "%) " : "";
+      return {
+        transform: `perspective(${perspective}px) rotateZ(${roll}deg) ${inset}rotateX(${pitch}deg) rotateY(${direction * angle}deg) scale(${size})`,
+        easing
+      };
+    };
+    const settle = wobble ? settings.boardFlipSettlePercent / 100 : 0;
+    const away = duration * (1 - settle) * curve.cut;
+    const landing = 1 - duration * settle / (duration - away);
+    const bezier = (a, b, t) => 3 * (1 - t) ** 2 * t * a + 3 * (1 - t) * t * t * b + t ** 3;
+    const progress = (time, control = settings.boardFlipCurve) => {
+      const [x1, y1, x2, y2] = control;
+      let lo = 0, hi = 1;
+      for (let i = 0; i < 24; i++) {
+        const mid = (lo + hi) / 2;
+        if (bezier(x1, x2, mid) < time) lo = mid;
+        else hi = mid;
+      }
+      return bezier(y1 / -90, y2 / -90, (lo + hi) / 2);
+    };
+    const segments = rim.rounded ? Math.max(2, Math.min(16, Math.ceil(Math.sqrt(1.5 * width * rim.radius)))) : 1;
+    const front = [], back = [];
+    const mainPose = (angle, offset, edge) => {
+      const envelope = Math.sin(Math.PI * Math.abs(angle) / 180);
+      const roll = -tilt * envelope, pitch = settings.boardFlipPitchDeg * envelope;
+      const size = 1 + (scale - 1) * envelope;
+      if (depth) {
+        const side = edge === front ? direction : -direction;
+        edge.push(edgeFrame(side, angle, roll, pitch, size, offset, depth, perspective / Math.max(1, width), rim, segments));
+      }
+      const shift = direction * Math.sign(angle) * faceDepth * size * envelope * 50;
+      return { ...pose(angle, roll, pitch, size, "linear", shift), offset };
+    };
+    const samples = 32;
+    const outgoing = Array.from({ length: samples + 1 }, (_, i) => {
+      const offset = i / samples;
+      return mainPose(i === 0 ? 0 : i === samples ? edgeAngle : 180 * progress(curve.cut * offset), offset, front);
+    });
+    const incoming = Array.from({ length: samples + 1 }, (_, i) => {
+      const part = i / samples;
+      const angle = i === 0 ? -edgeAngle : i === samples ? 0 : 180 * progress(curve.cut + (1 - curve.cut) * part) - 180;
+      return mainPose(angle, landing * part, back);
+    });
+    if (settle) {
+      const count = settings.boardFlipSwings;
+      const wobbleCurve = settings.boardFlipWobbleCurve ?? [0.42, 0, 0.58, -90];
+      const amplitude = (i) => i < 0 || i >= count ? 0 : wobble * (settings.boardFlipDecayPercent / 100 - 1) ** i;
+      for (let segment = 0; segment <= count; segment++) {
+        const start = amplitude(segment - 1), end = amplitude(segment);
+        for (let i = 1; i <= 16; i++) {
+          const time = i / 16;
+          const p = i === 16 ? 1 : progress(time, wobbleCurve);
+          const smooth = p * p * (3 - 2 * p);
+          const amount = start + (end - start) * smooth;
+          incoming.push({
+            ...pose(
+              4 * amount,
+              amount * settings.boardFlipRollDeg,
+              0,
+              1 + amount * settings.boardFlipPulsePercent / 100,
+              "linear"
+            ),
+            offset: landing + (1 - landing) * (segment + time) / (count + 1)
+          });
+        }
+      }
+    }
+    if (depth && landing < 1) back.push({ ...back.at(-1), offset: 1 });
+    return {
+      outgoing: { duration: away, frames: outgoing, edge: depth ? { frames: front } : null },
+      incoming: { duration: duration - away, frames: incoming, edge: depth ? { frames: back } : null }
+    };
+  }
+  var lastGeometry;
+  var lastFrames;
+  function rotationFrames(settings, width, face) {
+    const depth = settings.boardFlipThicknessPercent;
+    const bounds = depth && face.querySelector?.(".lfs-self-play-turn-outline")?.lfsFlipRim;
+    let rim;
+    if (bounds && width) {
+      rim = {
+        width: bounds.width / width,
+        height: bounds.height / width,
+        radius: (bounds.radius || 0) / width,
+        rounded: bounds.rounded
+      };
+    } else if (depth && width && (face.classList?.contains("flip-board") || face.classList?.contains("maia-board"))) {
+      const radius = getComputedStyle(face).borderTopLeftRadius;
+      rim = {
+        width: 1,
+        height: 1,
+        rounded: true,
+        radius: parseFloat(radius) / (radius.endsWith("%") ? 100 : width)
+      };
+    }
+    const key = JSON.stringify([
+      width,
+      depth,
+      rim,
+      settings.boardFlipDurationMs,
+      settings.boardFlipCurve,
+      settings.boardFlipReverse,
+      settings.boardFlipWobblePercent,
+      settings.boardFlipTiltDeg,
+      settings.boardFlipShrinkPercent,
+      settings.boardFlipPerspectivePercent,
+      settings.boardFlipSettlePercent,
+      settings.boardFlipPitchDeg,
+      settings.boardFlipSwings,
+      settings.boardFlipWobbleCurve,
+      settings.boardFlipDecayPercent,
+      settings.boardFlipRollDeg,
+      settings.boardFlipPulsePercent
+    ]);
+    if (key !== lastGeometry) {
+      lastFrames = boardFlipFrames(settings, width, depth ? 90 : 89.5, rim);
+      lastGeometry = key;
+    }
+    return lastFrames;
+  }
+  function canFlipBoard(face, settings) {
+    return Boolean(face?.animate && settings.boardFlipEnabled && !settings.disableAnimations && !document.hidden && !matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+  function playPart(face, part, timing, effects) {
+    let animation;
+    if (part.idle) {
+      const effect = part.idle;
+      part.idle = null;
+      effect.target = face;
+      animation = new Animation(effect, document.timeline);
+    } else {
+      animation = face.animate(part.frames, timing);
+    }
+    effects.push(() => {
+      animation.cancel();
+      if (animation.effect) {
+        animation.effect.target = null;
+        part.idle = animation.effect;
+      }
+    });
+    return animation;
+  }
+  function outlineColors(colors, outgoing, incoming) {
+    if (!colors || colors.from === colors.to) return;
+    const percent = 100 * incoming.duration / (outgoing.duration + incoming.duration);
+    const edge = "color-mix(in oklab, " + colors.from + " " + percent + "%, " + colors.to + ")";
+    return [[colors.from, edge], [edge, colors.to]];
+  }
+  function animateLine(face, color, duration, start, cleanup) {
+    if (!color) return;
+    const line = face.classList?.contains("flip-board") ? face : face.querySelector?.(".lfs-self-play-turn-outline");
+    if (!line) return;
+    const animation = line.animate({ color }, { duration, fill: "both" });
+    if (start != null) animation.startTime = start;
+    cleanup.push(() => animation.cancel());
+  }
+  function animateEdge(face, part, color, start, cleanup) {
+    if (!part.edge || !face.parentElement || face.localName === "iframe") return;
+    const strip = document.createElement("div");
+    strip.className = "lfs-board-edge";
+    strip.setAttribute("aria-hidden", "true");
+    const width = face.style.width?.endsWith("px") ? face.style.width : "100%";
+    const height = face.style.height?.endsWith("px") ? face.style.height : "100%";
+    strip.style.cssText = `position:absolute;pointer-events:none;top:0;z-index:21;transform:scaleX(0);height:${height};width:calc(${width} * ${stripWidth});left:calc(${width} * ${(1 - stripWidth) / 2})`;
+    const line = face.querySelector?.(".lfs-self-play-turn-outline");
+    strip.style.backgroundColor = line?.style.color || face.style.color || color?.[0] || "currentColor";
+    face.parentElement.append(strip);
+    cleanup.push(() => strip.remove());
+    const timing = { duration: part.duration, fill: start == null ? "both" : "none" };
+    if (start == null) {
+      const motion = strip.animate(part.edge.frames, timing);
+      cleanup.push(() => motion.cancel());
+    } else playPart(strip, part.edge, timing, cleanup).startTime = start;
+    if (color && color[0] !== color.at(-1)) {
+      const frames = { backgroundColor: color };
+      if (part.cut) frames.offset = [0, part.cut, 1];
+      const tint = strip.animate(frames, timing);
+      if (start != null) tint.startTime = start;
+      cleanup.push(() => tint.cancel());
+    }
+  }
+  function fadeBoard(face, settings, fade, effects, highlighted) {
+    let delay = 500;
+    if (fade === "white" || fade === "black") {
+      const pieces = [...face.querySelectorAll("cg-board > piece:not(.ghost):not(.fading)")];
+      const rank = (p) => p.classList.contains("king") ? p.classList.contains(fade) ? 2 : 1 : 0;
+      const diagonal = (p) => {
+        const matrix = new DOMMatrixReadOnly(getComputedStyle(p).transform);
+        return matrix.m41 + matrix.m42 * 0.83;
+      };
+      const order = new Map(pieces.map((p) => [p, diagonal(p)]));
+      pieces.sort((a, b) => rank(a) - rank(b) || order.get(a) - order.get(b));
+      const pulse = settings.defenseHighlightDurationMs ?? 700;
+      const strength2 = settings.defenseHighlightWhiteMixPercent ?? 35;
+      const mix = globalThis.LichessHighlightLinePreview?.getHighlightMix;
+      const highlight = Array.from({ length: 33 }, (_, i) => {
+        const amount = mix ? mix(i / 32, 0, strength2, 0) : Math.sin(Math.PI * i / 32) * strength2 / 100;
+        return { "--lfs-finale-mix": (100 * amount).toFixed(2) + "%" };
+      });
+      const stagger = Math.min(115, pulse * 0.32, 1450 / pieces.length);
+      let start = 300;
+      for (const piece of pieces) {
+        const king = rank(piece);
+        if (king) start = Math.max(start, delay - Math.min(230, pulse * 0.4));
+        piece.setAttribute("data-lfs-finale", "");
+        highlighted.push(piece);
+        effects.push(piece.animate(highlight, { delay: start, duration: pulse }));
+        const duration = king === 2 ? 1650 : 1250;
+        const fadeStart = start + pulse + (king === 2 ? 180 : 0);
+        effects.push(piece.animate(
+          [{ opacity: 1 }, { opacity: 0 }],
+          { delay: fadeStart, duration, easing: "ease-in-out", fill: "forwards" }
+        ));
+        delay = fadeStart + duration;
+        start += stagger;
+      }
+      for (const mark of face.querySelectorAll("cg-board > square, svg.cg-shapes, svg.cg-custom-svgs")) {
+        effects.push(mark.animate([{ opacity: 1 }, { opacity: 0 }], { delay: 300, duration: 300, fill: "forwards" }));
+      }
+    }
+    return face.animate(
+      [{ opacity: 1 }, { opacity: 0 }],
+      { delay, duration: settings.boardFlipEndFadeMs ?? 700, easing: "ease-in-out", fill: "both" }
+    );
+  }
+  function animateBoardFlip(face, settings, swap, finish, colors = null, fade = false, entering = false) {
+    const { outgoing, incoming } = rotationFrames(settings, face.offsetWidth, face);
+    const blend = outlineColors(colors, outgoing, incoming);
+    const effects = [];
+    const highlighted = [];
+    const rimCleanup = [];
+    function rotate(target, part, fill) {
+      const tint = blend?.[part === outgoing ? 0 : 1];
+      animateLine(target, tint, part.duration, null, rimCleanup);
+      animateEdge(target, part, tint ?? (colors && [colors.to]), null, rimCleanup);
+      return target.animate(part.frames, { duration: part.duration, fill });
+    }
+    function clearEffects() {
+      rimCleanup.splice(0).forEach((dispose) => dispose());
+      effects.splice(0).forEach((effect) => effect.cancel());
+      highlighted.splice(0).forEach((piece) => piece.removeAttribute("data-lfs-finale"));
+    }
+    let animation = entering ? null : fade ? fadeBoard(face, settings, fade, effects, highlighted) : rotate(face, outgoing, "forwards");
+    let finished = false;
+    function cancel() {
+      if (finished) return;
+      finished = true;
+      clearEffects();
+      if (animation) {
+        animation.onfinish = null;
+        animation.cancel();
+      }
+      finish();
+    }
+    function openFace() {
+      try {
+        animation?.cancel();
+        animation = null;
+        clearEffects();
+        const next = swap(incoming.duration);
+        animation = rotate(next, incoming, "both");
+        animation.onfinish = cancel;
+      } catch (error) {
+        cancel();
+        throw error;
+      }
+    }
+    if (entering) openFace();
+    else animation.onfinish = openFace;
+    return cancel;
+  }
+
   // node_modules/@badrap/result/dist/mjs/index.mjs
   var _Result = class {
     unwrap(ok, err) {
@@ -2584,8 +2953,10 @@
     game.selectedFrom = null;
     renderBoard();
   }
+  var stopLocalFlip;
   function renderBoard({ flip = false, entering = false, committedMove, finishedTransition = false } = {}) {
     if (!game) return;
+    stopLocalFlip?.();
     const snapshot = game.history[game.view];
     const source = game.analysis ?? snapshot?.position ?? game.position;
     const orientation = selfPlay ? source.turn : game.playerColor;
@@ -2714,14 +3085,20 @@
         fragment.append(button);
       }
     }
-    ui.board.replaceChildren(fragment);
-    if (entering && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      ui.board.animate(
-        [{ transform: "perspective(1200px) rotateY(-90deg)" }, { transform: "none" }],
-        { duration: 360, easing: "ease-out" }
-      );
+    const lineColor = orientation === "black" ? pieceSettings.blackPieceColor : pieceSettings.whitePieceColor;
+    function showPosition() {
+      ui.board.dataset.turnColor = lineColor;
+      ui.board.replaceChildren(fragment);
+      ui.board.setAttribute("aria-label", `Schachbrett, ${orientation === "white" ? "Wei\xDFe" : "Schwarze"} Ansicht`);
+      return ui.board;
     }
-    ui.board.setAttribute("aria-label", `Schachbrett, ${orientation === "white" ? "Wei\xDFe" : "Schwarze"} Ansicht`);
+    if ((flip || entering) && canFlipBoard(ui.board, pieceSettings)) {
+      ui.board.inert = true;
+      stopLocalFlip = animateBoardFlip(ui.board, pieceSettings, showPosition, () => {
+        ui.board.inert = false;
+        stopLocalFlip = null;
+      }, { from: ui.board.dataset.turnColor ?? lineColor, to: lineColor }, finishedTransition, entering);
+    } else showPosition();
   }
   function renderMoves() {
     const fragment = document.createDocumentFragment();

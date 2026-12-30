@@ -50,6 +50,8 @@ function loadList(file, exports, extra = {}) {
     },
     ...extra,
   });
+  context.document.createElementNS = (_, tag) => context.document.createElement(tag);
+  vm.runInContext(readFileSync(join(__dirname, "ui-icons.js"), "utf8"), context);
   vm.runInContext(readFileSync(join(__dirname, "puzzle-scheduler.js"), "utf8"), context);
   const source = readFileSync(join(__dirname, file), "utf8");
   vm.runInContext(source.replace(/  chrome\.storage\.local\.get\([^)]*, stored => \{/, `
@@ -985,7 +987,7 @@ test("unsaved solved puzzles show add and next buttons, then only the slider aft
   assert.equal(ratings.children[1].step, "any");
   assert.equal(ratings.children[1].style["--lfs-review-max-position"], "100%");
   assert.equal(ratings.children[1].style["--lfs-review-value"], "50%");
-  assert.equal(ratings.children[1].style["--lfs-review-thumb-image"], 'url("system_rund/bq.svg")');
+  assert.equal(ratings.children[1].style["--lfs-review-thumb-image"], 'url("system_rund_4/bq.svg")');
   assert.equal(ratings.querySelector('[data-action="menu-save"]'), null);
 });
 
@@ -1044,7 +1046,7 @@ test("solved blunder exercises show the same easy-to-again rating slider", () =>
   assert.equal(ratings.children[1].min, "0");
   assert.equal(ratings.children[1].max, "1");
   assert.equal(ratings.children[1].step, "any");
-  assert.equal(ratings.children[1].style["--lfs-review-thumb-image"], 'url("system_rund/bq.svg")');
+  assert.equal(ratings.children[1].style["--lfs-review-thumb-image"], 'url("system_rund_4/bq.svg")');
 });
 
 test("zen playlist toolbar follows the scaled board viewport", () => {

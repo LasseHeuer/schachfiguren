@@ -170,7 +170,8 @@
   }
 
   function start(piece) {
-    if (!isEnabled() || typeof piece.animate !== "function" || piece.matches(".dragging, .anim") || suppressedPieces.has(piece)) return;
+    if (!isEnabled() || typeof piece.animate !== "function" || piece.matches(".dragging, .anim") || suppressedPieces.has(piece)
+      || piece.closest("[data-lfs-puzzle-intro], [data-lfs-self-play-flipping]")) return;
     const currentState = activePieces.get(piece);
     if (currentState) {
       currentState.finishAfterCycle = false;
@@ -328,6 +329,14 @@
     }
   }
 
-  globalThis.LichessPieceBounce = { update };
+  function clearBoard(board) {
+    for (const [piece, state] of activePieces) {
+      if (!board.contains(piece)) continue;
+      if (hoveredPiece === piece) hoveredPiece = null;
+      stop(piece, state);
+    }
+  }
+
+  globalThis.LichessPieceBounce = { update, clearBoard };
 })();
 });

@@ -1,3 +1,4 @@
+import { animateBoardFlip, canFlipBoard } from "./board-flip.mjs";
 import { renderFigureOdds } from "./figure-odds.mjs";
 import { DEPLOYMENT_ROLES } from "./deployment-chess.mjs";
 import { opponentInfo } from "./maia-opponent-info.mjs";
@@ -453,8 +454,11 @@ function selectReserveRole(role) {
   renderBoard();
 }
 
+let stopLocalFlip;
+
 function renderBoard({ flip = false, entering = false, committedMove, finishedTransition = false } = {}) {
   if (!game) return;
+  stopLocalFlip?.();
   const snapshot = game.history[game.view];
   const source = game.analysis ?? snapshot?.position ?? game.position;
   const orientation = selfPlay ? source.turn : game.playerColor;
@@ -575,12 +579,20 @@ function renderBoard({ flip = false, entering = false, committedMove, finishedTr
       fragment.append(button);
     }
   }
-  ui.board.replaceChildren(fragment);
-  if (entering && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    ui.board.animate([{ transform: "perspective(1200px) rotateY(-90deg)" }, { transform: "none" }],
-      { duration: 360, easing: "ease-out" });
+  const lineColor = orientation === "black" ? pieceSettings.blackPieceColor : pieceSettings.whitePieceColor;
+  function showPosition() {
+    ui.board.dataset.turnColor = lineColor;
+    ui.board.replaceChildren(fragment);
+    ui.board.setAttribute("aria-label", `Schachbrett, ${orientation === "white" ? "Weiße" : "Schwarze"} Ansicht`);
+    return ui.board;
   }
-  ui.board.setAttribute("aria-label", `Schachbrett, ${orientation === "white" ? "Weiße" : "Schwarze"} Ansicht`);
+  if ((flip || entering) && canFlipBoard(ui.board, pieceSettings)) {
+    ui.board.inert = true;
+    stopLocalFlip = animateBoardFlip(ui.board, pieceSettings, showPosition, () => {
+      ui.board.inert = false;
+      stopLocalFlip = null;
+    }, { from: ui.board.dataset.turnColor ?? lineColor, to: lineColor }, finishedTransition, entering);
+  } else showPosition();
 }
 
 function renderMoves() {

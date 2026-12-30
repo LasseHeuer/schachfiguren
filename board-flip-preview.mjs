@@ -16,6 +16,7 @@ export function createFlipPreview(panel) {
   let cancel;
 
   function paint() {
+    board.style.color = side ? settings.blackPieceColor : settings.whitePieceColor;
     cells.forEach((cell, index) => {
       const row = Math.floor(index / 8);
       const col = index % 8;
@@ -39,7 +40,7 @@ export function createFlipPreview(panel) {
     cancel = animateBoardFlip(board, settings, () => {
       side = 1 - side;
       return paint();
-    }, () => { cancel = null; });
+    }, () => { cancel = null; }, { from: board.style.color, to: side ? settings.whitePieceColor : settings.blackPieceColor });
   }
 
   return {
@@ -47,10 +48,12 @@ export function createFlipPreview(panel) {
     play,
     show(values) {
       settings = values;
+      const round = settings.boardBevelEnabled && settings.boardFieldShape === "round";
+      board.style.setProperty("border-radius", round ? settings.boardRoundPercent / 16 + "%" : "", "important");
       paint();
       const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
       const enabled = settings.boardFlipEnabled && !settings.disableAnimations && !reduced;
-      note.textContent = !settings.boardFlipEnabled ? "Im Self Play ausgeschaltet."
+      note.textContent = !settings.boardFlipEnabled ? "Brettdrehung ausgeschaltet."
         : settings.disableAnimations ? "Animationen sind unter Effekte deaktiviert."
         : reduced ? "Das System reduziert Bewegungen."
         : "Regler bewegen, um die Drehung zu testen.";

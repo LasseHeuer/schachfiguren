@@ -484,7 +484,7 @@
       zenToggle = document.createElement("button");
       zenToggle.id = "lfs-zen-toggle";
       zenToggle.type = "button";
-      zenToggle.innerHTML = '<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/><circle cx="12" cy="12" r="3"/></svg>';
+      zenToggle.append(LichessIcons.create("zen"));
       zenToggle.setAttribute("aria-label", "Zenmodus aktivieren");
       zenToggle.setAttribute("aria-pressed", "false");
       zenToggle.addEventListener("click", event => {
@@ -1047,7 +1047,7 @@
     zenPuzzleOutlinePath = document.createElementNS(svgNamespace, "path");
     zenPuzzleOutlinePath.setAttribute("class", "lfs-zen-puzzle-outline-path");
     zenPuzzleOutline.append(zenPuzzleOutlinePath);
-    zenPuzzleOutline.hidden = true;
+    zenPuzzleOutline.toggleAttribute("hidden", true);
     zenClockOverlay.append(zenPuzzleOutline);
     document.documentElement.append(zenClockOverlay);
   }
@@ -1255,7 +1255,7 @@
   }
 
   function positionZenPuzzleOutline(boardRect, outline = zenPuzzleOutline, outlinePath = zenPuzzleOutlinePath) {
-    if (!outline || outline.hidden) return;
+    if (!outline || outline.hasAttribute("hidden")) return;
     const scale = Number.parseFloat(document.documentElement.style.getPropertyValue("--lfs-board-ui-scale")) || 1;
     const margin = settings.zenClockMarginPx * scale;
     const thickness = Number.parseFloat(zenClockOverlay.style.getPropertyValue("--lfs-zen-clock-line-thickness"));
@@ -1276,7 +1276,13 @@
     const shapePercent = settings.boardFieldShape === "round" ? settings.boardRoundPercent : settings.boardBevelPercent;
     const corner = settings.boardBevelEnabled ? boardRect.width * shapePercent / 1600 : 0;
     const rounded = corner > 0 && settings.boardFieldShape === "round";
-    const radius = corner > 0 ? corner + distance * (rounded ? 1 : 2 - Math.SQRT2) : 0;
+    const cornerFactor = rounded ? 1 : 2 - Math.SQRT2;
+    const radius = corner > 0 ? corner + distance * cornerFactor : 0;
+    // Let the strip overlap the line by half a device pixel to avoid a hairline gap.
+    if (outline !== zenPuzzleOutline) outline.lfsFlipRim = {
+      width: width - 2 * overlap, height, rounded,
+      radius: radius ? radius + (thickness / 2 - overlap) * cornerFactor : 0,
+    };
     const left = thickness / 2;
     const top = thickness / 2;
     const right = width - left;
@@ -1326,7 +1332,7 @@
       if (zenClockOverlay) {
         zenClockOverlay.removeAttribute("data-active");
         for (const side of ["top", "bottom"]) zenClockRows?.[side]?.row && (zenClockRows[side].row.hidden = true);
-        if (zenPuzzleOutline) zenPuzzleOutline.hidden = true;
+        if (zenPuzzleOutline) zenPuzzleOutline.toggleAttribute("hidden", true);
       }
       zenClockSources = { top: null, bottom: null };
       cancelAnimationFrame(zenClockProgressFrame);
@@ -1337,13 +1343,12 @@
       ? selfPlayPage.querySelector(".round__app")?.dataset.lfsSelfPlayTurn : null;
     const isPuzzle = !analysis && !clocks.length && Boolean(zenBoard?.closest(".puzzle"));
     const isSelfPlay = Boolean(selfPlayPage);
-    const zenMode = document.documentElement.hasAttribute("data-lfs-zen-mode");
     if (!boardRect?.width || !boardRect.height || (isSelfPlay && !selfPlayColor) ||
-        (!clocks.length && !analysis && !(isPuzzle && zenMode) && !selfPlayColor)) {
+        (!clocks.length && !analysis && !isPuzzle && !selfPlayColor)) {
       if (zenClockOverlay) {
         zenClockOverlay.removeAttribute("data-active");
         for (const side of ["top", "bottom"]) zenClockRows[side].row.hidden = true;
-        if (zenPuzzleOutline) zenPuzzleOutline.hidden = true;
+        if (zenPuzzleOutline) zenPuzzleOutline.toggleAttribute("hidden", true);
       }
       zenClockSources = { top: null, bottom: null };
       cancelAnimationFrame(zenClockProgressFrame);
@@ -1368,18 +1373,18 @@
         clockRow.row.removeAttribute("data-critical");
       }
       if (isSelfPlay) {
-        zenPuzzleOutline.hidden = true;
+        zenPuzzleOutline.toggleAttribute("hidden", true);
         return false;
       }
       const color = zenPuzzlePlayerColor();
-      zenPuzzleOutline.hidden = !color;
+      zenPuzzleOutline.toggleAttribute("hidden", !color);
       if (color) {
         if (zenPuzzleOutline.dataset.playerColor !== color) zenPuzzleOutline.dataset.playerColor = color;
         positionZenPuzzleOutline(boardRect);
       }
       return false;
     }
-    zenPuzzleOutline.hidden = true;
+    zenPuzzleOutline.toggleAttribute("hidden", true);
 
     if (!analysis) {
       clocks.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);

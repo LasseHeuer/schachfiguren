@@ -149,6 +149,7 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.7rem; font-s
 .maia-style-panel { display: grid; align-content: start; gap: 0.8rem; min-width: 0; padding: 1rem; border: 1px solid var(--line); border-radius: 0.6rem; background: var(--panel); }
 .maia-style-panel h2 { margin: -0.65rem 0 0.15rem; font-size: 1rem; }
 .maia-board-column { min-width: 0; width: min(100%, 720px); margin: 0 auto; }
+.maia-flip-mount { position: relative; }
 .maia-player-strip { justify-content: flex-start; min-height: 2.5rem; padding: 0.45rem 0.6rem; color: var(--muted); font-size: 0.84rem; }
 .maia-player-mark { width: 0.9rem; height: 0.9rem; border: 1px solid #555; border-radius: 50%; }
 .maia-white-mark { background: #eee; }
@@ -404,6 +405,8 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.7rem; font-s
   font-size: 0.78rem;
   line-height: 1.45;
 }
+#opponent-info-source svg, #self-play-variants svg { vertical-align: middle; color: #fff; }
+:root.light :is(#opponent-info-source, #self-play-variants) svg { color: #000; }
 #opponent-info-source {
   color: var(--accent);
   font-size: 0.75rem;
@@ -449,10 +452,9 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.7rem; font-s
 }
 #self-play-variants svg {
   width: 14cqw;
-  fill: none;
+  fill: currentColor;
   stroke: currentColor;
-  stroke-width: 3.4;
-  stroke-linecap: round;
+  stroke-width: .7;
   stroke-linejoin: round;
 }
 #self-play-variants span { display: grid; align-items: center; height: 2.5em; }

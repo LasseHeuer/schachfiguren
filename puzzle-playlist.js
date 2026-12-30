@@ -47,56 +47,66 @@
     document.documentElement.setAttribute("data-lfs-playlist-flip", "");
   }
   let waitingBoard;
-  let waitingObserver;
+  let waitingObserver, waitingTimeout;
   function removeWaitingBoard() {
+    clearTimeout(waitingTimeout);
     waitingObserver?.disconnect();
     waitingBoard?.remove();
     waitingBoard = null;
     document.documentElement.removeAttribute("data-lfs-playlist-waiting");
   }
-  if (document.documentElement?.hasAttribute?.("data-lfs-playlist-flip")) {
+  function createPuzzleLayer() {
+    const layer = document.createElement("div");
+    layer.dataset.lfsPuzzleIntro = "";
+    layer.inert = true;
+    layer.setAttribute("aria-hidden", "true");
+    return layer;
+  }
+
+  // This can run at document_start, before the module with Chessground loads.
+  // Keep the actual screen coordinates, including a move or hover in progress.
+  function appendPreviousFace(layer, frame) {
+    const mount = document.createElement("div");
+    mount.className = "cg-wrap orientation-" + frame.orientation;
+    const container = document.createElement("cg-container");
+    const snapshot = document.createElement("cg-board");
+    snapshot.dataset.lfsPuzzleBuffer = "";
+    container.dataset.lfsPuzzleTurn = frame.turn ?? frame.orientation;
+    for (const { name, x, y, angle } of frame.pieces) {
+      const piece = document.createElement("piece");
+      piece.className = name;
+      piece.style.transform = "translate(" + x * 100 + "%, " + y * 100 + "%)";
+      if (angle) piece.style.rotate = angle + "deg";
+      snapshot.append(piece);
+    }
+    container.append(snapshot);
+    mount.append(container);
+    layer.append(mount);
+    return container;
+  }
+
+  function holdPreviousBoard(frame) {
+    if (!frame?.pieces?.length) return;
+    waitingObserver?.disconnect();
     const showPreviousBoard = () => {
       if (waitingBoard?.isConnected && waitingBoard.parentElement.querySelector("cg-board:not([data-lfs-puzzle-buffer])")) return;
       waitingBoard?.remove();
       const wrap = document.querySelector(".puzzle__board cg-board:not([data-lfs-puzzle-buffer])")?.closest(".cg-wrap");
-      if (!wrap || !savedFlip?.state) return;
-      const frame = savedFlip.state;
-      const mount = document.createElement("div");
-      mount.className = "cg-wrap orientation-" + frame.orientation;
-      const container = document.createElement("cg-container");
-      const snapshot = document.createElement("cg-board");
-      snapshot.dataset.lfsPuzzleBuffer = "";
-      container.dataset.lfsPuzzleTurn = frame.turn ?? frame.orientation;
-      const roles = { p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen", k: "king" };
-      frame.fen.split(" ")[0].split("/").forEach((rank, row) => {
-        let col = 0;
-        for (const token of rank) {
-          if (/\d/.test(token)) { col += Number(token); continue; }
-          const piece = document.createElement("piece");
-          piece.className = (token === token.toUpperCase() ? "white " : "black ") + roles[token.toLowerCase()];
-          const x = frame.orientation === "black" ? 7 - col : col;
-          const y = frame.orientation === "black" ? 7 - row : row;
-          piece.style.transform = `translate(${x * 100}%, ${y * 100}%)`;
-          snapshot.append(piece);
-          col++;
-        }
-      });
-      container.append(snapshot);
-      mount.append(container);
-      waitingBoard = document.createElement("div");
+      if (!wrap) return;
+      waitingBoard = createPuzzleLayer();
       waitingBoard.dataset.lfsPlaylistPrevious = "";
-      waitingBoard.dataset.lfsPuzzleIntro = "";
-      waitingBoard.inert = true;
-      waitingBoard.setAttribute("aria-hidden", "true");
-      waitingBoard.append(mount);
+      appendPreviousFace(waitingBoard, frame);
       wrap.append(waitingBoard);
       document.documentElement.setAttribute("data-lfs-playlist-waiting", "");
       document.dispatchEvent(new Event("lfs-self-play-turn-change"));
     };
+    clearTimeout(waitingTimeout);
+    waitingTimeout = setTimeout(removeWaitingBoard, 3000);
     waitingObserver = new MutationObserver(showPreviousBoard);
     waitingObserver.observe(document.documentElement, { childList: true, subtree: true });
     showPreviousBoard();
   }
+  if (document.documentElement?.hasAttribute?.("data-lfs-playlist-flip")) holdPreviousBoard(savedFlip?.state);
   let puzzleBoardModule;
   function loadPuzzleBoard() {
     return puzzleBoardModule ??= import(chrome.runtime.getURL("dist/maia-board.js")).catch(error => {
@@ -109,7 +119,7 @@
   const ratingMaxPositionSetting = "puzzleRatingMaxPosition";
   const ratingIntervalSetting = "showPuzzleRatingInterval";
   const settings = globalThis.LichessSettings;
-  const ratingThumbImage = `url("${chrome.runtime.getURL(settings.getPieceAsset({ pieceSet: "system_rund" }, "b", "q"))}")`;
+  const ratingThumbImage = `url("${chrome.runtime.getURL(settings.getPieceAsset({ pieceSet: "system_rund_4" }, "b", "q"))}")`;
   const scheduler = globalThis.LichessPuzzleScheduler;
   const pageLoadedAt = Date.now();
   let ratingMaxPosition = settings.defaults[ratingMaxPositionSetting];
@@ -850,7 +860,7 @@
       const closeButton = document.createElement("button");
       closeButton.className = "close-button";
       closeButton.type = "button";
-      closeButton.textContent = "×";
+      closeButton.append(LichessIcons.create("close", 18));
       closeButton.setAttribute("aria-label", "Dialog schließen");
       closeButton.addEventListener("click", closeMaiaGame);
       maiaFrame = document.createElement("iframe");
@@ -977,20 +987,20 @@
       const iconButton = (label, icon, action, index) => {
         const element = button("", action, index);
         element.className = "fbt";
-        element.dataset.icon = icon;
+        element.append(LichessIcons.create(icon));
         element.title = label;
         element.setAttribute("aria-label", label);
         return element;
       };
       function createResignButton(host) {
-        const resignButton = iconButton("Aufgeben", "\ue040", "resign");
+        const resignButton = iconButton("Aufgeben", "flag", "resign");
         resignButton.classList.add("resign");
         resignButton.onclick = () => {
           const confirmation = document.createElement("div");
           confirmation.className = "act-confirm";
-          const confirm = iconButton("Aufgeben bestätigen", "\ue040", "resign");
+          const confirm = iconButton("Aufgeben bestätigen", "flag", "resign");
           confirm.classList.add("yes");
-          const cancel = iconButton("Abbrechen", "\ue02a");
+          const cancel = iconButton("Abbrechen", "close");
           cancel.classList.add("no");
           cancel.onclick = () => {
             host.classList.remove("confirm");
@@ -1005,24 +1015,8 @@
         return resignButton;
       }
       function createRemoveButton() {
-        const remove = button("", "remove-position");
-        remove.title = "Stellung entfernen";
-        remove.setAttribute("aria-label", remove.title);
+        const remove = iconButton("Stellung entfernen", "remove", "remove-position");
         remove.disabled = !canRemovePosition;
-        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-        svg.setAttribute("viewBox", "0 0 24 24");
-        svg.setAttribute("width", "22");
-        svg.setAttribute("height", "22");
-        svg.setAttribute("aria-hidden", "true");
-        const path = document.createElementNS(svg.namespaceURI, "path");
-        path.setAttribute("fill", "none");
-        path.setAttribute("stroke", "currentColor");
-        path.setAttribute("stroke-width", "1.9");
-        path.setAttribute("stroke-linecap", "round");
-        path.setAttribute("stroke-linejoin", "round");
-        path.setAttribute("d", "M10 19H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v5M3 9h16M9 3v16M14 14l7 7m0-7-7 7");
-        svg.append(path);
-        remove.append(svg);
         return remove;
       }
       const replay = document.createElement("r7lv");
@@ -1031,8 +1025,8 @@
       spacer.className = "noop";
       navigation.append(spacer);
       for (const [label, icon, target] of [
-        ["Erste Stellung", "\ue035", 0], ["Vorheriger Zug", "\ue037", ply - 1],
-        ["Nächster Zug", "\ue036", ply + 1], ["Letzte Stellung", "\ue034", moves.length]
+        ["Erste Stellung", "first", 0], ["Vorheriger Zug", "previous", ply - 1],
+        ["Nächster Zug", "next", ply + 1], ["Letzte Stellung", "last", moves.length]
       ]) {
         const control = iconButton(label, icon, "view", target);
         control.classList.add("repeatable");
@@ -1108,15 +1102,15 @@
       if (resign) {
         const icons = document.createElement("div");
         icons.className = "ricons";
-        const takeback = iconButton("Rücknahme", "\ue047", "undo");
+        const takeback = iconButton("Rücknahme", "undo", "undo");
         takeback.classList.add("takeback-yes");
         takeback.disabled = !undo;
-        const draw = iconButton("Remis anbieten", "\ue076", "");
+        const draw = iconButton("Remis anbieten", "draw", "");
         draw.classList.add("draw-yes");
         draw.disabled = true;
         icons.append(takeback, draw);
         icons.append(createResignButton(icons));
-        if (!selfPlay) icons.append(iconButton("Spiel-Erstellung", "\ue04c", "back"));
+        if (!selfPlay) icons.append(iconButton("Spiel-Erstellung", "setup", "back"));
         actions.append(icons);
       } else if (undo) controls.append(button("Rücknahme", "undo"));
       choices.forEach((label, index) => controls.append(button(label, "move", index)));
@@ -1144,7 +1138,8 @@
           frame.src = chrome.runtime.getURL("self-play-stats.html");
           frame.style.cssText = "display:block;width:100%;height:min(86dvh,780px);border:0";
           frame.onload = () => sendMaiaTheme(frame);
-          const close = button("×", "dismiss");
+          const close = button("", "dismiss");
+          close.append(LichessIcons.create("close", 18));
           close.setAttribute("aria-label", "Statistik schließen");
           close.style.cssText = "position:absolute;top:15px;right:20px;border:0;background:transparent;color:inherit;opacity:.65;font-size:24px;cursor:pointer";
           close.onclick = () => dialog.close();
@@ -1158,7 +1153,7 @@
           stats.classList.add("lfs-self-play-statistics");
           stats.title = "Statistik";
           stats.setAttribute("aria-label", stats.title);
-          stats.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v17h18M7 17v-4m6 4V9m6 8V5"/></svg>';
+          stats.append(LichessIcons.create("stats"));
           stats.onclick = openStatistics;
           return stats;
         };
@@ -1186,8 +1181,8 @@
       maiaTable.tabIndex = -1;
       const compact = document.createElement("div");
       compact.className = "col1-moves";
-      const previous = iconButton("Vorheriger Zug", "\ue037", "view", ply - 1);
-      const next = iconButton("Nächster Zug", "\ue036", "view", ply + 1);
+      const previous = iconButton("Vorheriger Zug", "previous", "view", ply - 1);
+      const next = iconButton("Nächster Zug", "next", "view", ply + 1);
       previous.disabled = ply === 0;
       next.disabled = ply === moves.length;
       compact.append(previous, list, next);
@@ -1728,7 +1723,8 @@
       score.className = "lfs-playlist-item-score";
       score.textContent = `${entry.reps} / ${entry.attempts}`;
       score.title = "Gelöst / Versuche";
-      const remove = makeButton("×", "remove", "lfs-playlist-remove");
+      const remove = makeButton("", "remove", "lfs-playlist-remove");
+      remove.append(LichessIcons.create("close", 16));
       remove.title = "Aus Playlist entfernen";
       remove.setAttribute("aria-label", `Rätsel ${index + 1} aus Playlist entfernen`);
       remove.dataset.id = entry.id;
@@ -1822,6 +1818,17 @@
     return completedPuzzle?.id === id ? completedPuzzle?.state : undefined;
   }
 
+  const puzzleRoles = { pawn: "P", knight: "N", bishop: "B", rook: "R", queen: "Q", king: "K" };
+  const roleNames = Object.keys(puzzleRoles);
+
+  function puzzlePieceAngle(piece, reversed) {
+    if (!piece.hasAttribute?.("data-lfs-bounce-running")) return 0;
+    const group = piece.querySelector(":scope > .lfs-king-movement-group");
+    const transform = group ? getComputedStyle(group).transform : getComputedStyle(piece, "::before").transform;
+    const matrix = new DOMMatrixReadOnly(transform);
+    return Math.atan2(matrix.b, matrix.a) * 180 / Math.PI - (reversed && !group ? 180 : 0);
+  }
+
   function readPuzzleBoard(board) {
     const wrap = board?.closest?.(".cg-wrap");
     const preview = globalThis.LichessMovePreviewBoard;
@@ -1829,30 +1836,40 @@
     const rect = board.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const black = wrap.classList.contains("orientation-black");
-    const roles = { pawn: "P", knight: "N", bishop: "B", rook: "R", queen: "Q", king: "K" };
     const squares = Array.from({ length: 8 }, () => Array(8).fill(""));
-    const pieces = board.querySelectorAll(":scope > piece:not(.ghost):not(.fading):not(.lfs-move-preview-piece)");
-    if (!pieces.length) return;
-    for (const piece of pieces) {
-      const role = Object.keys(roles).find(name => piece.classList.contains(name));
-      const color = piece.classList.contains("black") ? "b" : "w";
+    const pieces = [];
+    let validPlacement = true;
+    const nodes = board.querySelectorAll(":scope > piece:not(.ghost):not(.fading):not(.lfs-move-preview-piece)");
+    if (!nodes.length) return;
+    for (const piece of nodes) {
+      const role = roleNames.find(name => piece.classList.contains(name));
+      if (!role) return;
+      const isBlack = piece.classList.contains("black");
       const key = globalThis.LichessMoveAnimation?.getDestinationKey(piece) ?? piece.dataset.lfsMoveKey
         ?? (piece.getBoundingClientRect ? undefined : piece.dataset.key);
       let square = preview.parseSquare(key);
-      if (!square) {
+      let x, y;
+      if (piece.getBoundingClientRect) {
         const bounds = piece.getBoundingClientRect();
         if (!bounds.width || !bounds.height) return;
-        const row = Math.floor((bounds.top + bounds.height / 2 - rect.top) * 8 / rect.height);
-        const col = Math.floor((bounds.left + bounds.width / 2 - rect.left) * 8 / rect.width);
-        square = black ? { row: 7 - row, col: 7 - col } : { row, col };
+        x = (bounds.left + bounds.width / 2 - rect.left) * 8 / rect.width - .5;
+        y = (bounds.top + bounds.height / 2 - rect.top) * 8 / rect.height - .5;
+        const row = Math.round(y), col = Math.round(x);
+        square ??= black ? { row: 7 - row, col: 7 - col } : { row, col };
       }
+      if (!square) return;
       const { row, col } = square;
-      if (!role || row < 0 || row > 7 || col < 0 || col > 7 || squares[row][col]) return;
-      squares[row][col] = color + roles[role];
+      // In flight, two centers can occupy the same square. Retain both
+      // visual positions even when a FEN cannot describe that instant.
+      if (row < 0 || row > 7 || col < 0 || col > 7 || squares[row][col]) validPlacement = false;
+      else squares[row][col] = (isBlack ? "b" : "w") + puzzleRoles[role];
+      pieces.push({ name: (isBlack ? "black " : "white ") + role,
+        x: x ?? (black ? 7 - col : col), y: y ?? (black ? 7 - row : row),
+        angle: puzzlePieceAngle(piece, black !== isBlack) });
     }
     const orientation = black ? "black" : "white";
-    return { fen: preview.getPlacement({ board: squares }), orientation, turn: wrap.dataset.lfsPuzzleTurn ?? orientation,
-      dests: [], color: null, instant: true };
+    return { fen: validPlacement ? preview.getPlacement({ board: squares }) : undefined,
+      pieces, orientation, turn: wrap.dataset.lfsPuzzleTurn ?? orientation };
   }
 
   async function startPuzzleIntro(id, board, root) {
@@ -1879,6 +1896,7 @@
     const controller = new AbortController();
     const { signal } = controller;
     const stop = stopIntro = () => {
+      if (signal.aborted) return;
       releasePage();
       if (stopIntro === stop) stopIntro = null;
       removeWaitingBoard();
@@ -1890,7 +1908,7 @@
     window.addEventListener("pagehide", stop, { signal });
     window.addEventListener("resize", stop, { signal });
     try {
-      const { drawPuzzleFace, puzzleHistory, preparePuzzleReplay, animateBufferedBoardFlip, canFlipBoard } = await loadPuzzleBoard();
+      const { puzzleHistory, prepareIncomingFace, playBoardTransition, canFlipBoard } = await loadPuzzleBoard();
       if (signal.aborted || !canFlipBoard(board, config)) return stop();
       let data;
       try { data = JSON.parse(document.querySelector("#page-init-data")?.textContent || "{}").data; }
@@ -1917,23 +1935,19 @@
       const wrap = board.closest(".cg-wrap");
       const face = board.closest("cg-container");
       if (!wrap || !face || !board.offsetWidth) return stop();
-      const related = savedFlip?.id === id ? savedFlip.state : previousPuzzle;
+      const related = savedFlip?.id === id ? savedFlip.state : previousPuzzle ??
+        (completedPuzzle?.id !== id ? completedPuzzle?.state : undefined);
       savedFlip = null;
-      const state = position && { ...position, orientation: wrap.classList.contains("orientation-black") ? "black" : "white",
-        dests: [], color: null, instant: true };
-      const initial = state && config.boardFlipReplayMoves && config.boardFlipReplayPlyMs > 0
-        ? position.replay.at(-config.boardFlipReplayMoves) ?? position.replay[0] : state;
-      const live = readPuzzleBoard(board);
+      const orientation = wrap.classList.contains("orientation-black") ? "black" : "white";
+      const state = { orientation, turn: orientation, ...position };
+      const previous = related ?? readPuzzleBoard(board);
       previousPuzzle = null;
       completedPuzzle = null;
 
       // Keep the outgoing layer attached throughout loading and rotation.
       const reuse = waitingBoard?.parentElement === wrap && !!related;
       const previousFace = reuse ? waitingBoard.querySelector("cg-container") : null;
-      const overlay = reuse ? waitingBoard : document.createElement("div");
-      overlay.setAttribute("aria-hidden", "true");
-      overlay.dataset.lfsPuzzleIntro = "";
-      overlay.inert = true;
+      const overlay = reuse ? waitingBoard : createPuzzleLayer();
       if (position) wrap.dataset.lfsPuzzleTurn = position.turn;
       if (!reuse) wrap.append(overlay);
       const oldOpacity = face.style.opacity;
@@ -1943,40 +1957,20 @@
         wrap.dispatchEvent(new Event("lfs-self-play-flip-end", { bubbles: true }));
       }, { once: true });
 
-      function prepareFace(frame) {
-        const mount = document.createElement("div");
-        mount.className = "cg-wrap orientation-" + (frame?.orientation ?? (wrap.classList.contains("orientation-black") ? "black" : "white"));
-        const container = document.createElement("cg-container");
-        const snapshot = document.createElement("cg-board");
-        snapshot.dataset.lfsPuzzleBuffer = "";
-        if (frame) {
-          drawPuzzleFace(snapshot, frame);
-        } else {
-          for (const piece of board.querySelectorAll(":scope > piece:not(.ghost):not(.fading), :scope > square")) {
-            snapshot.append(piece.cloneNode(false));
-          }
-        }
-        container.append(snapshot);
-        mount.append(container);
-        if (reuse) overlay.prepend(mount);
-        else overlay.append(mount);
-        container.dataset.lfsPuzzleTurn = frame?.turn ?? (wrap.classList.contains("orientation-black") ? "black" : "white");
-        return container;
-      }
-      const incoming = prepareFace(state && { ...state, ...initial });
-      incoming.style.opacity = "0";
+      const incoming = prepareIncomingFace(overlay, state, config, board);
       face.style.opacity = "0";
-      let outgoing;
+      let outgoing = previousFace;
       if (reuse) {
-        outgoing = previousFace;
         delete waitingBoard.dataset.lfsPlaylistPrevious;
         waitingBoard = null;
+      } else if (previous?.pieces?.length) {
+        outgoing = appendPreviousFace(overlay, previous);
       } else {
-        outgoing = prepareFace(related ?? (state && { ...state, ...(position.replay[0] ?? state) }) ?? live);
+        const fallback = previous ?? position?.replay[0] ?? state;
+        outgoing = prepareIncomingFace(overlay, { orientation, ...fallback }, { boardFlipReplayMoves: 0 }, board).face;
+        outgoing.style.opacity = "";
       }
       removeWaitingBoard();
-      if (state) incoming.dataset.lfsPuzzleTurn = state.turn;
-      const replay = state ? preparePuzzleReplay(incoming.querySelector("cg-board"), state, config) : [];
       document.dispatchEvent(new Event("lfs-self-play-turn-change"));
       // Allow the browser to paint both buffered layers before starting the clock.
       // Abort cancels the queued frame and releases every temporary board.
@@ -1987,7 +1981,7 @@
       if (signal.aborted || !face.isConnected || puzzleId() !== id) return stop();
       overlay.dataset.lfsPuzzlePlaying = "";
       releasePage();
-      const cancel = animateBufferedBoardFlip(outgoing, incoming, config, stop, replay);
+      const cancel = playBoardTransition(outgoing, incoming, config, stop);
       signal.addEventListener("abort", cancel, { once: true });
     } catch (error) {
       stop();
@@ -1997,7 +1991,7 @@
 
   function renderPuzzleToolbar() {
     const id = puzzleId();
-    const board = document.querySelector(".puzzle__board cg-board");
+    const board = document.querySelector(".puzzle__board cg-board:not([data-lfs-puzzle-buffer])");
     const puzzleRoot = document.querySelector("main.puzzle") ?? board?.closest?.(".puzzle, main");
     if (id && board && puzzleRoot) void startPuzzleIntro(id, board, puzzleRoot);
     const toolbarParent = document.querySelector(".puzzle__session") ?? board?.closest(".puzzle") ?? puzzleRoot;
@@ -2154,6 +2148,7 @@
     if (!control) return;
     if (flipSettings.boardFlipEnabled && !flipSettings.disableAnimations) {
       previousPuzzle = capturePuzzleEnd(puzzleId());
+      if (playlist.activeIndex === null) holdPreviousBoard(previousPuzzle);
     }
     if (playlist.activeIndex === null) return;
     if (playlist.activeQueue[playlist.activeIndex] !== puzzleId()) return;
@@ -2187,6 +2182,7 @@
     waitingForSize?.disconnect();
     waitingForSize = null;
     unmeasuredBoard = null;
+    removeWaitingBoard();
     previousPuzzle = savedFlip = null;
     lastIntroId = null;
     deploymentHomeButton?.remove();
@@ -2335,7 +2331,10 @@
       const next = { ...flipSettings };
       for (const key of flipKeys) if (changes[key]) next[key] = changes[key].newValue ?? settings.defaults[key];
       flipSettings = settings.normalize(next);
-      if (!flipSettings.boardFlipEnabled || flipSettings.disableAnimations) stopIntro?.();
+      if (!flipSettings.boardFlipEnabled || flipSettings.disableAnimations) {
+        stopIntro?.();
+        removeWaitingBoard();
+      }
     }
     if (Object.hasOwn(changes, "hideUserGames")) {
       hideUserGames = changes.hideUserGames.newValue === true;

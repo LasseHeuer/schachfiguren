@@ -21,21 +21,24 @@ function liveRoundFieldStyle(settings) {
     html:not(.light) { --board-gap: ${settings.boardGapDark}; }
   `;
   if (!settings.boardBevelEnabled || !corner) return gaps + outline;
-  const far = 100 - corner;
-  const points = [[corner, 0], [far, 0], [100, corner], [100, far],
-    [far, 100], [corner, 100], [0, far], [0, corner]];
+  const points = size => {
+    const far = 100 - size;
+    return [[size, 0], [far, 0], [100, size], [100, far],
+      [far, 100], [size, 100], [0, far], [0, size]];
+  };
   const shape = rounded
     ? `<rect width="100" height="100" rx="${corner}" fill="white"/>`
-    : `<polygon points="${points.map(point => point.join(",")).join(" ")}" fill="white"/>`;
+    : `<polygon points="${points(corner).map(point => point.join(",")).join(" ")}" fill="white"/>`;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">${shape}</svg>`;
-  const clip = rounded ? `inset(0 round ${corner}%)`
-    : `polygon(${points.map(([x, y]) => `${x}% ${y}%`).join(", ")})`;
+  const clip = size => rounded ? `inset(0 round ${size}%)`
+    : `polygon(${points(size).map(([x, y]) => x + "% " + y + "%").join(", ")})`;
   return gaps + outline + `
     ${boards} { background-color: var(--board-gap) !important; }
     ${boards}::before, ${boards}::after {
       mask: url("data:image/svg+xml,${encodeURIComponent(svg)}") 0 0 / 12.5% 12.5% repeat;
     }
-    ${boards} > square { clip-path: ${clip}; }
+    ${boards}, #promotion-choice { clip-path: ${clip(corner / 8)}; }
+    ${boards} > square, #promotion-choice square { clip-path: ${clip(corner)}; }
   `;
 }
 

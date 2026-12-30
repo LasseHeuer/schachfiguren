@@ -27,7 +27,7 @@ test("right-click move preview stays visual and restores the live board", {
   <script id="page-init-data" type="application/json">{"cfg":{"data":{"game":{"fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","variant":{"key":"standard"}}}}}</script>
   <script>window.chrome = { runtime: { getURL: path => location.origin + "/" + path } };</script>
   <script src="/colors.js"></script><script src="/settings.js"></script>
-  <script src="/board-overlay.js"></script><script src="/move-preview-board.js"></script><script src="/move-preview.js"></script>
+  <script src="/ui-icons.js"></script><script src="/board-overlay.js"></script><script src="/move-preview-board.js"></script><script src="/move-preview.js"></script>
   <script src="/highlight-line-preview.js"></script><script src="/threat-coding.js"></script><script src="/king-movement-fields.js"></script>
   <script src="/selected-piece-wedge.js"></script><script src="/last-move-line.js"></script>
   </head><body data-board><div class="main-board analyse__board"><div class="is2d"><div class="cg-wrap orientation-white">
@@ -111,7 +111,7 @@ test("right-click move preview stays visual and restores the live board", {
       response.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M 10 10 L 90 90"/></svg>');
       return;
     }
-    if (["board-flip.mjs", "extension.css", "colors.js", "settings.js", "board-overlay.js", "move-preview-board.js", "move-preview.js", "highlight-line-preview.js", "threat-coding.js", "king-movement-fields.js", "selected-piece-wedge.js", "last-move-line.js"].includes(file)) {
+    if (["board-flip.mjs", "extension.css", "colors.js", "settings.js", "ui-icons.js", "board-overlay.js", "move-preview-board.js", "move-preview.js", "highlight-line-preview.js", "threat-coding.js", "king-movement-fields.js", "selected-piece-wedge.js", "last-move-line.js"].includes(file)) {
       response.setHeader("Content-Type", file.endsWith(".css") ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8");
       response.end(readFileSync(join(root, file)));
       return;
@@ -1134,6 +1134,27 @@ test("right-click move preview stays visual and restores the live board", {
       await drag("a7", "a8");
       assert.deepEqual(await evaluate("[...document.querySelectorAll('#lfs-move-promotion-choice button')].map(button => button.dataset.promotion)"), ["Q", "R", "B", "N"]);
       assert.deepEqual(await evaluate("[...document.querySelectorAll('#lfs-move-promotion-choice button piece')].map(piece => piece.classList[1])"), ["queen", "rook", "bishop", "knight"]);
+      const clip = await evaluate(`(() => {
+        const root = document.documentElement;
+        root.setAttribute('data-lfs-board-bevel', '');
+        root.style.setProperty('--lfs-board-outer-clip', 'inset(0 round 6.25%)');
+        root.style.setProperty('--lfs-board-bevel-clip', 'inset(0 round 50%)');
+        const panel = document.querySelector('#lfs-move-promotion-choice');
+        const native = document.createElement('div');
+        native.id = 'promotion-choice';
+        native.innerHTML = '<square></square><button data-lfs-promotion-tone="light"></button>';
+        document.body.append(native);
+        const paths = [native, panel.parentNode, ...native.children, panel.firstChild].map(el => getComputedStyle(el).clipPath);
+        const hit = (x, y) => !!document.elementFromPoint(x, y)?.closest('#lfs-move-promotion-choice button');
+        const hits = [hit(1, 1), hit(32, 32), hit(1, 65), hit(32, 96)];
+        native.remove();
+        root.removeAttribute('data-lfs-board-bevel');
+        root.style.removeProperty('--lfs-board-outer-clip');
+        root.style.removeProperty('--lfs-board-bevel-clip');
+        return { paths, hits };
+      })()`);
+      assert.deepEqual(clip.paths, ["inset(0px round 6.25%)", "inset(0px round 6.25%)", ...Array(3).fill("inset(0px round 50%)")]);
+      assert.deepEqual(clip.hits, [false, true, false, true]);
       await mouse("mousePressed", 32, 224, "left", 1);
       await mouse("mouseReleased", 32, 224, "left", 0);
       await settle();

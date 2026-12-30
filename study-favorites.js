@@ -145,7 +145,7 @@
     button.classList.toggle("is-active", activeNow);
     if (button.dataset.state !== (activeNow ? "active" : "inactive")) {
       button.dataset.state = activeNow ? "active" : "inactive";
-      button.innerHTML = `<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false"><path d="M12 2.5l2.95 5.98 6.6.96-4.78 4.66 1.13 6.58L12 17.77l-5.9 3.1 1.13-6.58-4.78-4.66 6.6-.96z" fill="${activeNow ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"></path></svg>`;
+      button.replaceChildren(LichessIcons.create(activeNow ? "favorite" : "star", 16));
     }
     const label = activeNow ? `${name} aus Favoriten-Studien entfernen` : `${name} zu Favoriten-Studien hinzufügen`;
     if (button.getAttribute("aria-label") !== label) button.setAttribute("aria-label", label);

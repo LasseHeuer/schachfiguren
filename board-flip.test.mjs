@@ -22,13 +22,74 @@ test("popup and full board share timing, angles and relative perspective", () =>
   const board = boardFlipFrames(defaults, 800);
   for (const phase of ["outgoing", "incoming"]) {
     assert.equal(preview[phase].duration, board[phase].duration);
-    const angles = frame => frame.transform.split(" rotateZ")[1];
+    assert.deepEqual(preview[phase].edge.frames, board[phase].edge.frames);
+    const angles = frame => frame.transform.split(" rotateZ")[1].replace(/translateX\([^)]+\) /, "");
     assert.deepEqual(preview[phase].frames.map(angles), board[phase].frames.map(angles));
+    // Both sizes leave half a pixel of overlap on each side at the pivot.
+    for (const [result, width] of [[preview, 168], [board, 800]]) {
+      const pivot = phase === "outgoing" ? result[phase].frames.at(-1) : result[phase].frames[0];
+      const offset = parseFloat(pivot.transform.split("translateX(")[1]) * width / 100;
+      const sign = phase === "outgoing" ? 1 : -1;
+      const scale = 1 - defaults.boardFlipShrinkPercent / 100;
+      assert.ok(Math.abs(offset - sign * (width * defaults.boardFlipThicknessPercent / 100 - 1) * scale / 2) < 1e-6);
+    }
   }
   assert.equal(board.outgoing.duration + board.incoming.duration, 510);
   assert.match(board.outgoing.frames.at(-1).transform, /rotateY\(90deg\)/);
   assert.match(board.incoming.frames[0].transform, /rotateY\(-90deg\)/);
   assert.equal(board.incoming.frames.at(-1).transform, board.outgoing.frames[0].transform);
+});
+
+test("the strip meets at the pivot, mirrors with direction and stays collapsed at rest", () => {
+  const settings = normalize({ boardFlipPitchDeg: 12, boardFlipPerspectivePercent: 100, boardFlipTiltDeg: 10,
+    boardFlipCurve: [.1, -70, .5, -90], boardFlipThicknessPercent: 7 });
+  assert.equal(settings.boardFlipThicknessPercent, 5);
+  const rim = { width: 1.08, height: .94 };
+  const flip = reverse => boardFlipFrames({ ...settings, boardFlipReverse: reverse }, 480, 90, rim);
+  const { outgoing, incoming } = flip(false);
+  const reversed = flip(true);
+  const front = outgoing.edge.frames, back = incoming.edge.frames;
+  assert.equal(front.at(-1).transform, back[0].transform);
+  assert.equal(front.at(-1).transform, reversed.incoming.edge.frames[0].transform);
+  assert.match(front[0].transform, /scale\(0, /);
+  assert.equal(back.at(-1).offset, 1);
+  assert.match(back.at(-1).transform, /scale\(0, /);
+  assert.match(front[16].transform, /translate\(-/);
+  assert.match(reversed.outgoing.edge.frames[16].transform, /translate\(\d/);
+  for (const frame of [...front, ...back]) assert.doesNotMatch(frame.transform, /NaN|Infinity/);
+});
+
+test("rounded and beveled rims meet without a contour jump at maximum perspective", () => {
+  for (const rounded of [false, true]) {
+    const rim = { width: 1.02, height: 1.02, radius: .07, rounded };
+    const settings = normalize({ boardFlipPitchDeg: -12, boardFlipReverse: true,
+      boardFlipThicknessPercent: 5, boardFlipShrinkPercent: 0, boardFlipPerspectivePercent: 100 });
+    const { outgoing, incoming } = boardFlipFrames(settings, 720, 90, rim);
+    const front = outgoing.edge.frames, back = incoming.edge.frames;
+    const pivot = front.at(-1);
+    assert.equal(pivot.transform, back[0].transform);
+    assert.equal(pivot.clipPath, back[0].clipPath);
+    const count = pivot.clipPath.split(",").length;
+    assert.ok(rounded ? count > 8 : count === 8);
+    for (const frame of [...front, ...back]) {
+      assert.equal(frame.clipPath.split(",").length, count);
+      assert.doesNotMatch(frame.transform + frame.clipPath, /NaN|Infinity/);
+    }
+    const straight = boardFlipFrames(settings, 720, 90, { ...rim, radius: 0 });
+    assert.equal(straight.outgoing.edge.frames.at(-1).clipPath, undefined);
+  }
+});
+
+test("thickness scales linearly and zero skips the strip without changing the timing", () => {
+  const flip = value => boardFlipFrames(normalize({ boardFlipThicknessPercent: value }), 600);
+  const thin = flip(1), thick = flip(2), flat = flip(-1);
+  const edgeScale = part => Number(/scale\(([^,]+)/.exec(part.edge.frames.at(-1).transform)[1]);
+  assert.equal(edgeScale(thick.outgoing), 2 * edgeScale(thin.outgoing));
+  for (const phase of ["outgoing", "incoming"]) {
+    assert.equal(flat[phase].edge, null);
+    assert.equal(flat[phase].duration, thin[phase].duration);
+    assert.ok(flat[phase].frames.every(frame => !frame.transform.includes("translateX")));
+  }
 });
 
 test("zero wobble removes settling frames and flip inputs are bounded", () => {
@@ -242,7 +303,7 @@ test("buffered flip schedules both faces at once and switches on the same timeli
   assert.equal(second.effect.startTime, 123);
   assert.equal(second.effect.options.delay, first.effect.options.duration);
   assert.equal(first.effect.frames.at(-1).opacity, 0);
-  assert.match(second.effect.frames[0].transform, /rotateY\(-89\.5deg\)/);
+  assert.match(second.effect.frames[0].transform, /rotateY\(-90deg\)/);
   assert.equal(second.style.opacity, "0");
   assert.equal(first.effect.onfinish, undefined);
   second.effect.onfinish();

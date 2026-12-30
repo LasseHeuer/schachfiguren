@@ -228,6 +228,15 @@
 
   globalThis.LichessMoveAnimation = {
     update,
+    clearBoard(board) {
+      confirmedPreviews.delete(board);
+      for (const animation of activeAnimations) {
+        const piece = animation.effect?.target;
+        if (!piece || !board.contains(piece)) continue;
+        const state = moves.get(piece);
+        if (state?.animation === animation) cancelMove(piece, state);
+      }
+    },
     getDestinationKey: piece => moves.get(piece)?.key ?? null,
     isInstantMove: piece => Boolean(moves.get(piece)?.instant && moves.get(piece)?.animation)
   };

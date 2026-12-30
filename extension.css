@@ -162,7 +162,8 @@ html:not([data-lfs-disabled])::after {
   content: "";
   position: fixed;
   inset: 0;
-  z-index: 2147483645;
+  /* Keep the page tint below the clock and turn outlines, even on hover. */
+  z-index: 2147483644;
   background-color: color-mix(in srgb, oklch(0.000000000000000 0.000000000000000 0.000000000000 / 0), var(--lfs-hover-mix-color) var(--lfs-mix-percent));
   backdrop-filter: none;
   transition: background-color 150ms ease, backdrop-filter 150ms ease;
@@ -176,7 +177,7 @@ html:not([data-lfs-disabled])[data-lfs-board-hover]::after {
 html:not([data-lfs-disabled])[data-lfs-zen-mode]:not([data-lfs-zen-round-transition]):has(#lfs-zen-background:not([hidden]))::after {
   background-color: transparent !important;
   backdrop-filter: none !important;
-  transition: background-color 200ms ease !important;
+  transition: none !important;
 }
 
 html:not([data-lfs-disabled]) .main-board .cg-wrap,
@@ -760,6 +761,8 @@ main.lobby:has(> .lfs-playlist-page) {
 }
 
 .lfs-review-slider {
+  --lfs-thumb-scale: 1;
+  --lfs-thumb-transition: transform 120ms ease-out;
   grid-column: 1;
   grid-row: 2;
   appearance: none;
@@ -772,10 +775,14 @@ main.lobby:has(> .lfs-playlist-page) {
   border: 0;
   outline: 0;
   box-shadow: none;
-  background: transparent;
+  background: transparent !important;
   cursor: pointer;
   touch-action: pan-y;
 }
+
+html[data-lfs-disable-animations] .lfs-review-slider { --lfs-thumb-transition: none; }
+.lfs-review-slider:is(:hover, :focus-visible) { --lfs-thumb-scale: 1.12; }
+.lfs-review-slider:active { --lfs-thumb-scale: 1.2; }
 
 .lfs-review-slider::-webkit-slider-runnable-track {
   height: 20px;
@@ -822,33 +829,26 @@ main.lobby:has(> .lfs-playlist-page) {
   height: 30px;
   margin-top: -5px;
   border: 0 !important;
-  background: transparent !important;
-  background-image: var(--lfs-review-thumb-image) !important;
-  background-position: center !important;
-  background-size: contain !important;
-  background-repeat: no-repeat !important;
-  filter: drop-shadow(0 1px 2px color-mix(in srgb, var(--c-font) 55%, transparent));
+  background: transparent var(--lfs-review-thumb-image, none) center / contain no-repeat !important;
+  box-shadow: none !important;
+  filter: none !important;
+  transform: scale(var(--lfs-thumb-scale));
+  transition: var(--lfs-thumb-transition);
 }
 
 .lfs-review-slider::-moz-range-thumb {
   width: 30px;
   height: 30px;
   border: 0 !important;
-  background: transparent !important;
-  background-image: var(--lfs-review-thumb-image) !important;
-  background-position: center !important;
-  background-size: contain !important;
-  background-repeat: no-repeat !important;
-  filter: drop-shadow(0 1px 2px color-mix(in srgb, var(--c-font) 55%, transparent));
+  background: transparent var(--lfs-review-thumb-image, none) center / contain no-repeat !important;
+  box-shadow: none !important;
+  filter: none !important;
+  transform: scale(var(--lfs-thumb-scale));
+  transition: var(--lfs-thumb-transition);
 }
 
-.lfs-review-slider:focus-visible {
-  outline: none !important;
-}
-
-.lfs-review-slider:focus-visible::-webkit-slider-thumb,
-.lfs-review-slider:focus-visible::-moz-range-thumb {
-  filter: drop-shadow(0 0 3px var(--lfs-engine-arrow-color));
+@media (prefers-reduced-motion: reduce) {
+  .lfs-review-slider { --lfs-thumb-transition: none; }
 }
 
 .lfs-review-saved {
@@ -1282,7 +1282,7 @@ html:not([data-lfs-zen-mode]) #lfs-zen-clock-overlay .lfs-zen-clock-time {
   pointer-events: none;
 }
 
-.cg-wrap:has(> [data-lfs-puzzle-intro]) > cg-container {
+.cg-wrap:has(> [data-lfs-puzzle-intro]:not([data-lfs-live-outgoing])) > cg-container {
   opacity: 0 !important;
 }
 
@@ -1852,6 +1852,9 @@ html:not([data-lfs-disabled])[data-lfs-board-bevel] body[data-board] .is2d .cg-w
   background: var(--lfs-board-gap-active) !important;
 }
 
+/* Only clip a dragged piece to the board once the promotion menu opens. */
+html:not([data-lfs-disabled])[data-lfs-board-bevel] #promotion-choice,
+html:not([data-lfs-disabled])[data-lfs-board-bevel] #lfs-move-preview-drag:has(> #lfs-move-promotion-choice),
 html:not([data-lfs-disabled])[data-lfs-board-bevel] body[data-board] .is2d .cg-wrap > cg-board,
 html:not([data-lfs-disabled])[data-lfs-board-bevel] body[data-board] .is2d .cg-wrap > cg-container > cg-board {
   clip-path: var(--lfs-board-outer-clip) !important;
@@ -1886,6 +1889,8 @@ html:not([data-lfs-disabled])[data-lfs-board-bevel][data-lfs-square-outline] bod
   mask-mode: alpha !important;
 }
 
+html:not([data-lfs-disabled])[data-lfs-board-bevel] #promotion-choice :is(square, button[data-lfs-promotion-tone]),
+html:not([data-lfs-disabled])[data-lfs-board-bevel] #lfs-move-promotion-choice > button,
 html:not([data-lfs-disabled])[data-lfs-board-bevel] body[data-board] .is2d .cg-wrap cg-board > square {
   clip-path: var(--lfs-board-bevel-clip) !important;
 }
@@ -1990,10 +1995,10 @@ html:not([data-lfs-disabled]) .is2d .cg-wrap cg-board > piece[data-lfs-king-move
   pointer-events: none;
 }
 
-html:not([data-lfs-disabled]) .is2d .cg-wrap.orientation-white cg-board > piece.black:is([data-lfs-defense-highlight], [data-lfs-finale]):not([data-lfs-king-movement-fields])::after,
-html:not([data-lfs-disabled]) .is2d .cg-wrap.orientation-black cg-board > piece.white:is([data-lfs-defense-highlight], [data-lfs-finale]):not([data-lfs-king-movement-fields])::after,
-html:not([data-lfs-disabled]) .is2d .cg-wrap.orientation-white cg-board > piece.black[data-lfs-king-movement-fields]:is([data-lfs-defense-highlight], [data-lfs-finale]) > span.lfs-king-movement-group::after,
-html:not([data-lfs-disabled]) .is2d .cg-wrap.orientation-black cg-board > piece.white[data-lfs-king-movement-fields]:is([data-lfs-defense-highlight], [data-lfs-finale]) > span.lfs-king-movement-group::after {
+html:not([data-lfs-disabled]) .is2d .cg-wrap.orientation-white > :is(cg-container, cg-board) piece.black:is([data-lfs-defense-highlight], [data-lfs-finale]):not([data-lfs-king-movement-fields])::after,
+html:not([data-lfs-disabled]) .is2d .cg-wrap.orientation-black > :is(cg-container, cg-board) piece.white:is([data-lfs-defense-highlight], [data-lfs-finale]):not([data-lfs-king-movement-fields])::after,
+html:not([data-lfs-disabled]) .is2d .cg-wrap.orientation-white > :is(cg-container, cg-board) piece.black[data-lfs-king-movement-fields]:is([data-lfs-defense-highlight], [data-lfs-finale]) > span.lfs-king-movement-group::after,
+html:not([data-lfs-disabled]) .is2d .cg-wrap.orientation-black > :is(cg-container, cg-board) piece.white[data-lfs-king-movement-fields]:is([data-lfs-defense-highlight], [data-lfs-finale]) > span.lfs-king-movement-group::after {
   transform: rotate(180deg);
 }
 
@@ -2417,8 +2422,10 @@ html:not([data-lfs-disabled])[data-lfs-rund-comic] .pocket piece.black {
   mask: none !important;
 }
 
-html:not([data-lfs-disabled]) .is2d .cg-wrap.orientation-white :is(cg-board, :where(#lfs-move-preview-drag)) piece.black,
-html:not([data-lfs-disabled]) .is2d .cg-wrap.orientation-black :is(cg-board, :where(#lfs-move-preview-drag)) piece.white,
+/* An outgoing board can be nested in a wrapper facing the other way.
+   Only the wrapper owning the surface determines which side is upside down. */
+html:not([data-lfs-disabled]) .is2d .cg-wrap.orientation-white > :is(cg-container, cg-board, :where(#lfs-move-preview-drag)) piece.black,
+html:not([data-lfs-disabled]) .is2d .cg-wrap.orientation-black > :is(cg-container, cg-board, :where(#lfs-move-preview-drag)) piece.white,
 html:not([data-lfs-disabled]) .is2d .cg-wrap.orientation-white > piece.black,
 html:not([data-lfs-disabled]) .is2d .cg-wrap.orientation-black > piece.white {
   background: none !important;
@@ -2426,8 +2433,8 @@ html:not([data-lfs-disabled]) .is2d .cg-wrap.orientation-black > piece.white {
   mask: none !important;
 }
 
-html:not([data-lfs-disabled]) .is2d .cg-wrap.orientation-white :is(cg-board, :where(#lfs-move-preview-drag)) piece.black:not([data-lfs-king-movement-fields])::before,
-html:not([data-lfs-disabled]) .is2d .cg-wrap.orientation-black :is(cg-board, :where(#lfs-move-preview-drag)) piece.white:not([data-lfs-king-movement-fields])::before,
+html:not([data-lfs-disabled]) .is2d .cg-wrap.orientation-white > :is(cg-container, cg-board, :where(#lfs-move-preview-drag)) piece.black:not([data-lfs-king-movement-fields])::before,
+html:not([data-lfs-disabled]) .is2d .cg-wrap.orientation-black > :is(cg-container, cg-board, :where(#lfs-move-preview-drag)) piece.white:not([data-lfs-king-movement-fields])::before,
 html:not([data-lfs-disabled]) .is2d .cg-wrap.orientation-white > piece.black:not([data-lfs-king-movement-fields])::before,
 html:not([data-lfs-disabled]) .is2d .cg-wrap.orientation-black > piece.white:not([data-lfs-king-movement-fields])::before {
   position: absolute;
@@ -2441,13 +2448,13 @@ html:not([data-lfs-disabled]) .is2d .cg-wrap.orientation-black > piece.white:not
   pointer-events: none;
 }
 
-html:not([data-lfs-disabled]) .is2d .cg-wrap.orientation-white :is(cg-board, :where(#lfs-move-preview-drag)) > piece.black[data-lfs-king-movement-fields] > span.lfs-king-movement-group::before,
-html:not([data-lfs-disabled]) .is2d .cg-wrap.orientation-black :is(cg-board, :where(#lfs-move-preview-drag)) > piece.white[data-lfs-king-movement-fields] > span.lfs-king-movement-group::before {
+html:not([data-lfs-disabled]) .is2d .cg-wrap.orientation-white > :is(cg-container, cg-board, :where(#lfs-move-preview-drag)) piece.black[data-lfs-king-movement-fields] > span.lfs-king-movement-group::before,
+html:not([data-lfs-disabled]) .is2d .cg-wrap.orientation-black > :is(cg-container, cg-board, :where(#lfs-move-preview-drag)) piece.white[data-lfs-king-movement-fields] > span.lfs-king-movement-group::before {
   transform: rotate(180deg);
 }
 
-html:not([data-lfs-disabled])[data-lfs-rund-comic] .is2d .cg-wrap.orientation-white :is(cg-board, :where(#lfs-move-preview-drag)) piece.black:not([data-lfs-king-movement-fields])::before,
-html:not([data-lfs-disabled])[data-lfs-rund-comic] .is2d .cg-wrap.orientation-black :is(cg-board, :where(#lfs-move-preview-drag)) piece.white:not([data-lfs-king-movement-fields])::before,
+html:not([data-lfs-disabled])[data-lfs-rund-comic] .is2d .cg-wrap.orientation-white > :is(cg-container, cg-board, :where(#lfs-move-preview-drag)) piece.black:not([data-lfs-king-movement-fields])::before,
+html:not([data-lfs-disabled])[data-lfs-rund-comic] .is2d .cg-wrap.orientation-black > :is(cg-container, cg-board, :where(#lfs-move-preview-drag)) piece.white:not([data-lfs-king-movement-fields])::before,
 html:not([data-lfs-disabled])[data-lfs-rund-comic] .is2d .cg-wrap.orientation-white > piece.black:not([data-lfs-king-movement-fields])::before,
 html:not([data-lfs-disabled])[data-lfs-rund-comic] .is2d .cg-wrap.orientation-black > piece.white:not([data-lfs-king-movement-fields])::before {
   background: var(--lfs-comic-piece) center / contain no-repeat !important;
@@ -2489,8 +2496,8 @@ html:not([data-lfs-disabled])[data-lfs-rund-comic] .pocket piece.black[data-lfs-
   mask: none !important;
 }
 
-html:not([data-lfs-disabled])[data-lfs-rund-comic] .is2d .cg-wrap.orientation-white cg-board > piece.black[data-lfs-king-movement-fields] > span.lfs-king-movement-group::before,
-html:not([data-lfs-disabled])[data-lfs-rund-comic] .is2d .cg-wrap.orientation-black cg-board > piece.white[data-lfs-king-movement-fields] > span.lfs-king-movement-group::before {
+html:not([data-lfs-disabled])[data-lfs-rund-comic] .is2d .cg-wrap.orientation-white > :is(cg-container, cg-board) piece.black[data-lfs-king-movement-fields] > span.lfs-king-movement-group::before,
+html:not([data-lfs-disabled])[data-lfs-rund-comic] .is2d .cg-wrap.orientation-black > :is(cg-container, cg-board) piece.white[data-lfs-king-movement-fields] > span.lfs-king-movement-group::before {
   background: var(--lfs-comic-piece) center / contain no-repeat !important;
   -webkit-mask: none !important;
   mask: none !important;
@@ -2902,7 +2909,6 @@ html:not(.light) #lfs-analysis-toolbar input[type="checkbox"][role="switch"]:foc
   cursor: pointer;
 }
 .lfs-favorite-star:hover { background: var(--c-bg-high, oklch(0.949119254399155 0.000000035377467 89.875562714212)); color: var(--c-font, oklch(0.321092509068037 0.000000011968401 89.875562741511)); }
-.lfs-favorite-star.is-active, .lfs-favorite-star[data-state="active"] { color: var(--c-favorite, oklch(0.825 0.18 85)); }
 .lfs-favorite-star:focus-visible { outline: 2px solid var(--c-primary, oklch(0.621819458576841 0.155684874547398 131.916927625873)); outline-offset: 1px; }
 .lfs-favorites-matrix { }
 .lfs-favorites-matrix.is-dragging { }
@@ -3487,7 +3493,10 @@ html[data-lfs-zen-mode] .lfs-maia-game-page .lfs-maia-style-panel { visibility: 
 .lfs-self-play-zen-actions { display: none !important; }
 
 #lfs-board-icon-menu { display: contents; }
-.lfs-self-play-statistics svg { vertical-align: middle; }
+.lfs-icon { vertical-align: middle; pointer-events: none; }
+html:not(.light) .lfs-icon { color: #fff; }
+html.light .lfs-icon { color: #000; }
+#lfs-board-icon-menu .lfs-icon, #lfs-zen-toggle:is(:hover, [aria-pressed="true"]) .lfs-icon { color: inherit; }
 .lfs-self-play-statistics:not(:hover, :focus-visible) svg,
 #lfs-board-icon-menu button svg { opacity: .25; }
 #lfs-board-icon-menu button:is(:hover, :focus-visible) svg { opacity: 1; }
@@ -3505,7 +3514,7 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode] #lfs-board-icon-menu {
   max-height: 100dvh;
   overflow-y: auto;
   border-radius: 12px 0 0 12px;
-  background: #17212bea;
+  background: #111e;
   box-shadow: inset 1px 0 #ffffff26;
   visibility: visible !important;
   pointer-events: auto !important;
@@ -3536,13 +3545,12 @@ html[data-lfs-zen-mode] #lfs-board-icon-menu button {
   font-size: 19px;
   cursor: pointer;
 }
-html[data-lfs-zen-mode] #lfs-board-icon-menu #lfs-preview-mode[data-mode="Wegeanalyse"] { color: #83e6cf; }
+
 html[data-lfs-zen-mode] #lfs-board-icon-menu button:not(:disabled):is(:hover, :focus-visible) {
-  background: #355064;
+  background: #353535;
   outline-offset: -3px;
 }
-html[data-lfs-zen-mode] #lfs-board-icon-menu .yes,
-html[data-lfs-zen-mode] #lfs-board-icon-menu .resign:not(:disabled):hover { background: #b93838; }
+html[data-lfs-zen-mode] #lfs-board-icon-menu button.yes:not(:hover, :focus-visible) { background: #fff; color: #000; }
 .lfs-self-play-zen-actions .fbt:disabled { opacity: .42; cursor: default; }
 
 .lfs-maia-session-timer {
@@ -4007,16 +4015,19 @@ html:not([data-lfs-disabled]) body :is(#lfs-preview-mode, #lfs-preview-lock) * {
   padding: 6px;
   border: 1px solid #ffffff40;
   border-radius: 9px;
-  background: #17212bea;
+  background: #111e;
   color: #fff;
   cursor: pointer;
 }
 :is(#lfs-preview-mode, #lfs-preview-lock) svg { width: 22px; height: 22px; }
-:is(#lfs-preview-mode, #lfs-preview-lock)[data-mode="Wegeanalyse"] { color: #83e6cf; }
-:is(#lfs-preview-mode, #lfs-preview-lock):is(:hover, :focus-visible) { background: #355064; outline: 2px solid currentColor; }
+
+:is(#lfs-preview-mode, #lfs-preview-lock):is(:hover, :focus-visible) { background: #353535; outline: 2px solid currentColor; }
 #lfs-preview-lock { right: 56px; }
-#lfs-board-icon-menu #lfs-preview-lock[aria-pressed="true"] { color: #83e6cf; background: #18453f; }
-#lfs-board-icon-menu #lfs-preview-lock[aria-pressed="true"] svg { opacity: 1; }
+html:not([data-lfs-disabled]) #lfs-board-icon-menu :is(#lfs-preview-lock[aria-pressed="true"], #lfs-preview-mode[data-mode="Wegeanalyse"]) {
+  color: #000;
+  background: #fff;
+}
+#lfs-board-icon-menu :is([aria-pressed="true"], [data-mode="Wegeanalyse"], .yes) svg { opacity: 1; }
 
 html body .lfs-replay-drop {
   position: fixed;

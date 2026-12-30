@@ -3,7 +3,7 @@
   const storageKey = "lfsBlunderList";
   const ratingMaxPositionSetting = "puzzleRatingMaxPosition";
   const settings = globalThis.LichessSettings;
-  const ratingThumbImage = `url("${chrome.runtime.getURL(settings.getPieceAsset({ pieceSet: "system_rund" }, "b", "q"))}")`;
+  const ratingThumbImage = `url("${chrome.runtime.getURL(settings.getPieceAsset({ pieceSet: "system_rund_4" }, "b", "q"))}")`;
   const autoSyncStorageKey = "lfsBlunderAutoSync";
   const scheduler = globalThis.LichessPuzzleScheduler;
   let ratingMaxPosition = settings.defaults[ratingMaxPositionSetting];
