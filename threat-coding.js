@@ -715,14 +715,9 @@
   }
 
   function getHoverMoveTarget(board, allowed, blackOrientation, x, y, source, isKnight = false) {
-    const pointSquare = getLogicalSquareAtPoint(board, x, y, blackOrientation);
-    if (!pointSquare) return null;
-    if (pointSquare.row === source.row && pointSquare.col === source.col) return source;
-    // A move field under the pointer wins.
-    if (allowed.has(`${pointSquare.row},${pointSquare.col}`)) return pointSquare;
-
-    // Any other field returns the figure to its origin, except inside the corridor between two diagonally connected move fields.
     const boardRect = board.getBoundingClientRect();
+    const pointSquare = getLogicalSquareAtPoint(board, x, y, blackOrientation, boardRect);
+    if (!pointSquare) return null;
     const point = {
       x: (x - boardRect.left) * 8 / boardRect.width,
       y: (y - boardRect.top) * 8 / boardRect.height
@@ -731,8 +726,22 @@
     const previous = previousState?.source.row === source.row && previousState.source.col === source.col
       ? previousState.target
       : null;
-    const candidates = [...allowed].map(key => {
+    if (globalThis.LichessMovePreviewMotion?.holdsSquare(point, previous, blackOrientation, settings)
+      && ((previous.row === source.row && previous.col === source.col)
+        || allowed.has(`${previous.row},${previous.col}`))) return previous;
+    if (pointSquare.row === source.row && pointSquare.col === source.col) return source;
+    if (allowed.has(`${pointSquare.row},${pointSquare.col}`)) return pointSquare;
+
+    // Bridge narrow gaps between connected destinations while hovering.
+    const targets = [...allowed].map(key => {
       const [row, col] = key.split(",").map(Number);
+      return { row, col };
+    });
+    return getHoverCorridorTarget(point, targets, blackOrientation, previous, isKnight) ?? source;
+  }
+
+  function getHoverCorridorTarget(point, targets, blackOrientation, previous, isKnight) {
+    const candidates = targets.map(({ row, col }) => {
       const screen = logicalToScreen({ row, col }, blackOrientation);
       return { square: { row, col }, screen, center: { x: screen.col + 0.5, y: screen.row + 0.5 } };
     });
@@ -759,13 +768,28 @@
         corridor = { distance, target: target.square };
       }
     }
-    return corridor?.target ?? source;
+    return corridor?.target ?? null;
   }
 
   function clearKnightHoverGap(board) {
     const gap = knightHoverGaps.get(board);
     if (gap) clearTimeout(gap.timer);
     knightHoverGaps.delete(board);
+  }
+
+  function knightGapExpired(owner, source, pointerSquare, onExpire) {
+    const key = `${source.row},${source.col}:${pointerSquare.row},${pointerSquare.col}`;
+    let gap = knightHoverGaps.get(owner);
+    if (gap?.key !== key) {
+      clearKnightHoverGap(owner);
+      gap = { key, expired: false, timer: null };
+      gap.timer = setTimeout(() => {
+        gap.expired = true;
+        onExpire();
+      }, 250);
+      knightHoverGaps.set(owner, gap);
+    }
+    return gap.expired;
   }
 
   function getSelectedMovePreview(board, position, blackOrientation, x, y) {
@@ -790,19 +814,10 @@
       && !allowed.has(`${pointerSquare.row},${pointerSquare.col}`)
       && (target.row !== source.row || target.col !== source.col);
     if (isKnightGap) {
-      const key = `${source.row},${source.col}:${pointerSquare.row},${pointerSquare.col}`;
-      let gap = knightHoverGaps.get(board);
-      if (gap?.key !== key) {
-        clearKnightHoverGap(board);
-        gap = { key, expired: false, timer: null };
-        gap.timer = setTimeout(() => {
-          gap.expired = true;
-          scheduleRender(board);
-          document.dispatchEvent(new CustomEvent("lfs-hover-preview-change", { detail: board }));
-        }, 250);
-        knightHoverGaps.set(board, gap);
-      }
-      if (gap.expired) target = source;
+      if (knightGapExpired(board, source, pointerSquare, () => {
+        scheduleRender(board);
+        document.dispatchEvent(new CustomEvent("lfs-hover-preview-change", { detail: board }));
+      })) target = source;
     } else {
       clearKnightHoverGap(board);
     }
@@ -1099,6 +1114,9 @@
     getOpacityColor,
     getThreatPixels,
     getThreatGapColor,
+    getHoverCorridorTarget,
+    knightGapExpired,
+    clearKnightHoverGap,
     getInteractionPreview
   };
 })();

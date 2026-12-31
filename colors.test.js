@@ -4008,9 +4008,11 @@ test("hover anticipation waits for sustained motion and zero restores field anim
       isHoverPreview: true, source: { row: 0, col: 0 }, target: { row: 0, col: targetCol }
     }) }
   });
+  vm.runInContext(readFileSync(join(__dirname, "move-preview-motion.js"), "utf8"), context);
   const source = readFileSync(join(__dirname, "selected-piece-wedge.js"), "utf8");
   vm.runInContext(source.replace("  documentObserver = new MutationObserver", `
-    globalThis.testing = { observedBoards, updatePointerPosition, getMovePreviewState, setMovePreviewTarget,
+    globalThis.testing = { observedBoards, updatePointerPosition, setMovePreviewTarget,
+      getMovePreviewState: (entry, now) => LichessMovePreviewMotion.stateAt(entry, now, settings),
       configure(value) { settings = value; } };
     return;
     documentObserver = new MutationObserver`), context);
@@ -4028,7 +4030,7 @@ test("hover anticipation waits for sustained motion and zero restores field anim
       now = index * interval;
       targetCol = index ? 2 : 1;
       api.updatePointerPosition({ target: board, clientX: 75 + now * 0.5, clientY: 50 });
-      if (entry.previewPointerMotion.smooth && firstSmooth === null) firstSmooth = now;
+      if (entry.previewPointerMotion.confidence === 1 && firstSmooth === null) firstSmooth = now;
     }
     return { entry, firstSmooth };
   }
@@ -4041,7 +4043,7 @@ test("hover anticipation waits for sustained motion and zero restores field anim
   const { entry } = runMotion(50);
   now += 16;
   api.updatePointerPosition({ target: board, clientX: 50, clientY: 50 });
-  assert.equal(entry.previewPointerMotion.smooth, false);
+  assert.equal(entry.previewPointerMotion.confidence, 0);
 
   entry.previewTranslation = { x: 1, y: 0 };
   entry.previewOpacity = 1;
@@ -4049,7 +4051,7 @@ test("hover anticipation waits for sustained motion and zero restores field anim
     tracking: true, to: { x: 1, y: 0 }, source: { row: 0, col: 0 },
     lastTime: now - 16, velocity: { x: 0, y: 0 }, destinations: [{ x: 2, y: 0 }]
   };
-  entry.previewPointerMotion = { smooth: true, time: now, x: 1.9, y: 0.5, vx: 0.01, vy: 0 };
+  entry.previewPointerMotion = { confidence: 1, time: now, anchor: { time: now }, x: 1.9, y: 0.5, vx: 0.01, vy: 0 };
   api.configure(settings.normalize({ movePreviewAnticipationPercent: 100 }));
   const original = api.getMovePreviewState(entry, now);
   assert.ok(original.x > 1.15 && original.x < 2, "moves promptly toward the next field without overshooting");
@@ -4061,7 +4063,7 @@ test("hover anticipation waits for sustained motion and zero restores field anim
   entry.previewSourceKey = "0,0";
   entry.previewTargetKey = "0,0:0,1";
   entry.previewPieceGroup = { setAttribute: () => {} };
-  api.setMovePreviewTarget(board, entry,
+  api.setMovePreviewTarget(entry,
     { source: { row: 0, col: 0 }, target: { row: 0, col: 1 } },
     { row: 0, col: 0 }, { row: 0, col: 1 });
   assert.equal(entry.previewAnimation?.tracking, undefined);
@@ -4534,7 +4536,7 @@ ${marker}`);
     --lfs-piece-wp:url('/cage/cage_p.svg'); --lfs-piece-wn:url('/cage/cage_n.svg'); }</style>
   <script>window.chrome = { runtime: { getURL: path => location.origin + '/' + path } };</script>
   <script src="/colors.js"></script><script src="/settings.js"></script><script src="/king-movement-fields.js"></script>
-    <script src="/ui-icons.js"></script><script src="/board-overlay.js"></script><script src="/highlight-line-preview.js"></script><script src="/threat-coding.js"></script><script src="/board-hover-cursor.js"></script><script src="/selected-piece-wedge.js"></script>
+    <script src="/ui-icons.js"></script><script src="/board-overlay.js"></script><script src="/highlight-line-preview.js"></script><script src="/threat-coding.js"></script><script src="/board-hover-cursor.js"></script><script src="/move-preview-motion.js"></script><script src="/selected-piece-wedge.js"></script>
   </body></html>`;
   const server = createServer((request, response) => {
     const path = new URL(request.url, "http://localhost").pathname;
@@ -4544,7 +4546,7 @@ ${marker}`);
       response.end(html);
       return;
     }
-    if (["/board-flip.mjs", "/dist/maia-board.js", "/ui-icons.js", "/board-overlay.js", "/highlight-line-preview.js", "/colors.js", "/settings.js", "/king-movement-fields.js", "/threat-coding.js", "/board-hover-cursor.js"].includes(path)) {
+    if (["/board-flip.mjs", "/dist/maia-board.js", "/ui-icons.js", "/board-overlay.js", "/highlight-line-preview.js", "/colors.js", "/settings.js", "/king-movement-fields.js", "/threat-coding.js", "/move-preview-motion.js", "/board-hover-cursor.js"].includes(path)) {
       response.setHeader("Content-Type", "text/javascript; charset=utf-8");
       response.end(readFileSync(join(root, path.slice(1))));
       return;

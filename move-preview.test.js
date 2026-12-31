@@ -27,7 +27,7 @@ test("right-click move preview stays visual and restores the live board", {
   <script id="page-init-data" type="application/json">{"cfg":{"data":{"game":{"fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","variant":{"key":"standard"}}}}}</script>
   <script>window.chrome = { runtime: { getURL: path => location.origin + "/" + path } };</script>
   <script src="/colors.js"></script><script src="/settings.js"></script>
-  <script src="/ui-icons.js"></script><script src="/board-overlay.js"></script><script src="/move-preview-board.js"></script><script src="/move-preview.js"></script>
+  <script src="/ui-icons.js"></script><script src="/board-overlay.js"></script><script src="/move-preview-board.js"></script><script src="/move-preview-motion.js"></script><script src="/move-preview.js"></script>
   <script src="/highlight-line-preview.js"></script><script src="/threat-coding.js"></script><script src="/king-movement-fields.js"></script>
   <script src="/selected-piece-wedge.js"></script><script src="/last-move-line.js"></script>
   </head><body data-board><div class="main-board analyse__board"><div class="is2d"><div class="cg-wrap orientation-white">
@@ -111,7 +111,7 @@ test("right-click move preview stays visual and restores the live board", {
       response.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M 10 10 L 90 90"/></svg>');
       return;
     }
-    if (["board-flip.mjs", "extension.css", "colors.js", "settings.js", "ui-icons.js", "board-overlay.js", "move-preview-board.js", "move-preview.js", "highlight-line-preview.js", "threat-coding.js", "king-movement-fields.js", "selected-piece-wedge.js", "last-move-line.js"].includes(file)) {
+    if (["board-flip.mjs", "extension.css", "colors.js", "settings.js", "ui-icons.js", "board-overlay.js", "move-preview-board.js", "move-preview-motion.js", "move-preview.js", "highlight-line-preview.js", "threat-coding.js", "king-movement-fields.js", "selected-piece-wedge.js", "last-move-line.js"].includes(file)) {
       response.setHeader("Content-Type", file.endsWith(".css") ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8");
       response.end(readFileSync(join(root, file)));
       return;
@@ -344,25 +344,29 @@ test("right-click move preview stays visual and restores the live board", {
         await evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{code:'AltRight',key:'AltGraph',ctrlKey:true,altKey:true}))");
         assert.equal(await evaluate("document.querySelector('#lfs-preview-lock').ariaPressed"), "true");
         await click(96, 0);
-        const hover = async (x, y) => {
-          await mouse("mouseMoved", x, y, "none", 0);
-          await settle();
-          return evaluate("document.querySelector('.lfs-move-preview-drag-piece').style.top");
-        };
-        assert.equal(await hover(270, 210), "43.75%");
-        const halfway = await evaluate(`(() => {
+        const glide = await evaluate(`(async () => {
           const piece = document.querySelector('.lfs-move-preview-drag-piece');
-          const animation = piece.getAnimations().find(a => a.effect.getKeyframes().some(k => k.top));
-          animation.pause();
-          animation.currentTime = animation.effect.getTiming().duration / 2;
-          return parseFloat(getComputedStyle(piece).top);
+          const frame = () => new Promise(requestAnimationFrame);
+          const center = () => piece.getBoundingClientRect().top + 32;
+          const move = y => board.dispatchEvent(new PointerEvent('pointermove', {
+            bubbles: true, pointerType: 'mouse', clientX: 270, clientY: y
+          }));
+          move(210);
+          const start = await frame();
+          while (center() < 125 && performance.now() - start < 500) await frame();
+          const midway = center();
+          move(290);
+          await frame();
+          const turning = center();
+          while (Math.abs(center() - 96) > 0.1 && performance.now() - start < 1000) await frame();
+          return { midway, turning, end: center(), top: piece.style.top };
         })()`);
-        assert.ok(halfway > 96 && halfway < 224, "pawn glides between e7 and e5");
-        assert.equal(await hover(270, 290), "18.75%");
-        const returnStart = await evaluate(`document.querySelector('.lfs-move-preview-drag-piece')
-          .getAnimations().find(a => a.effect.getKeyframes().some(k => k.top)).effect.getKeyframes()[0].top`);
-        assert.ok(Math.abs(parseFloat(returnStart) * 5.12 - halfway) < 1);
-        assert.equal(await hover(270, 210), "43.75%");
+        assert.ok(glide.midway > 96 && glide.midway < 224, "pawn glides between e7 and e5");
+        assert.ok(glide.turning > 96 && glide.turning < 224, "a reversal continues from the moving piece");
+        assert.ok(Math.abs(glide.end - 96) < 0.2, "an invalid target returns the pawn to e7");
+        assert.equal(glide.top, "18.75%", "the layout box remains anchored on e7");
+        await mouse("mouseMoved", 270, 210, "none", 0);
+        await settle();
         await click(224, 0);
         assert.equal(await evaluate("!!document.querySelector('#lfs-move-preview piece.black.pawn[data-key=e5]')"), true);
         await evaluate(`{
@@ -383,6 +387,193 @@ test("right-click move preview stays visual and restores the live board", {
         assert.equal(await evaluate("!!document.querySelector('cg-board.turn-white piece.white.pawn[data-key=e2]')"), true);
       } finally {
         await evaluate("document.querySelector('#lfs-preview-lock[aria-pressed=true]')?.click(); LichessMovePreview.restore()");
+      }
+    });
+
+    await t.test("both hover modes ignore edge tremors while Alt clicks use the exact square", async () => {
+      const click = async y => {
+        await mouse("mousePressed", 288, y, "left", 1, 1);
+        await mouse("mouseReleased", 288, y, "left", 0, 1);
+        await settle();
+      };
+      try {
+        await evaluate(`for (const row of [6, 5, 4]) {
+          const square = document.createElement('square');
+          square.className = row === 6 ? 'selected' : 'move-dest';
+          square.style.transform = 'translate(400%, ' + row * 100 + '%)';
+          board.append(square);
+        }`);
+        await settle();
+        const path = [352, 321, 319, 321, 319, 315, 321, 325, 319];
+        const expected = [5, 5, 5, 5, 5, 4, 4, 5, 5];
+        for (const preview of [false, true]) {
+          if (preview) {
+            await evaluate("board.querySelectorAll('square.selected, square.move-dest').forEach(node => node.remove())");
+            await settle();
+            await click(416);
+          }
+          const rows = [];
+          for (const y of path) {
+            await mouse("mouseMoved", 288, y, "none", 0);
+            await settle();
+            rows.push(await evaluate(`LichessThreatCoding.getInteractionPreview(
+              ${preview ? "document.querySelector('#lfs-move-preview')" : "board"})?.target.row`));
+          }
+          assert.deepEqual(rows, expected, preview ? "Alt preview" : "normal hover");
+        }
+        await click(319);
+        assert.ok(await evaluate("!!document.querySelector('#lfs-move-preview piece.white.pawn[data-key=e4]')"));
+      } finally {
+        await evaluate("LichessMovePreview.restore(); board.querySelectorAll('square.selected, square.move-dest').forEach(node => node.remove())");
+        await settle();
+      }
+    });
+
+    await t.test("preview hover crosses diagonals and short knight gaps without accepting an invalid click", async () => {
+      const click = async (x, y) => {
+        await mouse("mousePressed", x, y, "left", 1, 1);
+        await mouse("mouseReleased", x, y, "left", 0, 1);
+        await settle();
+      };
+      const hover = async (x, y) => {
+        await mouse("mouseMoved", x, y, "none", 0);
+        await settle();
+      };
+      const target = () => evaluate("document.querySelector('#lfs-move-preview .lfs-move-preview-candidate-piece')?.dataset.key");
+      try {
+        await evaluate(`LichessMovePreview.update({ ...previewSettings, disableAnimations: true });
+          setBoardFen("4k3/8/8/8/8/8/8/B3K3 w - - 0 1")`);
+        await settle();
+        await click(32, 480);
+        await hover(96, 416);
+        assert.equal(await target(), "b2");
+        await hover(125, 380);
+        assert.ok(["b2", "c3"].includes(await target()), "crossing the corner must not pull the bishop back to a1");
+        await hover(160, 352);
+        assert.equal(await target(), "c3");
+        assert.deepEqual(await evaluate(`(() => {
+          const box = document.querySelector('.lfs-move-preview-drag-piece').getBoundingClientRect();
+          return [box.left, box.top];
+        })()`), [128, 320]);
+        await hover(125, 380);
+        await click(125, 380);
+        assert.equal(await evaluate("LichessMovePreview.isActive()"), false, "b3 cannot commit a bishop move");
+        await evaluate('setBoardFen("4k3/8/8/8/4N3/8/8/4K3 w - - 0 1")');
+        await settle();
+        await click(288, 288);
+        await hover(224, 160);
+        await hover(288, 160);
+        assert.equal(await target(), "d6");
+        await evaluate("new Promise(resolve => setTimeout(resolve, 300))");
+        assert.equal(await target(), "e4", "a stationary knight gap expires");
+      } finally {
+        await evaluate(`LichessMovePreview.restore(); LichessMovePreview.update(previewSettings);
+          setBoardFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")`);
+        await settle();
+      }
+    });
+
+    await t.test("saved slots survive outside clicks and AltGr waits for confirmation at the pointer", async () => {
+      const viewport = width => send("Emulation.setDeviceMetricsOverride", { width, height: 512, deviceScaleFactor: 1, mobile: false });
+      const key = name => evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', {
+        key: '${name}', bubbles: true, cancelable: true
+      }))`);
+      const click = async (x, y) => {
+        await mouse("mouseMoved", x, y, "none", 0);
+        for (const type of ["mousePressed", "mouseReleased"]) {
+          await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+        }
+        await settle();
+      };
+      const dialog = "#lfs-preview-lock-prompt";
+      const choose = async which => click(...await evaluate(`(() => {
+        const rect = document.querySelector('${dialog} button:${which}-of-type').getBoundingClientRect();
+        return [rect.left + rect.width / 2, rect.top + rect.height / 2];
+      })()`));
+      const status = () => evaluate(`[
+        document.querySelector('#lfs-preview-lock').ariaPressed, sessionStorage.getItem('lfs-preview-lock') ?? "0",
+        document.querySelectorAll('#lfs-preview-snapshots [data-slot]').length,
+        document.querySelectorAll('${dialog}:modal').length,
+        document.querySelector('#lfs-move-preview')?.dataset.position ?? null
+      ]`);
+      await viewport(800);
+      await evaluate(`document.documentElement.style.width = document.body.style.width = '800px';
+        LichessMovePreview.update({ ...previewSettings, disableAnimations: true });
+        for (const color of ['w', 'b']) document.documentElement.style.setProperty('--lfs-piece-' + color + 'n',
+          'url(/' + LichessSettings.getPieceAsset(previewSettings, color, 'n') + ')')`);
+      try {
+        await drag("e2", "e4");
+        await click(760, 470);
+        assert.equal(await evaluate("LichessMovePreview.isActive()"), false, "the base alone is not a saved slot");
+        await drag("e2", "e4");
+        await key("1");
+        const e4 = (await status())[4];
+        await drag("e7", "e5");
+        const e5 = (await status())[4];
+        await click(760, 470);
+        assert.deepEqual(await status(), ["false", "0", 1, 0, e5]);
+        await mouse("mouseMoved", 300, 180, "none", 0);
+        await key("AltGraph");
+        await key("AltGraph");
+        await key("ArrowLeft");
+        assert.deepEqual(await status(), ["false", "0", 1, 1, e5]);
+        assert.deepEqual(await evaluate(`(() => {
+          const prompt = document.querySelector('${dialog}');
+          const rect = prompt.getBoundingClientRect();
+          return [rect.left + rect.width / 2, rect.top, prompt.querySelector('button') === document.activeElement,
+            prompt.querySelector('#lfs-preview-lock-prompt-detail').textContent];
+        })()`), [300, 192, true, "1 Slot bleibt erhalten."]);
+        await key("Escape");
+        await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', repeat: true }))");
+        assert.deepEqual(await status(), ["false", "0", 1, 0, e5]);
+        await key("AltGraph");
+        for (const [key, windowsVirtualKeyCode] of [["Tab", 9], ["Enter", 13]]) {
+          for (const type of ["keyDown", "keyUp"]) {
+            await send("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode,
+              text: type === "keyDown" && key === "Enter" ? "\r" : "" });
+          }
+        }
+        assert.deepEqual(await status(), ["true", "1", 1, 0, e5]);
+        await key("2");
+        await click(760, 470);
+        assert.deepEqual(await status(), ["true", "1", 2, 0, e5]);
+        await key("1");
+        await mouse("mouseMoved", 795, 508, "none", 0);
+        await evaluate("document.documentElement.setAttribute('data-lfs-zen-mode', '')");
+        await key("AltGraph");
+        assert.deepEqual(await status(), ["true", "1", 2, 1, e4]);
+        assert.deepEqual(await evaluate(`(() => {
+          const prompt = document.querySelector('${dialog}');
+          const rect = prompt.getBoundingClientRect();
+          return [rect.right <= innerWidth - 8, rect.bottom <= 496,
+            getComputedStyle(prompt.querySelector('button')).visibility,
+            prompt.querySelector('#lfs-preview-lock-prompt-detail').textContent];
+        })()`), [true, true, "visible", "2 Slots werden gelöscht."]);
+        await choose("first");
+        assert.deepEqual(await status(), ["true", "1", 2, 0, e4]);
+        await evaluate("document.querySelector('#lfs-preview-lock').click()");
+        assert.deepEqual(await status(), ["true", "1", 2, 1, e4]);
+        await click(40, 40);
+        assert.deepEqual(await status(), ["true", "1", 2, 0, e4], "backdrop click only cancels the prompt");
+        await key("2");
+        await key("AltGraph");
+        await choose("last");
+        assert.deepEqual(await status(), ["false", "0", 0, 0, null]);
+        await evaluate("document.documentElement.removeAttribute('data-lfs-zen-mode')");
+        await drag("d2", "d4");
+        await key("1");
+        await key("AltGraph");
+        assert.equal(await evaluate(`!!document.querySelector('${dialog}:modal')`), true);
+        await evaluate("LichessMovePreview.restore()");
+        assert.equal(await evaluate(`document.querySelector('${dialog}')`), null);
+      } finally {
+        await evaluate(`LichessMovePreview.restore(); LichessMovePreview.update(previewSettings);
+          document.querySelector('#lfs-preview-lock[aria-pressed=true]')?.click();
+          document.documentElement.removeAttribute('data-lfs-zen-mode');
+          for (const color of ['w', 'b']) document.documentElement.style.removeProperty('--lfs-piece-' + color + 'n');
+          document.documentElement.style.width = document.body.style.width = ''`);
+        await viewport(512);
+        await settle();
       }
     });
 
@@ -513,6 +704,119 @@ test("right-click move preview stays visual and restores the live board", {
         })()`), [true, true, true, 11]);
       } finally {
         await evaluate("LichessMovePreview.restore(); LichessMovePreview.update(previewSettings); document.documentElement.style.width = document.body.style.width = ''");
+        await viewport(512);
+        await settle();
+      }
+    });
+
+    const clickSnapshotButton = async selector => {
+      const [x, y] = await evaluate(`(() => {
+        const rect = document.querySelector('#lfs-preview-snapshots ${selector}').getBoundingClientRect();
+        return [rect.left + rect.width / 2, rect.top + rect.height / 2];
+      })()`);
+      await mouse("mouseMoved", x, y, "none", 0);
+      for (const type of ["mousePressed", "mouseReleased"]) {
+        await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+      }
+      await settle();
+      return [x, y];
+    };
+
+    await t.test("saving a snapshot keeps the new turn when a different branch moves under the plus button", async () => {
+      const viewport = width => send("Emulation.setDeviceMetricsOverride", { width, height: 512, deviceScaleFactor: 1, mobile: false });
+      const key = name => evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "${name}" }))`);
+      const position = () => evaluate("document.querySelector('#lfs-move-preview').dataset.position");
+      await viewport(900);
+      await evaluate("document.documentElement.style.width = document.body.style.width = '900px'");
+      try {
+        await drag("e2", "e4");
+        await key("1");
+        await key("s");
+        await drag("d2", "d4");
+        const d4 = await position();
+        await key("2");
+        await key("1");
+        await drag("e7", "e5");
+        await key("3");
+        await key("1");
+        await drag("c7", "c5");
+        const c5 = await position();
+        const [x, y] = await clickSnapshotButton(".lfs-snapshot-add");
+        assert.equal(await evaluate(`document.elementFromPoint(${x}, ${y}).dataset.slot`), "2");
+        assert.equal(await position(), c5);
+        assert.equal(await evaluate("board.dataset.lfsMovePreviewTurn"), "white");
+        await mouse("mouseMoved", x + 1, y, "none", 0);
+        await settle();
+        assert.equal(await position(), d4);
+        await key("4");
+        assert.equal(await position(), c5);
+        await drag("g1", "f3");
+        assert.match(await position(), /5N2\/PPPP1PPP\/RNBQKB1R b$/);
+      } finally {
+        await evaluate("LichessMovePreview.restore(); document.documentElement.style.width = document.body.style.width = ''");
+        await viewport(512);
+        await settle();
+      }
+    });
+
+    await t.test("a digit saves the visible reply and its turn while a clicked piece previews a legal target", async () => {
+      const key = name => evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "${name}" }))`);
+      const position = () => evaluate("document.querySelector('#lfs-move-preview').dataset.position");
+      const viewport = width => send("Emulation.setDeviceMetricsOverride", { width, height: 512, deviceScaleFactor: 1, mobile: false });
+      const preview = async (x, y, toX, toY) => {
+        await mouse("mousePressed", x, y, "left", 1, 1);
+        await mouse("mouseReleased", x, y, "left", 0, 1);
+        await mouse("mouseMoved", toX, toY, "none", 0);
+        await settle();
+      };
+      await viewport(900);
+      await evaluate("document.documentElement.style.width = document.body.style.width = '900px'");
+      try {
+        await drag("e2", "e4");
+        await key("1");
+        await preview(288, 96, 288, 224); // e7-e5
+        const e5 = await position();
+        assert.match(e5, /4p3\/4P3\/8\/PPPP1PPP\/RNBQKBNR w$/);
+        await key("2");
+        assert.deepEqual(await evaluate(`(() => {
+          const tile = document.querySelector('#lfs-preview-snapshots [data-slot="2"]');
+          return [tile.dataset.parent, tile.style.getPropertyValue("--lfs-snapshot-turn"),
+            !!tile.querySelector("piece.black.pawn[data-key=e5]")];
+        })()`), ["1", "var(--lfs-white-piece-color)", true]);
+        await mouse("mouseMoved", 288, 160, "none", 0);
+        await settle();
+        assert.match(await position(), /4p3\/8\/4P3\/8\/PPPP1PPP\/RNBQKBNR w$/, "selection can still preview e6");
+        await key("1");
+        assert.equal(await evaluate("board.dataset.lfsMovePreviewTurn"), "black");
+        await key("2");
+        assert.equal(await position(), e5);
+        assert.equal(await evaluate("board.dataset.lfsMovePreviewTurn"), "white");
+        await key("ArrowLeft");
+        assert.equal(await evaluate("board.dataset.lfsMovePreviewTurn"), "black");
+        await key("ArrowRight");
+        assert.equal(await position(), e5);
+        await drag("d7", "d5");
+        assert.equal(await position(), e5, "Black cannot move twice");
+        await preview(416, 480, 352, 352); // g1-f3
+        const nf3 = await position();
+        assert.match(nf3, /5N2\/PPPP1PPP\/RNBQKB1R b$/);
+        await key("3");
+        await key("2");
+        await evaluate("board.closest('.cg-wrap').classList.replace('orientation-white', 'orientation-black')");
+        await settle();
+        await clickSnapshotButton('[data-slot="3"]');
+        await mouse("mouseMoved", 256, 256, "none", 0);
+        await settle();
+        assert.equal(await position(), nf3);
+        assert.equal(await evaluate("board.dataset.lfsMovePreviewTurn"), "black");
+        await drag("d2", "d4", true);
+        assert.equal(await position(), nf3, "White cannot move twice");
+        await drag("b8", "c6", true);
+        assert.match(await position(), /^r1bqkbnr\/pppp1ppp\/2n5\/.* w$/);
+      } finally {
+        await evaluate(`LichessMovePreview.restore();
+          board.closest('.cg-wrap').classList.replace('orientation-black', 'orientation-white');
+          document.documentElement.style.width = document.body.style.width = ''`);
         await viewport(512);
         await settle();
       }
@@ -732,6 +1036,13 @@ test("right-click move preview stays visual and restores the live board", {
         assert.equal(await move(48, -3), base);
         assert.deepEqual(await evaluate("hoverPositions"), [e4, e5, c5, e4, base]);
         assert.equal(await move(-16, -3), current, "leaving the panel restores the working variation");
+        assert.equal(await move(160, 48), e5);
+        await key("4");
+        assert.equal(await move(-16, -3), current, "saving a hovered snapshot leaves the working variation intact");
+        await key("4");
+        assert.equal(await position(), e5);
+        assert.equal(await evaluate("board.dataset.lfsMovePreviewTurn"), "white");
+        assert.equal(await evaluate(`document.querySelector('[data-slot="4"]').dataset.parent`), "1");
       } finally {
         await evaluate("LichessMovePreview.restore(); delete window.hoverPositions; document.documentElement.style.width = document.body.style.width = ''");
         await viewport(512);

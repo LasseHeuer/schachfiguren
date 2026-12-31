@@ -18,7 +18,13 @@ Mit **←** und **→** gehst du in der aktuellen Partie jeweils einen Halbzug z
 
 **AltGr** schaltet die dauerhafte Vorschau ein und aus. **P** wechselt zwischen Zugvorschau und Wegeanalyse.
 
-Nach dem ersten Vorschauzug erscheint die **Basis** als Minibrett. Mit **+** speicherst du die aktuelle Stellung samt Zugfolge als weiteres Minibrett. Die ersten zehn Snapshots erhalten eine freie Ziffer (**1–9**, **0**). Eine freie Zifferntaste kannst du auch direkt zum Speichern drücken. Weitere Stellungen fügst du mit **+** hinzu und rufst sie per Maus auf.
+Der Regler **Vorschau: Vorausahnung** gilt für den normalen Hover und die Zugvorschau nach einem Klick. Bei **0 %** gleitet die Figur von Feld zu Feld. Höhere Werte lassen sie bei gleichmäßiger Bewegung früher in Richtung des nächsten Zielfelds gleiten. Beim Abbremsen oder Wenden nimmt die Vorausahnung ab.
+
+Bei aktiver Vorausahnung fängt ein schmaler Bereich an der Feldgrenze kleine Handbewegungen ab. Die Vorschau wechselt dort erst, wenn der Zeiger etwa 4 % einer Feldbreite ins nächste Feld gewandert ist. Für einen Klick oder das Ablegen zählt immer das Feld direkt unter dem Zeiger. Beim Ziehen mit gedrückter Maustaste folgt die Figur der Maus unmittelbar.
+
+Nach dem ersten Vorschauzug erscheint die **Basis** als Minibrett. Mit **+** speicherst du die aktuelle Stellung samt Zugfolge als weiteres Minibrett. Die ersten zehn Snapshots erhalten eine freie Ziffer (**1–9**, **0**). Eine freie Zifferntaste speichert direkt die angezeigte Stellung samt Zugfarbe. Das gilt auch, wenn du gerade ein Minibrett mit der Maus ansiehst oder nach dem ersten Klick ein mögliches Zielfeld ausprobierst. Die laufende Variante bleibt dabei erhalten. Weitere Stellungen fügst du mit **+** hinzu und rufst sie per Maus auf.
+
+Sobald ein Slot gespeichert ist, bleibt die Vorschau bei Klicks außerhalb des Bretts geöffnet. **AltGr** und das Augensymbol fragen dann am Mauszeiger nach, bevor du die dauerhafte Vorschau umschaltest. Beim Aktivieren bleiben die Slots erhalten, beim Beenden werden sie gelöscht. Mit **Abbrechen**, **Esc** oder einem Klick neben die Rückfrage schließt du nur das Fenster.
 
 Fortsetzungen stehen in derselben Reihe neben ihrem Ausgangssnapshot. Weitere Varianten zweigen darunter ab. Die dezente weiße Umrandung markiert die letzte gespeicherte Stellung auf deinem aktuellen Zugweg oder die Basis.
 
@@ -50,3 +56,9 @@ Lokaler Vergleich mit `d940d5e` in Chrome unter Windows am 31.12.2026, jeweils v
 | Analyse, 600 Einträge | 1,530 → 0,115 | 1,985 → 0,400 | 2,605 → 1,095 | 16,020 → 1,490 | 17,365 → 3,590 | 19,430 → 5,465 |
 | 600 Einträge ohne aktuelle Analysestellung | 1,545 → 0,140 | 2,025 → 0,455 | 2,630 → 1,230 | 16,055 → 2,555 | 17,350 → 4,845 | 19,290 → 6,620 |
 | Self Play | 1,850 → 0,105 | 2,200 → 0,375 | 2,800 → 0,940 | 10,355 → 1,425 | 11,555 → 3,985 | 13,510 → 5,775 |
+
+### Abstand zur Maus messen
+
+`node scripts/preview-performance.cjs 2a8a7f2 --hover` vergleicht den normalen Hover, die Zugvorschau nach einem Klick und das freie Ziehen in Analyse und Self Play. Auf dem 640 Pixel breiten Brett bewegt sich der Mauszeiger in 700 ms von a4 nach h4 und dann genauso schnell zurück. Nach einer Aufwärmrunde folgen drei Messrunden.
+
+`pxMedianP95` gibt den Median und das 95. Perzentil des horizontalen Abstands zwischen Mauszeiger und Turmmitte in CSS-Pixeln an. Der Test liest die Position im ersten Browserframe nach jeder simulierten Mausbewegung aus. Die Messung erfasst weder die Eingabelatenz der Maus noch die Ausgabe auf dem Monitor.

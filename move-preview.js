@@ -403,6 +403,10 @@
     drag.piece = piece;
     drag.path = path;
     drag.blackOrientation = blackOrientation;
+    drag.origin = screenSquare(drag.source, blackOrientation);
+    piece.style.left = (drag.origin.col + 0.5) * 12.5 + "%";
+    piece.style.top = (drag.origin.row + 0.5) * 12.5 + "%";
+    drag.previewOpacity = 1;
     drag.outlineEntry = {};
     renderDragMoveOutline(drag);
     updateArrowPath(path, [drag.source, drag.source], blackOrientation);
@@ -433,59 +437,87 @@
     }));
   }
 
-  function positionDragPiece(drag, rect, x, y) {
-    const piece = drag.piece;
-    const left = x + "%", top = y + "%";
-    if (drag.waiting && piece.style.left === left && piece.style.top === top) return;
-    const animate = drag.waiting && !settings.disableAnimations &&
-      !matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let origin;
-    if (animate) {
-      // Sample the running animation before retargeting it.
-      const style = getComputedStyle(piece);
-      origin = { left: parseFloat(style.left) / rect.width * 100, top: parseFloat(style.top) / rect.height * 100 };
-    }
-    drag.hoverAnimation?.cancel();
-    drag.hoverAnimation = null;
-    piece.style.left = left;
-    piece.style.top = top;
-    if (!origin) return;
-    const distance = Math.hypot(x - origin.left, y - origin.top) / 12.5;
-    if (distance < 0.005) return;
-    const base = settings.moveAnimationLichessSpeed ? 250 : settings.moveAnimationDuration;
-    const duration = base * (1 + (settings.moveAnimationTimeDistance ? distance * settings.moveAnimationDistanceFactor : 0));
-    if (duration <= 0) return;
-    const [t1, v1, t2, v2] = settings.moveAnimationCurve;
-    drag.hoverAnimation = piece.animate([
-      { left: origin.left + "%", top: origin.top + "%" }, { left, top }
-    ], { duration, easing: "cubic-bezier(" + [t1, v1 / -90, t2, v2 / -90].join(",") + ")" });
+  function drawDragPiece(drag, offset) {
+    // Translation percentages refer to the piece, which is exactly one square.
+    drag.piece.style.translate = `${offset.x * 100}% ${offset.y * 100}%`;
   }
 
-  function updateDragVisual(drag, x, y, rect = drag.board.getBoundingClientRect()) {
+  function hoverDestinations(drag) {
+    const squares = analysisMode
+      ? Array.from({ length: 64 }, (_, i) => ({ col: i % 8, row: Math.floor(i / 8) }))
+      : [drag.origin, ...drag.targetSquares.map(target => screenSquare(target, drag.blackOrientation))];
+    return squares.map(square => ({ x: square.col - drag.origin.col, y: square.row - drag.origin.row }));
+  }
+
+  function hoverDestination(drag, square, point, blackOrientation) {
+    // Bridge diagonal corners only for hover. A click or drop always uses
+    // the actual pointer square, including when a knight gap is being held.
+    const previous = drag.target ?? drag.source;
+    if (square && globalThis.LichessMovePreviewMotion.holdsSquare(point, previous, blackOrientation, settings)) {
+      globalThis.LichessThreatCoding?.clearKnightHoverGap(drag);
+      return previous;
+    }
+    const threat = globalThis.LichessThreatCoding;
+    if (!threat || analysisMode) return square;
+    if (!square || boardLogic.squareKey(square) === boardLogic.squareKey(drag.source)
+      || drag.legalTargets.has(boardLogic.squareKey(square))) {
+      threat.clearKnightHoverGap(drag);
+      return square;
+    }
+    const knight = drag.state.board[drag.source.row][drag.source.col][1] === "N";
+    const target = threat.getHoverCorridorTarget(point, drag.targetSquares, blackOrientation, drag.target, knight);
+    if (!target || !knight || drag.state.board[square.row][square.col]) {
+      threat.clearKnightHoverGap(drag);
+      return target;
+    }
+    const expired = threat.knightGapExpired(drag, drag.source, square, () => {
+      if (pending === drag && drag.waiting) updateDragVisual(drag, drag.clientX, drag.clientY);
+    });
+    return expired ? null : target;
+  }
+
+  function updateDragVisual(drag, x, y, rect = drag.board.getBoundingClientRect(), timeStamp) {
     if (!rect.width || !rect.height) return;
-    const target = getSquareAtPoint(drag.board, x, y, rect);
-    const targetKey = target && boardLogic.squareKey(target);
-    const legal = targetKey && (analysisMode ? targetKey !== boardLogic.squareKey(drag.source) : drag.legalTargets.has(targetKey));
     const blackOrientation = getWrapper(drag.board)?.classList.contains("orientation-black") ?? false;
+    let pointerX = (x - rect.left) / rect.width * 8;
+    let pointerY = (y - rect.top) / rect.height * 8;
+    const square = getSquareAtPoint(drag.board, x, y, rect);
+    const target = drag.waiting
+      ? hoverDestination(drag, square, { x: pointerX, y: pointerY }, blackOrientation)
+      : square;
+    const targetKey = target && boardLogic.squareKey(target);
+    const sourceKey = boardLogic.squareKey(drag.source);
+    const legal = targetKey && (analysisMode ? targetKey !== sourceKey : drag.legalTargets.has(targetKey));
+    const source = drag.origin;
+    const changed = drag.targetKey !== (legal ? targetKey : null);
+    const motion = globalThis.LichessMovePreviewMotion;
     if (drag.waiting) {
       const square = screenSquare(legal ? target : drag.source, blackOrientation);
-      x = rect.left + (square.col + 0.5) * rect.width / 8;
-      y = rect.top + (square.row + 0.5) * rect.height / 8;
+      const key = legal ? targetKey : sourceKey;
+      motion.samplePointer(drag, pointerX, pointerY, sourceKey, key, settings, timeStamp);
+      if (drag.previewTargetKey !== key || (drag.previewPointerMotion.follow && !drag.previewAnimation?.tracking)) {
+        drag.previewDestinations ??= hoverDestinations(drag);
+        motion.setTarget(drag, source, square, key, drag.previewDestinations, settings, drawDragPiece);
+      }
+      if (!changed) return;
+      pointerX = square.col + 0.5;
+      pointerY = square.row + 0.5;
+      x = rect.left + pointerX * rect.width / 8;
+      y = rect.top + pointerY * rect.height / 8;
+    } else {
+      if (drag.previewAnimation) motion.cancel(drag);
+      drag.previewTranslation = { x: pointerX - source.col - 0.5, y: pointerY - source.row - 0.5 };
+      drawDragPiece(drag, drag.previewTranslation);
     }
-    const pointerX = (x - rect.left) / rect.width * 100;
-    const pointerY = (y - rect.top) / rect.height * 100;
-    positionDragPiece(drag, rect, pointerX, pointerY);
-    const source = screenSquare(drag.source, blackOrientation);
-    drag.path.setAttribute("d", `M ${source.col * 12.5 + 6.25} ${source.row * 12.5 + 6.25} L ${pointerX} ${pointerY}`);
-    if (drag.targetKey === (legal ? targetKey : null)) {
-      return;
+    if (!analysisMode) {
+      drag.path.setAttribute("d", `M ${source.col * 12.5 + 6.25} ${source.row * 12.5 + 6.25} L ${pointerX * 12.5} ${pointerY * 12.5}`);
     }
+    if (!changed) return;
     drag.target = legal ? target : null;
     drag.targetKey = legal ? targetKey : null;
     const draggedPiece = drag.state.board[drag.source.row][drag.source.col];
     if (draggedPiece?.[1] === "K") {
       const previewState = legal ? previewMove(drag.state, drag.source, target) : drag.state;
-      const blackOrientation = getWrapper(drag.board)?.classList.contains("orientation-black") ?? false;
       globalThis.LichessKingMovementFields?.renderDragPreview(
         drag.piece, previewState.board, legal ? target : drag.source, blackOrientation);
     }
@@ -493,14 +525,16 @@
     dispatchPreviewPointerMove(drag, x, y);
   }
 
-  function scheduleDragVisual(drag, x, y) {
-    drag.clientX = x;
-    drag.clientY = y;
+  function scheduleDragVisual(drag, event) {
+    drag.clientX = event.clientX;
+    drag.clientY = event.clientY;
+    drag.timeStamp = event.timeStamp;
     if (drag.frame) return;
     drag.frame = requestAnimationFrame(() => {
       drag.frame = 0;
-      if (pending === drag) updateDragVisual(drag, drag.clientX, drag.clientY);
+      if (pending === drag) updateDragVisual(drag, drag.clientX, drag.clientY, drag.board.getBoundingClientRect(), drag.timeStamp);
     });
+    if (drag.waiting) globalThis.LichessMovePreviewMotion.afterPointer(drag);
   }
 
   function clearDragVisual(drag) {
@@ -510,7 +544,8 @@
     if (drag.sourceElement?.classList.contains("lfs-move-preview-drag-source")) {
       drag.sourceElement.classList.remove("lfs-move-preview-drag-source");
     }
-    drag.hoverAnimation?.cancel();
+    globalThis.LichessMovePreviewMotion.cancel(drag);
+    globalThis.LichessThreatCoding?.clearKnightHoverGap(drag);
     drag.layer?.remove();
     drag.sourceElement = null;
     drag.layer = null;
@@ -828,10 +863,7 @@
     for (const child of [...overlay.children]) {
       if (!child.matches("piece, [data-lfs-board-overlay]")) child.remove();
     }
-    const pieceIds = session.dragPreview
-      ? movePieceIds(states[index], pieceIdStates[index],
-        session.dragPreview.from, session.dragPreview.to, analysisMode)
-      : pieceIdStates[index];
+    const pieceIds = session.dragPreview?.pieceIds ?? pieceIdStates[index];
     session.svg = createSvgElement("svg", { viewBox: "0 0 100 100", "aria-hidden": "true" });
     session.svg.classList.add("lfs-move-preview-paths");
     overlay.append(session.svg);
@@ -958,6 +990,7 @@
     pending = null;
     cancelPromotion();
     if (!session) return;
+    closeLockPrompt(session);
     cancelAnimationFrame(session.rewindFrame);
     stopObservers();
     restoreMaterial(session);
@@ -1138,6 +1171,7 @@
       color: state.board[drag.source.row][drag.source.col][0],
       captured: state.board[target.row][target.col],
       pieceId: pieceIds[drag.source.row][drag.source.col],
+      pieceIds: movePieceIds(state, pieceIds, drag.source, target, analysisMode),
       state: nextState
     };
     render(session);
@@ -1228,6 +1262,20 @@
     };
   }
 
+  // A digit can save the displayed position before a second click confirms
+  // the move. Keep the candidate and its turn together, leaving the working line intact.
+  function copyVisibleLine(session) {
+    const line = copyPreviewLine(session.hoverSnapshot ?? session);
+    if (session.dragPreview) {
+      const { state, pieceIds, ...move } = session.dragPreview;
+      line.moves.push(move);
+      line.states.push(state);
+      line.pieceIdStates.push(pieceIds);
+      line.index++;
+    }
+    return line;
+  }
+
   function setSnapshotHover(session, snapshot) {
     session.hoverSnapshot?.tile.removeAttribute("data-previewing");
     session.hoverSnapshot = snapshot;
@@ -1242,9 +1290,9 @@
 
   // A state object belongs to one exact ply of one variation. A transposition
   // on a different line must not connect the two branches.
-  function snapshotAncestor(session, index) {
+  function snapshotAncestor(session, index, states = session.states) {
     for (let i = index; i > 0; i--) {
-      const saved = session.snapshotByState.get(session.states[i]);
+      const saved = session.snapshotByState.get(states[i]);
       if (saved) return saved;
     }
     return session.snapshotBase;
@@ -1279,9 +1327,10 @@
     }
     const snapshot = session.snapshots.get(key);
     if (key !== "s" && !snapshot) {
-      if (!session.index || pendingPromotion || (pending && !pending.waiting)) return;
-      const parent = snapshotAncestor(session, session.index - 1);
-      const line = { ...copyPreviewLine(session), children: [] };
+      if (pendingPromotion || (pending && !pending.waiting)) return;
+      const line = { ...copyVisibleLine(session), children: [] };
+      if (!line.index) return;
+      const parent = snapshotAncestor(session, line.index - 1, line.states);
       session.snapshots.set(key, line);
       session.snapshotByState.set(line.states[line.index], line);
       line.tile = createSnapshotTile(session, key, line);
@@ -1377,7 +1426,9 @@
       if (event.detail) button.blur();
       useSnapshot(session, key);
     });
-    button.addEventListener("pointerenter", event => {
+    // Adding a branch can move another tile under a stationary pointer.
+    // Only a pointer movement should switch the displayed variation.
+    button.addEventListener("pointermove", event => {
       if (event.pointerType === "touch" || session !== active || session.rewinding || pending || pendingPromotion) return;
       if (session.hoverSnapshot === snapshot) return;
       setSnapshotHover(session, snapshot);
@@ -1440,6 +1491,67 @@
   let modeButton, lockButton;
   const lockKey = "lfs-preview-lock";
   let locked = sessionStorage.getItem(lockKey) === "1";
+  let lastPointerX, lastPointerY;
+
+  function positionLockPrompt(dialog) {
+    const { width, height } = dialog.getBoundingClientRect();
+    const x = lastPointerX ?? innerWidth / 2, y = lastPointerY ?? innerHeight / 2;
+    const top = y + 12 + height <= innerHeight - 8 ? y + 12 : y - height - 12;
+    dialog.style.left = Math.max(8, Math.min(x - width / 2, innerWidth - width - 8)) + "px";
+    dialog.style.top = Math.max(8, Math.min(top, innerHeight - height - 8)) + "px";
+  }
+
+  function closeLockPrompt(session) {
+    const dialog = session.lockPrompt;
+    if (!dialog) return;
+    session.lockPrompt = null;
+    dialog.close();
+    dialog.remove();
+  }
+
+  function requestLockToggle(board) {
+    const session = active;
+    if (!session?.snapshots.size) return toggleLock(board);
+    if (session.lockPrompt || session.rewinding) return;
+    const dialog = session.lockPrompt = document.createElement("dialog");
+    dialog.id = "lfs-preview-lock-prompt";
+    const title = document.createElement("strong");
+    title.id = dialog.id + "-title";
+    title.textContent = locked ? "Vorschau beenden?" : "Dauerhafte Vorschau aktivieren?";
+    const detail = document.createElement("span");
+    detail.id = dialog.id + "-detail";
+    const count = session.snapshots.size;
+    detail.textContent = locked
+      ? (count === 1 ? "1 Slot wird gelöscht." : count + " Slots werden gelöscht.")
+      : (count === 1 ? "1 Slot bleibt erhalten." : count + " Slots bleiben erhalten.");
+    dialog.setAttribute("aria-labelledby", title.id);
+    dialog.setAttribute("aria-describedby", detail.id);
+    const mark = document.createElement("span");
+    mark.className = "lfs-preview-lock-mark";
+    mark.setAttribute("aria-hidden", "true");
+    const cancel = document.createElement("button");
+    const confirm = document.createElement("button");
+    cancel.type = confirm.type = "button";
+    cancel.append(LichessIcons.create("undo", 16), "Abbrechen");
+    confirm.append(LichessIcons.create(locked ? "remove" : "eye", 16), locked ? "Beenden" : "Aktivieren");
+    dialog.append(mark, title, detail, cancel, confirm);
+    cancel.addEventListener("click", () => closeLockPrompt(session));
+    confirm.addEventListener("click", () => {
+      if (active !== session || session.lockPrompt !== dialog) return;
+      closeLockPrompt(session);
+      toggleLock(session.board);
+    });
+    dialog.addEventListener("cancel", () => closeLockPrompt(session));
+    dialog.addEventListener("click", event => {
+      if (event.target !== dialog) return;
+      const rect = dialog.getBoundingClientRect();
+      if (event.clientX < rect.left || event.clientX >= rect.right ||
+          event.clientY < rect.top || event.clientY >= rect.bottom) closeLockPrompt(session);
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+    positionLockPrompt(dialog);
+  }
 
   function toggleLock(board) {
     locked = !locked;
@@ -1480,7 +1592,7 @@
       lockButton.id = lockKey;
       lockButton.title = "Dauerhafte Vorschau (AltGr)";
       lockButton.setAttribute("aria-label", lockButton.title);
-      lockButton.addEventListener("click", () => toggleLock(getCurrentMainBoard()));
+      lockButton.addEventListener("click", () => requestLockToggle(getCurrentMainBoard()));
       lockButton.append(LichessIcons.create("eye"));
       modeButton = document.createElement("button");
       modeButton.type = "button";
@@ -1557,6 +1669,9 @@
   }
 
   document.addEventListener("pointerdown", event => {
+    lastPointerX = event.clientX;
+    lastPointerY = event.clientY;
+    if (active?.lockPrompt) return;
     if (lockButton?.contains(event.target) || active?.snapshotPanel?.contains(event.target)) return;
     clearSnapshotHover(active);
     if (pendingPromotion) {
@@ -1580,7 +1695,7 @@
       rewind(active);
       return;
     }
-    if (event.button === 0 && active && getBoardFromEvent(event) !== active.board) restore();
+    if (event.button === 0 && active && !active.snapshots.size && getBoardFromEvent(event) !== active.board) restore();
     if ((event.button !== 2 && !previewClick) || !isPreviewEnabled()) return;
     const board = getBoardFromEvent(event);
     if (!board || !getWrapper(board) || board.id === "lfs-pv-preview" || board.id === previewBoardId) return;
@@ -1598,6 +1713,7 @@
         if (selection.frame) cancelAnimationFrame(selection.frame);
         selection.frame = 0;
         selection.waiting = false;
+        globalThis.LichessThreatCoding?.clearKnightHoverGap(selection);
         selection.secondClick = true;
         selection.pointerId = event.pointerId;
         updateDragVisual(selection, event.clientX, event.clientY);
@@ -1639,13 +1755,16 @@
   }, true);
 
   document.addEventListener("pointermove", event => {
+    lastPointerX = event.clientX;
+    lastPointerY = event.clientY;
+    if (active?.lockPrompt) return;
     if (pending?.waiting && event.pointerType === "mouse" && !event.buttons) {
-      scheduleDragVisual(pending, event.clientX, event.clientY);
+      scheduleDragVisual(pending, event);
       return;
     }
     if (!pending || event.pointerId !== pending.pointerId) return;
     stopEvent(event);
-    scheduleDragVisual(pending, event.clientX, event.clientY);
+    scheduleDragVisual(pending, event);
   }, true);
 
   document.addEventListener("pointerup", event => {
@@ -1655,6 +1774,11 @@
     if (drag.frame) cancelAnimationFrame(drag.frame);
     drag.frame = 0;
     pending = null;
+    if (active?.lockPrompt) {
+      clearDragVisual(drag);
+      resetSessionDragPreview(drag);
+      return;
+    }
     updateDragVisual(drag, event.clientX, event.clientY);
     const { target, targetKey, board, source, state } = drag;
     const release = getSquareAtPoint(board, event.clientX, event.clientY);
@@ -1678,8 +1802,7 @@
     const promotionRow = piece[0] === "w" ? 0 : 7;
     if (!analysisMode && piece[1] === "P" && target.row === promotionRow) {
       const screen = screenSquare(target, getWrapper(board)?.classList.contains("orientation-black") ?? false);
-      drag.piece.style.left = `${(screen.col + 0.5) * 12.5}%`;
-      drag.piece.style.top = `${(screen.row + 0.5) * 12.5}%`;
+      drawDragPiece(drag, { x: screen.col - drag.origin.col, y: screen.row - drag.origin.row });
       pendingPromotion = drag;
       showPromotionChoice(drag);
       return;
@@ -1698,6 +1821,12 @@
 
   function handlePreviewShortcut(event) {
     if (event.isComposing || !isPreviewEnabled()) return false;
+    if (active?.lockPrompt) {
+      if (event.key === "Escape") closeLockPrompt(active);
+      // Leave keyboard navigation and native button activation to the dialog.
+      event.stopImmediatePropagation?.();
+      return !["Tab", "Enter", " "].includes(event.key);
+    }
     const altGr = event.key === "AltGraph" || event.code === "AltRight" ||
       (event.key === "Alt" && event.location === 2);
     const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
@@ -1719,7 +1848,7 @@
     const board = getCurrentMainBoard();
     if (!board) return false;
     if (!event.repeat) {
-      if (altGr) toggleLock(board);
+      if (altGr) requestLockToggle(board);
       else toggleMode();
     }
     return true;
@@ -1733,7 +1862,7 @@
   }, true);
 
   document.addEventListener("keydown", event => {
-    if (event.key === "Escape" && active && !pendingPromotion) return restore();
+    if (event.key === "Escape" && !event.repeat && active && !pendingPromotion) return restore();
     if (!pendingPromotion) return;
     const promotion = ({ q: "Q", r: "R", b: "B", n: "N" })[event.key.toLowerCase()];
     if (promotion) {
@@ -1752,6 +1881,7 @@
 
   window.addEventListener("resize", () => {
     if (active?.snapshotPanel) alignSnapshotPanel(active, active.board.getBoundingClientRect());
+    if (active?.lockPrompt) positionLockPrompt(active.lockPrompt);
   });
 
   document.addEventListener("contextmenu", event => {
