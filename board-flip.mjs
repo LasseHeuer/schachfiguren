@@ -392,7 +392,12 @@ export function animateBufferedBoardFlip(first, second, settings, finish, replay
   // Only background work (e.g. updating the hidden live board) depends on
   // this event. Both visible layers and the replay already have their clocks.
   if (onEdge) away.onfinish = () => {
-    if (!stopped) onEdge(start + cut);
+    if (stopped) return;
+    // The host hides the outgoing layer when committing. In an unchanged
+    // orientation it reuses that same face for layout and Zen centering.
+    // Release the 90° transform before any of those measurements.
+    if (!fade) away.cancel();
+    onEdge(start + cut);
   };
   end.onfinish = () => {
     if (stopped) return;

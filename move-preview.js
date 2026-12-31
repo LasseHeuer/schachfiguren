@@ -925,7 +925,7 @@
 
   function getCurrentMainBoard() {
     return [...document.querySelectorAll(baseBoardSelector)].find(board =>
-      board.isConnected && board.closest(".is2d") && board.getBoundingClientRect().width > 0) ?? null;
+      board.isConnected && !board.hasAttribute("data-lfs-puzzle-buffer") && board.closest(".is2d") && board.getBoundingClientRect().width > 0) ?? null;
   }
 
   function isRelevantPositionMutation(record, board) {
@@ -1411,18 +1411,26 @@
     resetSessionDragPreview(drag);
   }, true);
 
-  document.addEventListener("keydown", event => {
-    const altGr = event.key === "AltGraph" || event.code === "AltRight";
-    if ((altGr || (event.key?.toLowerCase() === "p" && !event.ctrlKey && !event.metaKey && !event.altKey
-      && !event.shiftKey)) && !event.isComposing && isPreviewEnabled()
-      && !event.target?.isContentEditable && !event.target?.closest?.("input, textarea, select, [role=textbox]")
-      && getCurrentMainBoard()) {
-      stopEvent(event);
-      if (event.repeat) return;
+  function handlePreviewShortcut(event) {
+    const altGr = event.key === "AltGraph" || event.code === "AltRight" ||
+      (event.key === "Alt" && event.location === 2);
+    const mode = event.key?.toLowerCase() === "p" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+    if ((!altGr && !mode) || event.isComposing || !isPreviewEnabled() || !getCurrentMainBoard()) return false;
+    if (!event.repeat) {
       if (altGr) toggleLock();
       else toggleMode();
-      return;
     }
+    return true;
+  }
+
+  // Capture before the page or a focused Chessground control consumes AltGr.
+  window.addEventListener("keydown", event => {
+    if (event.target?.isContentEditable || event.target?.closest?.(
+      'textarea, [role=textbox], input:not([type=button],[type=submit],[type=checkbox],[type=radio],[type=range])')) return;
+    if (handlePreviewShortcut(event)) stopEvent(event);
+  }, true);
+
+  document.addEventListener("keydown", event => {
     if (event.key === "Escape" && active && !pendingPromotion) return restore();
     if (!pendingPromotion) return;
     const promotion = ({ q: "Q", r: "R", b: "B", n: "N" })[event.key.toLowerCase()];
@@ -1490,6 +1498,7 @@
   }
 
   globalThis.LichessMovePreview = {
+    handlePreviewShortcut,
     update,
     restore,
     isActive: () => Boolean(active),

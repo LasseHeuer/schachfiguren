@@ -1,3 +1,4 @@
+import { createGameClock, validGameClock } from "./self-play-clock.mjs";
 import { playedMoves } from "./self-play-days.mjs";
 import { Chess, normalizeMove } from "chessops/chess";
 import { makeSan } from "chessops/san";
@@ -50,6 +51,7 @@ export function loadSelfPlay(value) {
     (value.nextTaskIndex !== undefined && !nonnegative(value.nextTaskIndex)) ||
     (value.sessionStartedAt !== undefined && value.sessionStartedAt !== null && !nonnegative(value.sessionStartedAt)) ||
     !value.games.every((game, index) => game?.id === index + 1 &&
+      (game.clock === undefined || validGameClock(game.clock)) &&
       (game.variant === undefined || game.variant === "standard" ||
         (["chess960", "deploymentchess"].includes(game.variant) && typeof game.fen === "string")) && nonnegative(game.turns) &&
       Number.isSafeInteger(game.lastStep) && Array.isArray(game.nodes) && game.nodes.length &&
@@ -102,11 +104,12 @@ function addSelfPlayGame(state) {
   return id;
 }
 
-export function selectSelfPlayVariant(state, gameId, variant) {
+export function selectSelfPlayVariant(state, gameId, variant, timeControl = null) {
   const game = state.games[gameId - 1];
   if (!game?.awaitingVariant || game.finished || game.turns || game.nodes.length !== 1 ||
       state.active?.gameId !== gameId || state.active.nodeId !== 0 ||
       !["standard", "chess960", "deploymentchess"].includes(variant)) return null;
+  if (timeControl) game.clock = createGameClock(timeControl);
   if (variant === "chess960") game.fen = createChess960Fen(Math.floor(Math.random() * 960)).fen;
   if (variant === "deploymentchess") game.fen = DEPLOYMENT_START_FEN;
   game.variant = variant;
@@ -171,7 +174,7 @@ export function chooseSelfPlayTurn(state, now) {
   const spacing = Math.min(5, candidates.length - 1);
   const alternatives = candidates.filter(candidate => candidate.gameId !== state.active?.gameId);
   const pool = alternatives.length ? alternatives : candidates;
-  const spaced = pool.filter(candidate => candidate.age >= spacing);
+  const spaced = pool.filter(candidate => candidate.game.lastStep < 0 || candidate.age >= spacing);
   if (spaced.length) candidates.splice(0, candidates.length, ...spaced);
   else if (alternatives.length) candidates.splice(0, candidates.length, ...alternatives);
   candidates.sort((a, b) => Number(a.gameId === state.active?.gameId) - Number(b.gameId === state.active?.gameId) ||
@@ -267,6 +270,10 @@ export function playSelfPlayMove(state, gameId, nodeId, uci, now) {
   const move = normalizeMove(position, parsed);
   const canonical = moveToUci(move);
   const san = makeSan(position, move);
+  if (game.clock) {
+    if (!game.clock[position.turn]) return timeoutSelfPlayGame(state, gameId, nodeId, now);
+    game.clock[position.turn] += game.clock.incrementMs;
+  }
   const piecesBefore = position.board.occupied.size();
   position.play(move);
   const key = positionKey(position);
@@ -289,16 +296,29 @@ export function playSelfPlayMove(state, gameId, nodeId, uci, now) {
   return san;
 }
 
+export function timeoutSelfPlayGame(state, gameId, nodeId, now) {
+  return finishWithoutMove(state, gameId, nodeId, now, "outoftime");
+}
+
 export function resignSelfPlayGame(state, gameId, nodeId, now) {
+  return finishWithoutMove(state, gameId, nodeId, now, "resign");
+}
+
+function finishWithoutMove(state, gameId, nodeId, now, endReason) {
   const game = state.games[gameId - 1];
   const node = game?.nodes[nodeId];
   if (!node || game.finished || node.terminal || node.excluded || state.active?.gameId !== gameId) {
     throw new Error("Diese Partie ist nicht mehr aktiv.");
   }
   const line = selfPlayLine(game, nodeId);
-  const winner = line.history.at(-1).position.turn === "white" ? "black" : "white";
+  const position = line.history.at(-1).position;
+  let winner = position.turn === "white" ? "black" : "white";
+  if (endReason === "outoftime") {
+    if (game.clock?.[position.turn] !== 0) throw new Error("Die Bedenkzeit ist noch nicht abgelaufen.");
+    if (position.hasInsufficientMaterial(winner)) winner = null;
+  }
   game.played ??= playedMoves(game);
-  advanceSelfPlay(state, game, node, line.moves.length, { ended: true, winner, endReason: "resign" }, now);
+  advanceSelfPlay(state, game, node, line.moves.length, { ended: true, winner, endReason }, now);
   return true;
 }
 

@@ -126,12 +126,14 @@
               <div class="maia-player-strip">
                 <span id="opponent-mark" class="maia-player-mark maia-black-mark" aria-hidden="true"></span>
                 <span id="opponent-label">Maia · 1420</span>
+                <time id="self-play-clock-top" hidden></time>
               </div>
               <div id="self-play-reserve" hidden aria-label="Figurenreserve"></div>
               <div class="maia-flip-mount"><div id="chessboard" class="maia-board" role="grid" aria-label="Schachbrett"></div></div>
               <div class="maia-player-strip">
                 <span id="player-mark" class="maia-player-mark maia-white-mark" aria-hidden="true"></span>
                 <span id="player-label">Du · 1500</span>
+                <time id="self-play-clock-bottom" hidden></time>
               </div>
             </div>
             <aside class="maia-move-panel">
@@ -157,12 +159,37 @@
               </div>
               <div id="promotion-choices" class="maia-promotion-choices" hidden aria-label="Umwandlungsfigur wählen"></div>
               <div id="move-choices" class="maia-move-choices" hidden aria-label="Zug auswählen"></div>
-               <button id="resign-game" class="button button-red button-empty maia-button maia-button-quiet maia-resign-button" type="button">Aufgeben</button>
+              <div class="maia-resign-group">
+                <button id="resign-game" class="button button-red button-empty maia-button maia-button-quiet maia-resign-button" type="button">Aufgeben</button>
+                <button id="cancel-resign" type="button" class="maia-button" aria-label="Abbrechen" hidden>×</button>
+              </div>
               <p id="game-local-note" class="maia-local-note maia-game-local-note">Partiestellung und Züge bleiben in diesem Browserfenster.</p>
             </aside>
           </div>
           <div class="maia-board-column maia-task-board" hidden><div class="maia-board" role="img" aria-label="Leeres Schachbrett"></div></div>
           <section id="self-play-variants" hidden aria-label="Neue Self-Play-Partie">
+            <fieldset id="self-play-time">
+              <legend>Bedenkzeit pro Seite</legend>
+              <label class="unlimited"><input type="radio" name="time" value="none" checked>Ohne Zeitlimit</label>
+              <label><input type="radio" name="time" value="1+0">1+0<small>Bullet</small></label>
+              <label><input type="radio" name="time" value="2+1">2+1<small>Bullet</small></label>
+              <label><input type="radio" name="time" value="3+0">3+0<small>Blitz</small></label>
+              <label><input type="radio" name="time" value="3+2">3+2<small>Blitz</small></label>
+              <label><input type="radio" name="time" value="5+0">5+0<small>Blitz</small></label>
+              <label><input type="radio" name="time" value="5+3">5+3<small>Blitz</small></label>
+              <label><input type="radio" name="time" value="10+0">10+0<small>Schnellschach</small></label>
+              <label><input type="radio" name="time" value="10+5">10+5<small>Schnellschach</small></label>
+              <label><input type="radio" name="time" value="15+10">15+10<small>Schnellschach</small></label>
+              <label><input type="radio" name="time" value="30+0">30+0<small>Klassisch</small></label>
+              <label><input type="radio" name="time" value="30+20">30+20<small>Klassisch</small></label>
+              <label><input type="radio" name="time" value="custom">Eigene Zeit</label>
+              <div id="self-play-custom-time">
+                <label>Minuten<input id="time-min" type="number" min="0" max="1440" step="1" value="5" required></label>
+                <label>Sekunden<input id="time-sec" type="number" min="0" max="59" step="1" value="0" required></label>
+                <label>Inkrement (s)<input id="time-inc" type="number" min="0" max="3600" step="1" value="0" required></label>
+              </div>
+            </fieldset>
+            <h2>Variante wählen und starten</h2>
             <button type="button" class="maia-button" data-variant="standard">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <circle cx="12" cy="12" r="8.5" fill="none" stroke-width="3"/>

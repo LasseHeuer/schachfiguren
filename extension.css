@@ -3429,29 +3429,10 @@ html:not([data-lfs-disabled]) .lfs-maia-board-stack > .material > div {
 
 .lfs-maia-game-page.round .round__app__table .ricons > .act-confirm {
   position: relative;
-  display: flex;
-  flex: 1 1 0;
-  min-width: 0;
+  min-height: 2.75rem;
+  width: auto;
   padding: 0;
   margin: 0;
-}
-
-.lfs-maia-game-page.round .round__app__table .act-confirm > .fbt {
-  box-sizing: border-box;
-  width: 100%;
-  margin: 0;
-  border: 0;
-  transform: none;
-}
-
-.lfs-maia-game-page.round .round__app__table .act-confirm > .fbt.no {
-  position: absolute;
-  inset: 0 calc(100% + 0.25rem) 0 auto;
-}
-
-.lfs-maia-game-page.round .round__app__table .act-confirm > .fbt.yes {
-  background: var(--c-bad, #c33);
-  color: #fff;
 }
 
 .lfs-maia-game-page.round .round__app__table .follow-up {
@@ -3557,9 +3538,19 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode] #lfs-board-icon-menu * {
   visibility: visible !important;
 }
 
-html:not([data-lfs-disabled])[data-lfs-zen-mode] #lfs-board-icon-menu .lfs-self-play-zen-actions:not([hidden]),
-#lfs-board-icon-menu .act-confirm {
+html:not([data-lfs-disabled])[data-lfs-zen-mode] #lfs-board-icon-menu .lfs-self-play-zen-actions:not([hidden]) {
   display: contents !important;
+}
+
+/* Keep the original menu slot. Neither control changes the centered column. */
+html:not([data-lfs-disabled])[data-lfs-zen-mode] #lfs-board-icon-menu:has(.act-confirm) {
+  overflow: visible;
+}
+html[data-lfs-zen-mode] #lfs-board-icon-menu .act-confirm {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  flex: none;
 }
 
 html[data-lfs-zen-mode] #lfs-board-icon-menu button {
@@ -3584,7 +3575,41 @@ html[data-lfs-zen-mode] #lfs-board-icon-menu button:not(:disabled):is(:hover, :f
   background: color-mix(in srgb, currentColor 14%, transparent);
   outline: 0;
 }
-html[data-lfs-zen-mode] #lfs-board-icon-menu button.yes:not(:hover, :focus-visible) { background: #fff; color: #000; }
+html[data-lfs-zen-mode] #lfs-board-icon-menu .act-confirm > .fbt.yes,
+.lfs-maia-game-page.round .round__app__table .ricons .act-confirm > .fbt.yes {
+  --confirm-accent: var(--c-accent, #d59120);
+  position: absolute;
+  box-sizing: border-box;
+  inset: -3px -2px auto auto;
+  width: calc(100% + 4px);
+  height: calc(100% + 6px);
+  border-radius: 8px;
+  background: var(--confirm-accent);
+  color: #fff;
+  border-bottom: 5px solid color-mix(in oklab, var(--confirm-accent) 70%, black);
+  transform: none;
+}
+html[data-lfs-zen-mode] #lfs-board-icon-menu .act-confirm > .fbt.no,
+.lfs-maia-game-page.round .round__app__table .ricons .act-confirm > .fbt.no {
+  position: absolute;
+  inset: 0 calc(100% + 6px) auto auto;
+  width: 30px;
+  padding: 0;
+  height: 100%;
+  background: var(--c-bg-zebra, #302e2c);
+  color: var(--c-font, #eee);
+}
+:is(#lfs-board-icon-menu, .lfs-maia-game-page.round) .act-confirm .fbt.yes:hover { filter: brightness(1.07); }
+:is(#lfs-board-icon-menu, .lfs-maia-game-page.round) .act-confirm .fbt.yes:active {
+  translate: 0 5px;
+  border-bottom-width: 1px !important;
+}
+:is(#lfs-board-icon-menu, .lfs-maia-game-page.round) .act-confirm .fbt svg {
+  color: inherit;
+  opacity: 1;
+}
+:is(#lfs-board-icon-menu, .lfs-maia-game-page.round) .act-confirm .fbt.no svg { width: 16px; }
+:is(#lfs-board-icon-menu, .lfs-maia-game-page.round) .act-confirm .fbt.no:hover { filter: brightness(1.3); }
 .lfs-self-play-zen-actions .fbt:disabled { opacity: .42; cursor: default; }
 
 .lfs-maia-session-timer {
@@ -3722,7 +3747,11 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode] .lfs-maia-session-timer {
 }
 
 @media (max-width: 1100px) {
-  .lfs-maia-game-page.round[data-lfs-self-play][data-lfs-maia-task] > iframe { grid-column: 1; }
+  .lfs-maia-game-page.round[data-lfs-self-play][data-lfs-maia-task]:not([data-lfs-maia-task-board]) > iframe {
+    grid-column: 1 / -1;
+    max-width: 42rem;
+    justify-self: center;
+  }
 }
 @media (max-width: 700px) {
   .lfs-maia-game-page.round[data-lfs-self-play][data-lfs-maia-task] > iframe { grid-row: 1; }
@@ -4063,11 +4092,11 @@ html:not([data-lfs-disabled]) body :is(#lfs-preview-mode, #lfs-preview-lock) * {
 
 :is(#lfs-preview-mode, #lfs-preview-lock):is(:hover, :focus-visible) { background: var(--c-bg-high, #353535); outline: 0; }
 #lfs-preview-lock { right: 56px; }
-html:not([data-lfs-disabled]) #lfs-board-icon-menu :is(#lfs-preview-lock[aria-pressed="true"], #lfs-preview-mode[data-mode="Wegeanalyse"]) {
+html:not([data-lfs-disabled]) #lfs-board-icon-menu #lfs-preview-lock[aria-pressed="true"] {
   color: #000;
   background: #fff;
 }
-#lfs-board-icon-menu :is([aria-pressed="true"], [data-mode="Wegeanalyse"], .yes) svg { opacity: 1; }
+#lfs-board-icon-menu :is([aria-pressed="true"], .yes) svg { opacity: 1; }
 
 html body .lfs-replay-drop {
   position: fixed;
@@ -4082,4 +4111,46 @@ html body .lfs-replay-drop {
 }
 html:not([data-lfs-disabled])[data-lfs-zen-mode] body .lfs-replay-drop {
   visibility: visible !important;
+}
+
+.lfs-game-clocks {
+  display: flex;
+  justify-content: space-evenly;
+  gap: 4px;
+  margin-bottom: .5rem;
+  font: 600 clamp(14px, 1.65vw, 22px)/1.4 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.lfs-game-clocks time {
+  flex: 1;
+  background: var(--c-bg-box, #262626);
+  padding: .3em .1em;
+  text-align: center;
+}
+.lfs-game-clocks time::before {
+  content: "";
+  display: inline-block;
+  width: .55em;
+  height: .55em;
+  margin-right: .25em;
+  border-radius: 50%;
+  background: var(--lfs-white-piece-color, white);
+  vertical-align: .08em;
+}
+.lfs-game-clocks time[data-color=black]::before { background: var(--lfs-black-piece-color, black); }
+.lfs-game-clocks time.running { background: color-mix(in srgb, var(--c-good, #629924) 35%, var(--c-bg-box, #262626)); }
+.lfs-maia-game-page[data-lfs-timed] .cg-wrap:not([data-lfs-self-play-flipping]) > cg-container > .lfs-self-play-turn-outline {
+  display: none;
+}
+html:not([data-lfs-disabled]) body .lfs-clock-result {
+  visibility: visible !important;
+  position: fixed;
+  top: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--c-bg-box, #262626);
+  color: var(--c-font, #eee);
+  padding: .7rem 1rem;
+  z-index: 2147483647;
+  pointer-events: none;
 }

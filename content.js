@@ -172,6 +172,7 @@
       let bestBoard = null;
       let bestArea = 0;
       for (const board of document.querySelectorAll(selector)) {
+        if (board.dataset?.lfsPuzzleBuffer !== undefined) continue;
         firstMatch ??= board;
         const rect = board.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0 || rect.width * rect.height <= bestArea) continue;
@@ -354,6 +355,7 @@
       }
     }
     const wrappers = new Set([...document.querySelectorAll(primaryBoardSelector)]
+      .filter(candidate => candidate.dataset?.lfsPuzzleBuffer === undefined)
       .map(candidate => candidate.closest(".cg-wrap"))
       .filter(Boolean));
     wrappers.add(wrapper);
@@ -1102,19 +1104,20 @@
 
     const face = getClockFace(source);
     const nextText = face.textContent.trim();
-    const reading = clockSeconds(nextText);
+    const reading = source.lfsTime ? source.lfsTime.remainingMs / 1000 : clockSeconds(nextText);
     // Key by player colour, not by DOM element: flipping the board (F) swaps or
     // recreates the clock elements, but the colour's maximum and sub-second
     // estimate must follow the player so the timeline keeps its ratio.
     const color = timeline ? row.dataset.playerColor : zenClockColorForSide(side);
-    const clockTime = rememberZenClockMaximum(color, reading, timeline?.maxima);
+    const clockTime = source.lfsTime ? { remaining: reading, maximum: source.lfsTime.maximumMs / 1000 }
+      : rememberZenClockMaximum(color, reading, timeline?.maxima);
     const estimates = timeline?.progress ?? zenClockProgress;
     const running = face.matches(".running") || source.matches(".running")
       || (face !== source && Boolean(source.querySelector(".running")));
     let progress = estimates.get(color);
     if (reading !== null && (!progress || progress.reading !== reading || progress.running !== running)) {
       let remaining = reading;
-      if (running && progress?.running && reading <= progress.reading) {
+      if (!source.lfsTime && running && progress?.running && reading <= progress.reading) {
         // Carry the sub-second estimate across displayed clock ticks to avoid visible steps.
         const predicted = progress.remaining - (now - progress.timestamp) / 1000;
         if (predicted >= reading && predicted - reading <= 1.1) remaining = predicted;
@@ -1221,6 +1224,20 @@
     clockRow.lastStrokeProgress = -1;
     updateZenClockStroke(clockRow);
     if (local) return;
+    const reserve = zenBoard?.closest(".lfs-maia-game-page[data-lfs-timed]")
+      ?.querySelector(".lfs-deployment-reserve.material-" + side);
+    const pocket = reserve?.getBoundingClientRect();
+    if (pocket?.width && pocket.left > 0) {
+      // Keep the reserve buttons stationary even when the low-time digits appear.
+      const room = Math.max(1, pocket.left - 8);
+      const size = Math.min(settings.zenClockFontSizePx * scale, room / 4.6, pocket.height * .8);
+      row.style.setProperty("--lfs-zen-clock-font-size", size + "px");
+      row.style.left = Math.max(0, room - size * 4.6) + "px";
+      row.style.width = size * 4.6 + "px";
+      row.style.top = (pocket.top + pocket.height / 2 - size * .55) + "px";
+      return;
+    }
+    row.style.removeProperty("--lfs-zen-clock-font-size");
     row.style.left = `${boardRect.left}px`;
     row.style.width = `${boardRect.width}px`;
     const rowHeight = row.getBoundingClientRect().height;
@@ -1377,7 +1394,7 @@
     zenClockOverlay.style.setProperty("--lfs-zen-clock-line-thickness", `${lineThickness}px`);
     zenClockOverlay.style.setProperty("--lfs-zen-clock-line-gap", `${settings.zenClockLineGapPx * scale}px`);
 
-    if (isPuzzle || isSelfPlay) {
+    if (isPuzzle || (isSelfPlay && (!clocks.length || isFlippingBoard(zenBoard?.querySelector("cg-board"))))) {
       zenClockSources = { top: null, bottom: null };
       for (const side of ["top", "bottom"]) {
         const clockRow = zenClockRows[side];
@@ -1400,7 +1417,7 @@
     zenPuzzleOutline.toggleAttribute("hidden", true);
 
     if (!analysis) {
-      clocks.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+      if (!isSelfPlay) clocks.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
       const topClock = clocks[0];
       const bottomClock = clocks.length > 1 ? clocks.at(-1) : topClock.classList.contains("rclock-bottom") ? topClock : null;
       zenClockSources = { top: topClock === bottomClock ? null : topClock, bottom: bottomClock };
@@ -1548,7 +1565,7 @@
       const gameId = miniGame?.getAttribute("data-live")
         || miniGame?.pathname?.match(/^\/(?:game\/)?([a-z0-9]{8})(?:\/|$)/i)?.[1]
         || (miniGame && miniGame === zenClockGame?.miniGame ? zenClockGame.gameId : null);
-      const gameKey = gameId || miniGame || globalThis.location?.pathname;
+      const gameKey = board.closest(".lfs-maia-game-page")?.lfsGameClocks || gameId || miniGame || globalThis.location?.pathname;
       if (gameKey !== zenClockGame?.key) {
         zenClockMaxTimes.clear();
         zenClockProgress.clear();
@@ -1558,7 +1575,8 @@
     const root = miniGame ?? zenBoard?.closest(".round__app, .analyse__board, .analyse, .bot-game, .puzzle, .study__main, .study, main")
       ?? zenBoard?.parentElement;
     const isAnalysis = Boolean(zenBoard?.closest(".analyse"));
-    const clocks = board && root && !isAnalysis && (!miniGame || zen) ? visibleClocks(root) : [];
+    const clocks = board?.closest(".lfs-maia-game-page")?.lfsGameClocks ??
+      (board && root && !isAnalysis && (!miniGame || zen) ? visibleClocks(root) : []);
     const host = local && (clocks.length || isAnalysis && analysisClocks) ? local : null;
     if (host) ensureZenClockOverlay();
     if (zenClockOverlay) {
@@ -1578,6 +1596,8 @@
       syncZenClockOverlayForBoard();
     });
   }
+
+  document.addEventListener("lfs-game-clock-change", scheduleZenClockUpdate);
 
   document.addEventListener("lfs-self-play-turn-change", () => {
     syncSelfPlayTurnOutline();

@@ -1,6 +1,22 @@
 import { read } from "chessground/fen";
 import { animateBufferedBoardFlip, replayDistance, replaySchedule } from "./board-flip.mjs";
 
+// Chessground rounds its container down to a multiple of eight device pixels.
+// The wrapper can be wider. Follow the flat container even while it rotates.
+export function matchBoardLayer(layer, container) {
+  const sync = () => {
+    const { width, height } = getComputedStyle(container);
+    if (parseFloat(width) && parseFloat(height)) {
+      layer.style.width = width;
+      layer.style.height = height;
+    }
+  };
+  sync();
+  const observer = new globalThis.ResizeObserver(sync);
+  observer.observe(container);
+  return () => observer.disconnect();
+}
+
 // Keep the incoming side independent of the live Chessground. A flip needs
 // neither a second Chessground nor updates to the first one between frames.
 export function prepareIncomingFace(overlay, position, settings, liveBoard) {

@@ -5,7 +5,7 @@ import { memo } from "chessground/util";
 import { disconnectChessgroundResize } from "./chessground-resize.mjs";
 import { endgameShapes } from "./maia-endgame-glyphs.mjs";
 import { animateBoardFlip, canFlipBoard } from "./board-flip.mjs";
-import { prepareIncomingFace, playBoardTransition } from "./board-replay.mjs";
+import { matchBoardLayer, prepareIncomingFace, playBoardTransition } from "./board-replay.mjs";
 
 // A reserve piece starts outside the rotating board. Only these icons need
 // viewport measurements while their destination moves in perspective.
@@ -162,11 +162,9 @@ export function createBoard(element, onMove, onSelect) {
     layer.dataset.lfsLiveOutgoing = "";
     layer.inert = true;
     layer.setAttribute("aria-hidden", "true");
-    const width = outgoing.offsetWidth || parseFloat(outgoing.style.width) || element.clientWidth;
-    const height = outgoing.offsetHeight || parseFloat(outgoing.style.height) || element.clientHeight;
-    // Let the buffer follow resizes while preserving Chessground's rounding.
-    layer.style.width = "calc(100% - " + (element.clientWidth - width) + "px)";
-    layer.style.height = "calc(100% - " + (element.clientHeight - height) + "px)";
+    const width = parseFloat(getComputedStyle(outgoing).width) || element.clientWidth;
+    let detachLayer = matchBoardLayer(layer, outgoing);
+    const hadReserve = !!stack.querySelector(".lfs-deployment-reserve");
     const incoming = prepareIncomingFace(layer, state, settings);
     stack.inert = true;
     element.setAttribute("data-lfs-self-play-flipping", "");
@@ -184,11 +182,13 @@ export function createBoard(element, onMove, onSelect) {
       if (layer.parentElement !== element) element.append(layer);
       const showReserve = startTime !== undefined && incoming.drops.length && incoming.reserve;
       onPosition?.(showReserve ? { ...state, reserve: incoming.reserve, dropTargets: [] } : state);
-      if (state.reserve && stack.querySelector(".lfs-deployment-reserve")) {
+      if (hadReserve || stack.querySelector(".lfs-deployment-reserve")) {
         updateBounds(board.state);
         renderResized(board.state);
-        board.state.dom.elements.board.dispatchEvent(new Event("lfs-self-play-reserve-layout", { bubbles: true }));
       }
+      detachLayer();
+      detachLayer = matchBoardLayer(layer, board.state.dom.elements.container);
+      board.state.dom.elements.board.dispatchEvent(new Event("lfs-self-play-reserve-layout", { bubbles: true }));
       syncLastMove();
       if (showReserve) stopDrops = replayDrops(stack, incoming.drops, startTime);
     }
@@ -200,6 +200,7 @@ export function createBoard(element, onMove, onSelect) {
           onPosition?.(state);
         }
       } finally {
+        detachLayer();
         layer.remove();
         finishFlip();
       }
@@ -291,5 +292,5 @@ export function createBoard(element, onMove, onSelect) {
 }
 export { animateBoardFlip, animateBufferedBoardFlip, canFlipBoard } from "./board-flip.mjs";
 export { puzzleHistory } from "./puzzle-history.mjs";
-export { prepareIncomingFace, playBoardTransition, prepareBoardReplay as preparePuzzleReplay,
+export { matchBoardLayer, prepareIncomingFace, playBoardTransition, prepareBoardReplay as preparePuzzleReplay,
   drawBoardFace as drawPuzzleFace } from "./board-replay.mjs";

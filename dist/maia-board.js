@@ -2356,7 +2356,9 @@ function animateBufferedBoardFlip(first, second, settings, finish, replay = [], 
     second.style.opacity = opacity2;
   };
   if (onEdge) away.onfinish = () => {
-    if (!stopped) onEdge(start4 + cut);
+    if (stopped) return;
+    if (!fade) away.cancel();
+    onEdge(start4 + cut);
   };
   end3.onfinish = () => {
     if (stopped) return;
@@ -2447,6 +2449,19 @@ function replaySchedule(settings, count, distances) {
 }
 
 // board-replay.mjs
+function matchBoardLayer(layer, container) {
+  const sync = () => {
+    const { width, height } = getComputedStyle(container);
+    if (parseFloat(width) && parseFloat(height)) {
+      layer.style.width = width;
+      layer.style.height = height;
+    }
+  };
+  sync();
+  const observer = new globalThis.ResizeObserver(sync);
+  observer.observe(container);
+  return () => observer.disconnect();
+}
 function prepareIncomingFace(overlay, position, settings, liveBoard) {
   const mount = document.createElement("div");
   mount.className = "cg-wrap orientation-" + position.orientation;
@@ -3997,10 +4012,9 @@ function createBoard(element, onMove, onSelect) {
     layer.dataset.lfsLiveOutgoing = "";
     layer.inert = true;
     layer.setAttribute("aria-hidden", "true");
-    const width = outgoing.offsetWidth || parseFloat(outgoing.style.width) || element.clientWidth;
-    const height = outgoing.offsetHeight || parseFloat(outgoing.style.height) || element.clientHeight;
-    layer.style.width = "calc(100% - " + (element.clientWidth - width) + "px)";
-    layer.style.height = "calc(100% - " + (element.clientHeight - height) + "px)";
+    const width = parseFloat(getComputedStyle(outgoing).width) || element.clientWidth;
+    let detachLayer = matchBoardLayer(layer, outgoing);
+    const hadReserve = !!stack.querySelector(".lfs-deployment-reserve");
     const incoming = prepareIncomingFace(layer, state, settings);
     stack.inert = true;
     element.setAttribute("data-lfs-self-play-flipping", "");
@@ -4016,11 +4030,13 @@ function createBoard(element, onMove, onSelect) {
       if (layer.parentElement !== element) element.append(layer);
       const showReserve = startTime !== void 0 && incoming.drops.length && incoming.reserve;
       onPosition?.(showReserve ? { ...state, reserve: incoming.reserve, dropTargets: [] } : state);
-      if (state.reserve && stack.querySelector(".lfs-deployment-reserve")) {
+      if (hadReserve || stack.querySelector(".lfs-deployment-reserve")) {
         updateBounds(board.state);
         renderResized(board.state);
-        board.state.dom.elements.board.dispatchEvent(new Event("lfs-self-play-reserve-layout", { bubbles: true }));
       }
+      detachLayer();
+      detachLayer = matchBoardLayer(layer, board.state.dom.elements.container);
+      board.state.dom.elements.board.dispatchEvent(new Event("lfs-self-play-reserve-layout", { bubbles: true }));
       syncLastMove();
       if (showReserve) stopDrops = replayDrops(stack, incoming.drops, startTime);
     }
@@ -4032,6 +4048,7 @@ function createBoard(element, onMove, onSelect) {
           onPosition?.(state);
         }
       } finally {
+        detachLayer();
         layer.remove();
         finishFlip();
       }
@@ -4119,6 +4136,7 @@ export {
   canFlipBoard,
   createBoard,
   drawBoardFace as drawPuzzleFace,
+  matchBoardLayer,
   playBoardTransition,
   prepareIncomingFace,
   prepareBoardReplay as preparePuzzleReplay,

@@ -170,7 +170,7 @@
     boardFlipDecayPercent: 68,
     boardFlipRollDeg: .65,
     boardFlipPulsePercent: .6,
-    boardFlipWobblePercent: 100,
+    boardFlipWobblePercent: 0,
     boardFlipTiltDeg: 1.6,
     boardFlipShrinkPercent: 16,
     boardFlipPerspectivePercent: 50,

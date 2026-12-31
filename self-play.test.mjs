@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { selectSelfPlayVariant, addSelfPlayTask, chooseSelfPlayTurn, editSelfPlayTask, finishSelfPlayTask, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, resignSelfPlayGame, selfPlayContinuations, selfPlayGameCount, selfPlayLine, selfPlaySettings, startSelfPlay as startMixedSelfPlay } from "./self-play.mjs";
+import { turnClock, clockText } from "./self-play-clock.mjs";
+import { timeoutSelfPlayGame, selectSelfPlayVariant, addSelfPlayTask, chooseSelfPlayTurn, editSelfPlayTask, finishSelfPlayTask, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, resignSelfPlayGame, selfPlayContinuations, selfPlayGameCount, selfPlayLine, selfPlaySettings, startSelfPlay as startMixedSelfPlay } from "./self-play.mjs";
 
 // These scheduler fixtures replay historical standard-chess collections.
 function startSelfPlay(state, settings, now, resume) {
@@ -19,7 +20,85 @@ function play(state, uci, now = 1000, nodeId = state.active.nodeId) {
   return playSelfPlayMove(state, state.active.gameId, nodeId, uci, now);
 }
 
-test("starts with ten games and spaces out recently played games", () => {
+test("a game clock spends only visible time and adds one increment for the mover", () => {
+  const state = loadSelfPlay();
+  startMixedSelfPlay(state, { poolSize: 2, newGameEvery: 0 }, 0);
+  selectSelfPlayVariant(state, 1, "standard", { initialMs: 180_000, incrementMs: 2000 });
+  const a = state.games[0].clock;
+  let now = 0;
+  const white = turnClock(a, "white", () => now);
+  now = 5000; // Opening animation
+  assert.equal(white.read(), 180_000);
+  white.start();
+  now += 4580;
+  white.start();
+  assert.equal(white.pause(), 175_420);
+  now += 120_000; // Hidden tab
+  assert.equal(white.pause(), 175_420);
+  white.start();
+  now += 420;
+  white.pause();
+  play(state, "e2e4", now);
+  assert.deepEqual([a.white, a.black], [177_000, 180_000]);
+  selectSelfPlayVariant(state, 2, "deploymentchess", { initialMs: 30_000, incrementMs: 1000 });
+  play(state, "K@e1", now += 10_000);
+  assert.equal(state.games[1].clock.white, 31_000);
+  assert.equal(state.active.gameId, 1);
+  const resumed = loadSelfPlay(structuredClone(state));
+  const black = turnClock(resumed.games[0].clock, "black", () => now);
+  black.start();
+  now += 8000;
+  black.pause();
+  play(resumed, "e7e5", now);
+  assert.deepEqual(resumed.games.map(({ clock }) => [clock.white, clock.black]), [[177_000, 174_000], [31_000, 30_000]]);
+});
+
+test("zero on a clock takes precedence over a late move and never adds increment", () => {
+  const state = loadSelfPlay();
+  startMixedSelfPlay(state, { poolSize: 2, newGameEvery: 0 }, 0);
+  selectSelfPlayVariant(state, 1, "standard", { initialMs: 1000, incrementMs: 2000 });
+  const first = state.games[0];
+  assert.throws(() => timeoutSelfPlayGame(state, 1, 0, 0), /noch nicht/);
+  let now = 0;
+  const timer = turnClock(first.clock, "white", () => now);
+  timer.start();
+  now += 1300;
+  assert.equal(timer.pause(), 0);
+  play(state, "e2e4", now);
+  assert.deepEqual(state.lastResult, { gameId: 1, winner: "black", reason: "outoftime" });
+  assert.equal(first.clock.white, 0);
+  assert.equal(first.nodes.length, 1);
+  assert.equal(first.finalNode, 0);
+  assert.ok(first.finished);
+  assert.equal(state.active.gameId, 2);
+  assert.throws(() => timeoutSelfPlayGame(state, 1, 0, now));
+  selectSelfPlayVariant(state, 2, "chess960", { initialMs: 5000, incrementMs: 0 });
+  state.games[1].clock.white = 0;
+  timeoutSelfPlayGame(state, 2, 0, now);
+  assert.equal(state.active, null);
+  assert.ok(loadSelfPlay(structuredClone(state)).games.every(game => game.finished));
+});
+
+test("the picker accepts untimed games, rejects invalid budgets and formats tenths near zero", () => {
+  const state = loadSelfPlay();
+  startMixedSelfPlay(state, { poolSize: 2 }, 0);
+  for (const [initialMs, incrementMs] of [[0, 0], [3000, -1], [1e9, 0], [NaN, 0]]) {
+    assert.throws(() => selectSelfPlayVariant(state, 1, "standard", { initialMs, incrementMs }));
+    assert.ok(state.games[0].awaitingVariant);
+  }
+  selectSelfPlayVariant(state, 1, "standard");
+  assert.equal(state.games[0].clock, undefined);
+  play(state, "e2e4");
+  selectSelfPlayVariant(state, 2, "chess960", { initialMs: 123000, incrementMs: 4000 });
+  state.games[1].clock.black = -1;
+  assert.throws(() => loadSelfPlay(state));
+  assert.deepEqual([60_000, 10_000, 9850, 1, 0].map(clockText), ["01:00", "00:10", "00:09,9", "00:00,1", "00:00,0"]);
+});
+
+test("starts with ten games and spaces out recently played games", t => {
+  // Give the first recent board the strongest possible random bonus.
+  let calls = 0;
+  t.mock.method(Math, "random", () => (calls++ % 10 === 0 ? 0.999 : 0));
   const state = loadSelfPlay();
   assert.equal(state.settings.poolSize, 10);
   startSelfPlay(state, {}, 1000);

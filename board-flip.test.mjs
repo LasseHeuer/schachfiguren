@@ -92,6 +92,16 @@ test("thickness scales linearly and zero skips the strip without changing the ti
   }
 });
 
+test("the default flip lands once without turning back", () => {
+  for (const boardFlipReverse of [false, true]) {
+    const { incoming } = boardFlipFrames({ ...defaults, boardFlipReverse }, 653);
+    const angles = incoming.frames.map(frame => Math.abs(parseFloat(frame.transform.split("rotateY(")[1])));
+    assert.ok(angles.every((angle, i) => !i || angle <= angles[i - 1]));
+    assert.equal(angles.at(-1), 0);
+    assert.equal(incoming.frames.at(-1).offset, 1);
+  }
+});
+
 test("zero wobble removes settling frames and flip inputs are bounded", () => {
   const settings = normalize({ boardFlipDurationMs: 2000, boardFlipWobblePercent: -1,
     boardFlipShrinkPercent: 70, boardFlipTiltDeg: 20, boardFlipPerspectivePercent: 0 });
@@ -169,7 +179,7 @@ test("asymmetric curves switch faces at half progress and preserve the total tim
 });
 
 test("wobble timing, count, damping, tilt and zoom can be set independently", () => {
-  const settings = normalize({ boardFlipSwings: 4, boardFlipSettlePercent: 30, boardFlipDecayPercent: 50,
+  const settings = normalize({ boardFlipWobblePercent: 100, boardFlipSwings: 4, boardFlipSettlePercent: 30, boardFlipDecayPercent: 50,
     boardFlipReverse: true, boardFlipPulsePercent: 2, boardFlipRollDeg: 1.5, boardFlipPitchDeg: -6 });
   const { outgoing, incoming } = boardFlipFrames(settings, 600);
   assert.match(outgoing.frames.at(-1).transform, /rotateX\(-6deg\) rotateY\(-90deg\)/);
@@ -181,8 +191,8 @@ test("wobble timing, count, damping, tilt and zoom can be set independently", ()
 });
 
 test("the separate wobble curve changes the path and ends at rest", () => {
-  const first = boardFlipFrames(normalize({ boardFlipWobbleCurve: [.1, 0, .3, -90] }), 500).incoming.frames;
-  const second = boardFlipFrames(normalize({ boardFlipWobbleCurve: [.7, 0, .9, -90] }), 500).incoming.frames;
+  const first = boardFlipFrames(normalize({ boardFlipWobblePercent: 100, boardFlipWobbleCurve: [.1, 0, .3, -90] }), 500).incoming.frames;
+  const second = boardFlipFrames(normalize({ boardFlipWobblePercent: 100, boardFlipWobbleCurve: [.7, 0, .9, -90] }), 500).incoming.frames;
   assert.notEqual(first[40].transform, second[40].transform);
   assert.equal(first.at(-1).transform, boardFlipFrames(defaults, 500).outgoing.frames[0].transform);
   assert.deepEqual(normalize({ boardFlipWobbleCurve: [2, 20, -1, -200] }).boardFlipWobbleCurve, [1, 0, 1, -90]);

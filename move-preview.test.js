@@ -217,6 +217,37 @@ test("right-click move preview stays visual and restores the live board", {
     }
     assert.equal(await evaluate("Boolean(window.LichessMovePreview)"), true);
 
+    await t.test("right Alt works before page handlers on focused controls and only the lock stays highlighted", async () => {
+      const results = await evaluate(`(() => {
+        const mode = document.querySelector('#lfs-preview-mode'), lock = document.querySelector('#lfs-preview-lock');
+        const colors = () => [getComputedStyle(mode).backgroundColor, getComputedStyle(mode.firstChild).opacity];
+        const press = (target, key) => {
+          target.focus();
+          target.dispatchEvent(new KeyboardEvent('keydown', { bubbles:true, cancelable:true, ...key }));
+          return lock.ariaPressed;
+        };
+        const range = document.createElement('input'), text = document.createElement('textarea');
+        range.type = 'range';
+        document.body.append(range, text);
+        const block = event => event.stopImmediatePropagation();
+        document.addEventListener('keydown', block, true);
+        try {
+          const base = colors();
+          mode.click();
+          const equal = JSON.stringify(base) === JSON.stringify(colors());
+          mode.click();
+          const alt = { key:'Alt', location:2 };
+          return [equal, press(mode, alt), press(mode, { ...alt, repeat:true }), press(text, alt),
+            press(range, { key:'AltGraph', ctrlKey:true, altKey:true }), press(mode, { key:'Alt', location:1 })];
+        } finally {
+          range.remove(); text.remove(); mode.blur();
+          document.removeEventListener('keydown', block, true);
+          if (lock.ariaPressed === 'true') lock.click();
+        }
+      })()`);
+      assert.deepEqual(results, [true, "true", "true", "true", "false", "false"]);
+    });
+
     await t.test("lock tint, native selection and continuation across preview inputs", async () => {
       const toggle = () => evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{code:'AltRight',key:'AltGraph'}))");
       const click = async (y, alt = 0) => {

@@ -5489,6 +5489,52 @@ ${clockMarker}`));
       await send("Emulation.setDeviceMetricsOverride", { width: 512, height: 512, deviceScaleFactor: 1, mobile: false });
       assert.deepEqual(runtimeErrors, []);
     });
+    await t.test("timed Self Play uses precise half-board timelines and hides them while flipping and on tasks", async () => {
+      const result = await evaluate(`(() => {
+        const page = document.createElement('section');
+        page.className = 'lfs-maia-game-page';
+        page.dataset.lfsSelfPlay = '';
+        page.innerHTML = '<div class="round__app" data-lfs-self-play-turn="black"><div class="cg-wrap orientation-black"><cg-board></cg-board></div></div>';
+        document.body.append(page);
+        const board = page.querySelector('.cg-wrap');
+        clockTesting.setBoard(board);
+        const rect = { left: 50, top: 80, width: 320, height: 320, bottom: 400 };
+        const clocks = [15000, 45000].map(remainingMs => {
+          const time = document.createElement('time');
+          time.lfsTime = {remainingMs, maximumMs:60000};
+          return time;
+        });
+        const sync = () => {
+          clockTesting.syncZenClockOverlay(clocks, rect);
+          return Object.values(clockTesting.rows).map(({row, fill}) =>
+            row.hidden ? null : [row.dataset.playerColor, fill.getAttribute("stroke-dasharray")]);
+        };
+        try {
+          const visible = sync();
+          board.dataset.lfsSelfPlayFlipping = "";
+          const flipping = sync();
+          delete board.dataset.lfsSelfPlayFlipping;
+          page.dataset.lfsMaiaTask = "";
+          const task = sync();
+          delete page.dataset.lfsMaiaTask;
+          clocks[0].lfsTime.maximumMs = 30000;
+          const switched = sync();
+          page.dataset.lfsTimed = "";
+          const reserve = document.createElement('div');
+          reserve.className = 'lfs-deployment-reserve material-top';
+          reserve.style.cssText = 'position:fixed;left:160px;top:10px;height:50px;width:200px';
+          page.append(reserve);
+          sync();
+          const time = clockTesting.rows.top.row.getBoundingClientRect();
+          return [visible, flipping, task, switched, time.width > 0 && time.right < reserve.getBoundingClientRect().left];
+        } finally { page.remove(); clockTesting.setBoard(null); }
+      })()`);
+      assert.deepEqual(result, [
+        [["white", "25 100"], ["black", "75 100"]], [null, null], [null, null],
+        [["white", "50 100"], ["black", "75 100"]], true,
+      ]);
+    });
+
     await t.test("clock and puzzle outlines retain player colors through full hover desaturation with and without Zen", async () => {
       await evaluate(`(() => {
         const style = document.createElement('style');
@@ -5838,9 +5884,54 @@ ${marker}`));
       })()`);
       assert.deepEqual(result, { synced:true, immediate:true, held:true, released:true, flat:true });
     });
-    await t.test("Self Play statistics icon opens and closes the dialog in the Zen menu", async () => {
+    await t.test("resignation keeps the entire hit area under the pointer in the table and in Zen", async () => {
       const source = readFileSync(join(root, "puzzle-playlist.js"), "utf8");
-      const actions = source.slice(source.indexOf("        const openStatistics ="), source.indexOf("        if (resign) selfPlayZenActions.append"));
+      const buttons = source.slice(source.indexOf("      const button = (label, action, index)"), source.indexOf("      function createRemoveButton()"));
+      const result = await evaluate(`(() => {
+        const root = document.documentElement;
+        const initial = root.hasAttribute("data-lfs-zen-mode");
+        const fixture = document.createElement('div');
+        fixture.className = 'lfs-maia-game-page round';
+        fixture.innerHTML = '<div class="round__app__table"><div class="ricons"></div></div>';
+        document.body.append(fixture);
+        const zen = document.createElement('div');
+        zen.className = 'lfs-self-play-zen-actions';
+        LichessBoardOverlay.getIconMenu().append(zen);
+        const sent = [];
+        const maiaFrame = {contentWindow:{postMessage: data => sent.push(data.action)}};
+        const extensionOrigin = () => location.origin;
+        ${buttons}
+        try {
+          const inside = [];
+          for (const host of [fixture.querySelector('.ricons'), zen]) {
+            root.toggleAttribute("data-lfs-zen-mode", host === zen);
+            const flag = createResignButton(host);
+            host.append(button('A'), button('B'), flag);
+            const before = flag.getBoundingClientRect();
+            flag.click();
+            const yes = host.querySelector('.yes'), no = host.querySelector('.no');
+            const raised = yes.getBoundingClientRect(), cross = no.getBoundingClientRect();
+            inside.push(raised.top < before.top && raised.bottom >= before.bottom &&
+              raised.left <= before.left && raised.right >= before.right &&
+              cross.width <= 30 && cross.right <= before.left && getComputedStyle(yes).visibility === "visible");
+            no.click();
+            inside.push(flag.isConnected && !host.querySelector('.act-confirm'));
+            flag.click();
+            host.querySelector('.yes').click();
+          }
+          return {inside, sent};
+        } finally {
+          zen.remove();
+          fixture.remove();
+          root.toggleAttribute('data-lfs-zen-mode', initial);
+        }
+      })()`);
+      assert.deepEqual(result, { inside: [true, true, true, true], sent: ["resign", "resign"] });
+    });
+
+    await t.test("Self Play statistics icon opens and closes the dialog in the Zen menu", async () => {
+      const source = readFileSync(join(root, "puzzle-playlist.js"), "utf8").replaceAll("\r\n", "\n");
+      const actions = source.slice(source.indexOf("        const openStatistics ="), source.indexOf("      }\n      if (resign) selfPlayZenActions.append"));
       const result = await evaluate(`(() => {
         const root = document.documentElement;
         const zen = root.hasAttribute("data-lfs-zen-mode");
@@ -5850,7 +5941,9 @@ ${marker}`));
         const button = () => document.createElement('button');
         const remove = button(), addTask = button(), createRemoveButton = button;
         const sendMaiaTheme = () => {}, maiaTaskActive = false;
-        let selfPlayZenActions;
+        const selfPlayZenActions = document.createElement('div');
+        selfPlayZenActions.className = 'lfs-self-play-zen-actions';
+        LichessBoardOverlay.getIconMenu().append(selfPlayZenActions);
         try {
           ${actions}
           const icon = document.querySelector('#lfs-board-icon-menu .lfs-self-play-statistics svg');
@@ -6230,6 +6323,37 @@ ${marker}`));
         }
       })()`);
       assert.deepEqual(result, { stableLanding: true, width: 400, height: 400, visible: "visible", stable: true, unlocked: true, x: 350, y: 0 });
+    });
+
+    await t.test("same-side flips measure a flat live face and match device-pixel rounding at handoff", async () => {
+      const result = await evaluate(`(async () => {
+        const { createBoard } = await import('/dist/maia-board.js');
+        const host = document.createElement('div');
+        host.innerHTML = '<div class="main-board" style="width:405px;height:405px"><div style="width:405px;height:405px"></div></div>';
+        const wrap = host.firstChild.firstChild;
+        const style = document.createElement('style');
+        style.textContent = '.main-board :is(cg-container,cg-board){display:block;position:absolute;inset:0;width:100%;height:100%}';
+        host.append(style);
+        document.body.prepend(host);
+        const api = createBoard(wrap);
+        const start = { fen: '4k3/8/8/8/8/8/8/4K3', orientation: 'white', turn: 'white', dests: [] };
+        try {
+          api.update(start);
+          const live = wrap.querySelector('cg-container');
+          const flatWidth = live.getBoundingClientRect().width;
+          let atSwap;
+          const done = new Promise(resolve => wrap.addEventListener('lfs-self-play-flip-end', resolve, {once:true}));
+          api.update({ ...start, flip:true }, () => {
+            const buffer = wrap.querySelector('[data-lfs-puzzle-intro]');
+            atSwap = [live.getBoundingClientRect().width, buffer.getBoundingClientRect().width];
+          });
+          if (wrap.inert) await Promise.race([done, new Promise(resolve => setTimeout(resolve, 2000))]);
+          return [flatWidth, ...atSwap, live.getBoundingClientRect().width];
+        } finally {
+          api.destroy(); host.remove();
+        }
+      })()`);
+      assert.deepEqual(result, [400, 400, 400, 400]);
     });
 
     await t.test("zen board stays centered while Lichess replaces its container", async () => {

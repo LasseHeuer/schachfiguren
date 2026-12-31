@@ -145,6 +145,79 @@
   let maiaTableState;
   let maiaSessionTimerConfig = { enabled: false, startedAt: null, durationMs: 0 };
   let maiaSessionTimerInterval;
+  let boardVisibility, gameClocks;
+
+  // The host owns the actual Chessground. A frame loading a position is not
+  // enough to start its clock while a flip, replay or dialog covers it.
+  function watchPlayableBoard(board, frame) {
+    let id, sent, inView = false, raf;
+    function sync() {
+      if (!id || !board.isConnected) return;
+      const visible = inView && !maiaTaskActive && !board.closest("[data-lfs-maia-layout-pending]") &&
+        !board.querySelector("[data-lfs-self-play-flipping]") && !document.querySelector("dialog.lfs-maia-task-dialog[open]");
+      if (sent === visible) return;
+      sent = visible;
+      frame.contentWindow.postMessage({ type: "lfs-maia-clock-visible", clockId: id, visible }, extensionOrigin());
+    }
+    function schedule() {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(sync);
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      inView = entry.isIntersecting;
+      sync();
+    });
+    observer.observe(board);
+    const layout = new MutationObserver(schedule);
+    layout.observe(maiaPage, { attributes: true, attributeFilter: ["data-lfs-maia-layout-pending", "data-lfs-maia-task"] });
+    board.addEventListener("lfs-self-play-flip-end", schedule);
+    document.addEventListener("close", schedule, true);
+    document.addEventListener("focusin", schedule, true);
+    return {
+      update(clockId) {
+        if (id !== clockId) sent = undefined;
+        id = clockId;
+        if (id) schedule();
+      },
+      destroy() {
+        cancelAnimationFrame(raf);
+        observer.disconnect();
+        layout.disconnect();
+        board.removeEventListener("lfs-self-play-flip-end", schedule);
+        document.removeEventListener("close", schedule, true);
+        document.removeEventListener("focusin", schedule, true);
+      }
+    };
+  }
+
+  function showGameClocks(players) {
+    if (!maiaPage || !maiaTable) return;
+    if (!players) {
+      gameClocks?.remove();
+      gameClocks = null;
+      delete maiaPage.lfsGameClocks;
+      maiaPage.removeAttribute("data-lfs-timed");
+    } else {
+      if (!gameClocks) {
+        gameClocks = document.createElement("div");
+        gameClocks.className = "lfs-game-clocks";
+        gameClocks.append(document.createElement("time"), document.createElement("time"));
+        maiaTable.prepend(gameClocks);
+        maiaPage.lfsGameClocks = [...gameClocks.children];
+        maiaPage.setAttribute("data-lfs-timed", "");
+      }
+      players.forEach((player, index) => {
+        const clock = gameClocks.children[index];
+        clock.lfsTime = player;
+        clock.dataset.color = player.color;
+        clock.setAttribute("aria-label", (player.color === "white" ? "Weiß " : "Schwarz ") + player.text);
+        clock.classList.toggle("running", player.running);
+        if (!clock.firstChild) clock.append(document.createTextNode(""));
+        clock.firstChild.data = player.text;
+      });
+    }
+    document.dispatchEvent(new Event("lfs-game-clock-change"));
+  }
   let maiaTaskActive = false;
   let maiaTaskBoard = false;
 
@@ -946,7 +1019,18 @@
 
   function handleMaiaMessage(event) {
     if (event.source !== maiaFrame?.contentWindow || event.origin !== extensionOrigin()) return;
-    if (event.data?.type === "lfs-maia-board-state") {
+    if (event.data?.type === "lfs-maia-game-clock" && localGameMode === "self-play") {
+      showGameClocks(event.data.players);
+    } else if (event.data?.type === "lfs-maia-timeout" && maiaPage) {
+      const notice = document.createElement("div");
+      notice.className = "lfs-clock-result";
+      notice.setAttribute("role", "status");
+      notice.textContent = event.data.message;
+      document.body.append(notice);
+      setTimeout(() => notice.remove(), 3500);
+    } else if (event.data?.type === "lfs-maia-preview-shortcut" && !maiaTaskActive) {
+      globalThis.LichessMovePreview?.handlePreviewShortcut(event.data);
+    } else if (event.data?.type === "lfs-maia-board-state") {
       // Reveal and populate the board in one task. Never paint the previous
       // position between dismissing the variant picker and starting rotation.
       if (event.data.entering && maiaTaskActive) {
@@ -956,6 +1040,7 @@
       if (maiaTaskActive) return;
       maiaBoard?.update(event.data, renderMaiaBoardDetails,
         localGameMode === "self-play" ? { ...flipSettings, selfPlayTurnOutline: true } : flipSettings);
+      boardVisibility?.update(event.data.clockId);
     }
     else if (event.data?.type === "lfs-maia-style-state") {
       const allowedKeys = new Set(["elo", "aggression", "defense", "sacrifice", "risk", "exchanges", "classical"]);
@@ -1002,10 +1087,26 @@
           confirm.classList.add("yes");
           const cancel = iconButton("Abbrechen", "close");
           cancel.classList.add("no");
-          cancel.onclick = () => {
+          const dismiss = () => {
+            if (!confirmation.isConnected) return;
+            const restoreFocus = confirmation.contains(document.activeElement);
             host.classList.remove("confirm");
             confirmation.replaceWith(resignButton);
-            resignButton.focus({ preventScroll: true });
+            if (restoreFocus) resignButton.focus({ preventScroll: true });
+          };
+          const timer = setTimeout(dismiss, 3000);
+          cancel.onclick = () => {
+            clearTimeout(timer);
+            dismiss();
+          };
+          confirmation.onkeydown = event => {
+            if (event.key === "Escape") cancel.click();
+          };
+          const submit = confirm.onclick;
+          confirm.onclick = () => {
+            clearTimeout(timer);
+            dismiss();
+            submit();
           };
           confirmation.append(confirm, cancel);
           host.classList.add("confirm");
@@ -1124,6 +1225,19 @@
         }
       }
       if (event.data.retry) controls.append(button("Erneut versuchen", "retry"));
+      if (selfPlay || resign) {
+        if (!selfPlayZenActions) {
+          selfPlayZenActions = document.createElement("div");
+          selfPlayZenActions.className = "lfs-self-play-zen-actions";
+          globalThis.LichessBoardOverlay.getIconMenu().append(selfPlayZenActions);
+        }
+        selfPlayZenActions.hidden = maiaTaskActive;
+        selfPlayZenActions.classList.remove("confirm");
+        selfPlayZenActions.replaceChildren();
+      } else {
+        selfPlayZenActions?.remove();
+        selfPlayZenActions = null;
+      }
       if (selfPlay) {
         const remove = createRemoveButton();
         const addTask = button("Aufgabe hinzufügen", "add-task");
@@ -1158,16 +1272,9 @@
           return stats;
         };
         controls.append(remove, addTask, statisticsButton(), button("Startseite", "close"));
-        if (!selfPlayZenActions) {
-          selfPlayZenActions = document.createElement("div");
-          selfPlayZenActions.className = "lfs-self-play-zen-actions";
-          selfPlayZenActions.hidden = maiaTaskActive;
-          globalThis.LichessBoardOverlay.getIconMenu().append(selfPlayZenActions);
-        }
-        selfPlayZenActions.classList.remove("confirm");
-        selfPlayZenActions.replaceChildren(statisticsButton(), createRemoveButton());
-        if (resign) selfPlayZenActions.append(createResignButton(selfPlayZenActions));
+        selfPlayZenActions.append(statisticsButton(), createRemoveButton());
       }
+      if (resign) selfPlayZenActions.append(createResignButton(selfPlayZenActions));
       if (selfPlay && variations?.length) {
         const select = document.createElement("select");
         select.setAttribute("aria-label", "Gespeicherte Fortsetzungen");
@@ -1206,7 +1313,7 @@
         }
         maiaStyleSide.replaceChildren(panel);
       }
-      maiaTable.replaceChildren(...[sessionClock, replay, actions].filter(Boolean));
+      maiaTable.replaceChildren(...[gameClocks, sessionClock, replay, actions].filter(Boolean));
       updateMaiaSessionTimer();
       if (hadFocus) maiaTable.focus({ preventScroll: true });
       const active = list.querySelector(".bfCf");
@@ -1330,6 +1437,7 @@
         if (maiaDropTargets.includes(square)) frame.contentWindow.postMessage({ type: "lfs-maia-drop-square", square }, extensionOrigin());
       });
       renderMaiaTaskBoard();
+      if (localGameMode === "self-play") boardVisibility = watchPlayableBoard(boardElement, frame);
       frame.contentWindow.postMessage({ type: "lfs-maia-board-ready" }, extensionOrigin());
     }).catch(error => {
       boardElement.remove();
@@ -1606,6 +1714,9 @@
 
   function restoreMaiaGamePage() {
     maiaTaskDialog?.close();
+    boardVisibility?.destroy();
+    boardVisibility = null;
+    gameClocks = null;
     maiaBoardResize?.disconnect();
     maiaBoardResize = null;
     clearInterval(maiaSessionTimerInterval);
@@ -1908,7 +2019,7 @@
     window.addEventListener("pagehide", stop, { signal });
     window.addEventListener("resize", stop, { signal });
     try {
-      const { puzzleHistory, prepareIncomingFace, playBoardTransition, canFlipBoard } = await loadPuzzleBoard();
+      const { puzzleHistory, matchBoardLayer, prepareIncomingFace, playBoardTransition, canFlipBoard } = await loadPuzzleBoard();
       if (signal.aborted || !canFlipBoard(board, config)) return stop();
       let data;
       try { data = JSON.parse(document.querySelector("#page-init-data")?.textContent || "{}").data; }
@@ -1950,8 +2061,10 @@
       const overlay = reuse ? waitingBoard : createPuzzleLayer();
       if (position) wrap.dataset.lfsPuzzleTurn = position.turn;
       if (!reuse) wrap.append(overlay);
+      const detachLayer = matchBoardLayer(overlay, face);
       const oldOpacity = face.style.opacity;
       signal.addEventListener("abort", () => {
+        detachLayer();
         face.style.opacity = oldOpacity;
         overlay.remove();
         wrap.dispatchEvent(new Event("lfs-self-play-flip-end", { bubbles: true }));

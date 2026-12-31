@@ -259,7 +259,16 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.9rem; font-s
 .maia-move-latest { background: var(--game-hover); }
 .maia-promotion-choices, .maia-move-choices { display: flex; flex-wrap: wrap; gap: 0.4rem; padding: 0.65rem 0; }
 .maia-promotion-choices button, .maia-move-choices button { flex: 1 1 auto; }
-.maia-resign-button { width: 100%; margin-top: auto; }
+.maia-resign-group { position: relative; margin-top: auto; padding-right: 34px; }
+.maia-resign-button { width: 100%; }
+#cancel-resign { position: absolute; inset: 0 0 0 auto; width: 30px; padding: 0; }
+.maia-resign-group:has(#cancel-resign:not([hidden])) #resign-game {
+  background: var(--c-accent, #d59120);
+  color: #fff;
+  border-radius: 8px;
+  box-shadow: 0 5px color-mix(in oklab, var(--c-accent, #d59120) 70%, black);
+  translate: 0 -3px;
+}
 .maia-game-local-note { padding-top: 0.75rem; }
 .maia-footer { padding-top: 1.5rem; color: var(--muted); font-size: 0.76rem; text-align: center; }
 
@@ -478,6 +487,48 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.9rem; font-s
   margin: auto;
   container-type: inline-size;
 }
+#self-play-variants h2, #self-play-time legend {
+  margin: 0;
+  padding: .5rem 0;
+  font-size: clamp(14px, 3cqw, 18px);
+  text-align: center;
+  font-weight: 600;
+}
+#self-play-variants h2, #self-play-time { grid-column: 1 / -1; }
+#self-play-time, #self-play-custom-time {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+#self-play-time > label {
+  position: relative;
+  display: grid;
+  place-content: center;
+  padding: clamp(5px, 1.4dvh, 12px) 2px;
+  background: var(--game-surface);
+  font-size: clamp(14px, 3.8cqw, 22px);
+  line-height: 1.15;
+  text-align: center;
+  cursor: pointer;
+}
+#self-play-time .unlimited { grid-column: 1 / -1; font-size: 15px; }
+#self-play-time small { color: var(--game-dim); font-size: clamp(10px, 2.4cqw, 13px); }
+#self-play-time input[type=radio] { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+#self-play-time > label:hover { background: var(--game-hover); }
+#self-play-time > label:has(:checked) {
+  background: color-mix(in srgb, var(--accent) 22%, var(--game-surface));
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+#self-play-time > label:focus-within { outline: 1px solid currentColor; }
+#self-play-custom-time { grid-column: 1 / -1; font-size: clamp(11px, 2.5cqw, 14px); }
+#self-play-time:not(:has([value="custom"]:checked)) #self-play-custom-time { display: none; }
+#self-play-custom-time input { display: block; width: 100%; margin-top: .2rem; background: var(--game-field); padding: .5rem; border: 1px solid var(--line); }
+.maia-player-strip time { font-weight: 600; font-variant-numeric: tabular-nums; }
+.maia-player-strip time[data-running] { color: var(--accent); }
 #self-play-variants output { grid-column: 1 / -1; text-align: center; }
 #self-play-variants output:empty { display: none; }
 #self-play-variants button {
@@ -486,8 +537,8 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.9rem; font-s
   display: grid;
   justify-items: center;
   align-content: center;
-  gap: 2cqw;
-  aspect-ratio: 1;
+  gap: 1cqw;
+  min-height: clamp(88px, 23dvh, 190px);
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -496,17 +547,26 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.9rem; font-s
   text-transform: none;
 }
 #self-play-variants svg {
-  width: 14cqw;
+  width: min(13cqw, 12dvh);
   fill: currentColor;
   stroke: currentColor;
   stroke-width: .7;
   stroke-linejoin: round;
 }
 #self-play-variants span { display: grid; align-items: center; height: 2.5em; }
-#self-play-variants button:nth-child(2) { background: var(--game-surface); }
+#self-play-variants button[data-variant="chess960"] { background: var(--game-surface); }
 #self-play-variants button:is(:hover, :focus-visible) { background: var(--game-hover); }
 @media (max-width: 430px) {
   #self-play-variants { grid-template-columns: 1fr; gap: 0.5rem; }
-  #self-play-variants button { grid-template-columns: 2rem 1fr; gap: 1rem; align-items: center; justify-items: start; padding: 1rem; aspect-ratio: auto; font-size: 13px; }
+  #self-play-variants button { min-height: 44px; grid-template-columns: 2rem 1fr; gap: 1rem; align-items: center; justify-items: start; padding: .35rem 1rem; font-size: 13px; }
   #self-play-variants svg { width: 2rem; }
+}
+@media (max-height: 540px) {
+  #self-play-variants { gap: .35rem; }
+  #self-play-variants h2, #self-play-time legend { padding: .25rem 0; }
+  #self-play-time > label { padding-block: 5px; }
+  #self-play-time > label:not(.unlimited) { font-size: clamp(14px, 3.8cqw, 18px); }
+}
+@media (max-height: 415px) {
+  #self-play-time small { display: none; }
 }
