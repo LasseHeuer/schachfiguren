@@ -49,6 +49,7 @@
     userArrowOpacity: 100,
     userArrowCornerRadiusPercent: 25,
     routeColorVariationPercent: 18,
+    previewSnapshotWidthPx: 96,
     userArrowDashLengthPercent: 5,
     userArrowDashGapPercent: 3,
     userArrowDashed: false,
@@ -344,6 +345,7 @@
     userArrowOpacity: [0, 100],
     userArrowCornerRadiusPercent: [0, 100],
     routeColorVariationPercent: [0, 100],
+    previewSnapshotWidthPx: [64, 192],
     kingMovementCornerRadiusPercent: [0, 100],
     userArrowDashLengthPercent: [1, 100],
     userArrowDashGapPercent: [0, 100],
@@ -564,6 +566,7 @@
       result[key] = Number(result[key].toFixed(2));
     }
     result.threatMoveDepth = Math.round(result.threatMoveDepth);
+    result.previewSnapshotWidthPx = Math.round(result.previewSnapshotWidthPx / 8) * 8;
     result.threatPieceValueInfluencePercent = Math.round(result.threatPieceValueInfluencePercent);
     result.wedgePotentialCutoffValue = Math.round(result.wedgePotentialCutoffValue);
     result.wedgePotentialPerPieceCount = Math.round(result.wedgePotentialPerPieceCount);

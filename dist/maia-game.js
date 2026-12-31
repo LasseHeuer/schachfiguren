@@ -2849,7 +2849,8 @@
       "textarea, [role=textbox], input:not([type=button],[type=submit],[type=checkbox],[type=radio],[type=range])"
     )) return;
     const { key, code, location: location2, repeat, ctrlKey, metaKey, altKey, shiftKey } = event;
-    if (key !== "AltGraph" && code !== "AltRight" && !(key === "Alt" && location2 === 2) && key.toLowerCase() !== "p") return;
+    const snapshot = /^[s0-9]$/i.test(key) && !ctrlKey && !metaKey && !altKey && !shiftKey && !event.target?.closest?.("select");
+    if (key !== "AltGraph" && code !== "AltRight" && !(key === "Alt" && location2 === 2) && key.toLowerCase() !== "p" && !snapshot) return;
     window.parent.postMessage({
       type: "lfs-maia-preview-shortcut",
       key,

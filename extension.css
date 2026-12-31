@@ -1805,7 +1805,10 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode][data-lfs-game-over] body [data-
   pointer-events: auto !important;
 }
 
-html:not([data-lfs-disabled]) body[data-board] .is2d .cg-wrap cg-board::before {
+html:not([data-lfs-disabled]) body[data-board] .is2d .cg-wrap cg-board::before,
+#lfs-preview-snapshots .lfs-snapshot-board::before {
+  --lfs-board-light: var(--lfs-board-light-active);
+  --lfs-board-dark: var(--lfs-board-dark-active);
   filter: none !important;
   opacity: 1 !important;
   background-color: var(--lfs-board-dark) !important;
@@ -1816,16 +1819,6 @@ html:not([data-lfs-disabled]) body[data-board] .is2d .cg-wrap cg-board::before {
   background-position: 16.666667% 0, 33.333333% 16.666667% !important;
   background-repeat: repeat, repeat !important;
   background-size: 25% 25% !important;
-}
-
-html.light:not([data-lfs-disabled]) body[data-board] .is2d .cg-wrap cg-board::before {
-  --lfs-board-light: var(--lfs-board-light-light, oklch(0.931771275027537 0.001079741737538 17.179127131600));
-  --lfs-board-dark: var(--lfs-board-dark-light, oklch(0.889369210212465 0.015441664254116 136.085135168608));
-}
-
-html:not(.light):not([data-lfs-disabled]) body[data-board] .is2d .cg-wrap cg-board::before {
-  --lfs-board-light: var(--lfs-board-light-dark, oklch(0.402865111336688 0.024101051706464 126.369117320751));
-  --lfs-board-dark: var(--lfs-board-dark-dark, oklch(0.374333149454170 0.024456008727707 301.504533708507));
 }
 
 html:not([data-lfs-disabled])[data-lfs-square-outline] body cg-board::after {
@@ -1844,7 +1837,8 @@ html:not([data-lfs-disabled])[data-lfs-square-outline] body cg-board::after {
   background-repeat: no-repeat, no-repeat, repeat-x, repeat-y !important;
 }
 
-html:not([data-lfs-disabled])[data-lfs-monochrome-board] body[data-board] .is2d .cg-wrap cg-board::before {
+html:not([data-lfs-disabled])[data-lfs-monochrome-board] body[data-board] .is2d .cg-wrap cg-board::before,
+html[data-lfs-monochrome-board] #lfs-preview-snapshots .lfs-snapshot-board::before {
   background-color: var(--lfs-board-light) !important;
   background-image: none !important;
 }
@@ -1863,6 +1857,7 @@ html[data-lfs-board-bevel] cg-board > lfs-threat-lens::before {
 
 /* Keep Chessground's square markers above the threat colors. */
 html:not([data-lfs-disabled]) body[data-board] .is2d .cg-wrap cg-board[data-lfs-threat-board]:not([data-lfs-threat-mouse])::before,
+html:not([data-lfs-disabled]) #lfs-preview-snapshots .lfs-snapshot-board[data-lfs-threat-board]::before,
 html:not([data-lfs-disabled]) body[data-board] .is2d .cg-wrap cg-board[data-lfs-threat-board] > lfs-threat-lens::before {
   background-image: var(--lfs-threat-background) !important;
   background-position: var(--lfs-threat-background-position, center) !important;
@@ -1870,12 +1865,14 @@ html:not([data-lfs-disabled]) body[data-board] .is2d .cg-wrap cg-board[data-lfs-
   background-repeat: no-repeat !important;
 }
 
-html:not([data-lfs-disabled])[data-lfs-board-bevel] body[data-board] .is2d .cg-wrap cg-board {
+html:not([data-lfs-disabled])[data-lfs-board-bevel] body[data-board] .is2d .cg-wrap cg-board,
+html[data-lfs-board-bevel] #lfs-preview-snapshots .lfs-snapshot-board {
   background: var(--lfs-board-gap-active) !important;
 }
 
 /* Only clip a dragged piece to the board once the promotion menu opens. */
 html:not([data-lfs-disabled])[data-lfs-board-bevel] #promotion-choice,
+html[data-lfs-board-bevel] #lfs-preview-snapshots .lfs-snapshot-board,
 html:not([data-lfs-disabled])[data-lfs-board-bevel] #lfs-move-preview-drag:has(> #lfs-move-promotion-choice),
 html:not([data-lfs-disabled])[data-lfs-board-bevel] body[data-board] .is2d .cg-wrap > cg-board,
 html:not([data-lfs-disabled])[data-lfs-board-bevel] body[data-board] .is2d .cg-wrap > cg-container > cg-board {
@@ -1896,13 +1893,15 @@ html:not([data-lfs-disabled]) .cg-wrap > cg-container > .cg-custom-svgs svg {
   overflow: visible !important;
 }
 
-html:not([data-lfs-disabled])[data-lfs-board-bevel] body[data-board] .is2d .cg-wrap cg-board[data-lfs-threat-board]:not([data-lfs-threat-mouse]) {
+html:not([data-lfs-disabled])[data-lfs-board-bevel] body[data-board] .is2d .cg-wrap cg-board[data-lfs-threat-board]:not([data-lfs-threat-mouse]),
+html[data-lfs-board-bevel] #lfs-preview-snapshots .lfs-snapshot-board[data-lfs-threat-board] {
   background-image: var(--lfs-threat-gap-background, none) !important;
   background-size: 100% 100% !important;
   background-repeat: no-repeat !important;
 }
 
 html:not([data-lfs-disabled])[data-lfs-board-bevel] body[data-board] .is2d .cg-wrap cg-board::before,
+html[data-lfs-board-bevel] #lfs-preview-snapshots .lfs-snapshot-board::before,
 html:not([data-lfs-disabled])[data-lfs-board-bevel][data-lfs-square-outline] body .is2d .cg-wrap cg-board::after {
   mask-image: var(--lfs-board-bevel-mask) !important;
   mask-size: 12.5% 12.5% !important;
@@ -4101,6 +4100,138 @@ html:not([data-lfs-disabled]) #lfs-board-icon-menu #lfs-preview-lock[aria-presse
   background: #fff;
 }
 #lfs-board-icon-menu :is([aria-pressed="true"], .yes) svg { opacity: 1; }
+
+html:not([data-lfs-disabled]) .cg-wrap:has(> #lfs-preview-snapshots) {
+  overflow: visible !important;
+}
+
+html:not([data-lfs-disabled]) body #lfs-preview-snapshots:not([hidden]),
+html:not([data-lfs-disabled]) body #lfs-preview-snapshots:not([hidden]) * {
+  visibility: visible !important;
+}
+
+#lfs-preview-snapshots:not([hidden]) {
+  position: absolute;
+  z-index: 2147483647;
+  top: var(--lfs-preview-top, 0%);
+  left: var(--lfs-preview-left, 0%);
+  translate: calc(0px - var(--lfs-snapshot-width) - var(--lfs-snapshot-gap)) 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: calc(var(--lfs-snapshot-width) + var(--lfs-snapshot-scrollbar));
+  max-height: var(--lfs-preview-height, 100%);
+  pointer-events: none;
+  user-select: none;
+}
+
+#lfs-preview-snapshots[data-side="right"] {
+  left: calc(var(--lfs-preview-left, 0%) + var(--lfs-preview-width, 100%) + var(--lfs-snapshot-gap));
+  translate: none;
+}
+
+#lfs-preview-snapshots .lfs-snapshot-list {
+  position: relative;
+  display: flex;
+  flex-direction: inherit;
+  gap: inherit;
+  width: 100%;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--c-font, #eee) 40%, transparent) transparent;
+  pointer-events: auto;
+}
+#lfs-preview-snapshots .lfs-snapshot-list:empty { display: none; }
+
+#lfs-preview-snapshots button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--lfs-snapshot-width);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  box-shadow: none;
+  background: transparent;
+  filter: none;
+  color: var(--c-font, #eee);
+  cursor: pointer;
+  pointer-events: auto;
+}
+#lfs-preview-snapshots button > * { pointer-events: none; }
+#lfs-preview-snapshots .lfs-icon { color: inherit; }
+#lfs-preview-snapshots button:disabled { opacity: .45; cursor: default; }
+#lfs-preview-snapshots .lfs-snapshot-add {
+  height: 32px;
+  background: color-mix(in srgb, var(--c-font, #eee) 6%, transparent);
+  color: color-mix(in srgb, var(--c-font, #eee) 48%, transparent);
+}
+#lfs-preview-snapshots .lfs-snapshot-add:enabled:is(:hover, :focus-visible) {
+  color: color-mix(in srgb, var(--c-font, #eee) 72%, transparent);
+}
+
+#lfs-preview-snapshots .lfs-snapshot-board {
+  display: block;
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+}
+#lfs-preview-snapshots .lfs-snapshot-board::before,
+#lfs-preview-snapshots .lfs-snapshot-board::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+#lfs-preview-snapshots .lfs-snapshot-board::after {
+  z-index: 2147483647;
+  background-color: var(--lfs-snapshot-tint);
+}
+#lfs-preview-snapshots button:is(:hover, :focus-visible) .lfs-snapshot-board::after {
+  border: 1px solid var(--lfs-snapshot-turn);
+}
+html[data-lfs-board-bevel] #lfs-preview-snapshots .lfs-snapshot-board::after {
+  border-radius: var(--lfs-board-outer-radius) !important;
+  corner-shape: var(--lfs-board-corner-shape);
+}
+#lfs-preview-snapshots .lfs-snapshot-board > piece {
+  position: absolute;
+  display: block;
+  width: 12.5%;
+  height: 12.5%;
+  pointer-events: none;
+  will-change: auto;
+}
+.orientation-black > #lfs-preview-snapshots .lfs-snapshot-board,
+#lfs-preview-snapshots .lfs-snapshot-board > piece.black { rotate: 180deg; }
+
+#lfs-preview-snapshots:is([data-side="above"], [data-side="below"]) {
+  flex-direction: row;
+  width: max-content;
+  max-width: var(--lfs-preview-width, 100%);
+  max-height: none;
+  top: calc(var(--lfs-preview-top, 0%) + var(--lfs-preview-height, 100%) + var(--lfs-snapshot-gap));
+  translate: none;
+}
+#lfs-preview-snapshots[data-side="above"] {
+  top: var(--lfs-preview-top, 0%);
+  translate: 0 calc(-100% - var(--lfs-snapshot-gap));
+}
+#lfs-preview-snapshots:is([data-side="above"], [data-side="below"]) .lfs-snapshot-list {
+  width: auto;
+  min-width: 0;
+  overflow: auto hidden;
+}
+#lfs-preview-snapshots:is([data-side="above"], [data-side="below"]) .lfs-snapshot-add {
+  width: 32px;
+  height: var(--lfs-snapshot-width);
+}
 
 html body .lfs-replay-drop {
   position: fixed;

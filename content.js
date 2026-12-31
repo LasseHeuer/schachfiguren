@@ -2395,6 +2395,8 @@
       "--lfs-board-bevel-mask": `url("data:image/svg+xml,${encodeURIComponent(bevelMask)}")`,
       "--lfs-board-bevel-clip": bevelClip,
       "--lfs-board-outer-clip": outerBoardClip,
+      "--lfs-board-outer-radius": `${outerCorner}%`,
+      "--lfs-board-corner-shape": rounded ? "round" : "bevel",
       "--lfs-idle-mix-percent": `${settings.idleMixPercent}%`,
       "--lfs-hover-mix-percent": `${settings.hoverMixPercent}%`,
       "--lfs-hover-desaturation-setting": `${settings.hoverDesaturation}%`,
@@ -2718,12 +2720,13 @@
     "lfs-move-preview",
     "lfs-move-preview-drag",
     "lfs-move-preview-mix",
+    "lfs-preview-snapshots",
     "lfs-move-promotion-choice",
     "lfs-pv-preview"
   ]);
   const isTransientOverlayNode = node => node.nodeType === Node.ELEMENT_NODE &&
     (transientOverlayIds.has(node.id) || node.classList?.contains("lfs-preview-tint") || node.hasAttribute?.("data-lfs-puzzle-intro"));
-  const isInsideTransientOverlay = element => Boolean(element?.closest?.("#lfs-move-preview, #lfs-move-preview-drag, #lfs-move-preview-mix, #lfs-move-promotion-choice, #lfs-pv-preview, [data-lfs-puzzle-intro]"));
+  const isInsideTransientOverlay = element => Boolean(element?.closest?.("#lfs-move-preview, #lfs-move-preview-drag, #lfs-move-preview-mix, #lfs-preview-snapshots, #lfs-move-promotion-choice, #lfs-pv-preview, [data-lfs-puzzle-intro]"));
 
   new MutationObserver(records => {
     const targetElement = record => record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement;

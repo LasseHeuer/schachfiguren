@@ -2,13 +2,19 @@ import { read } from "chessground/fen";
 import { animateBufferedBoardFlip, replayDistance, replaySchedule } from "./board-flip.mjs";
 
 // Chessground rounds its container down to a multiple of eight device pixels.
-// The wrapper can be wider. Follow the flat container even while it rotates.
+// Lichess aligns the result to the right of the wider wrapper. Use resolved
+// CSS offsets so the buffer shares its origin even while the face rotates.
 export function matchBoardLayer(layer, container) {
-  const sync = () => {
-    const { width, height } = getComputedStyle(container);
+  const sync = entries => {
+    const { width, height, left, right, top } = getComputedStyle(container);
     if (parseFloat(width) && parseFloat(height)) {
-      layer.style.width = width;
-      layer.style.height = height;
+      // CSS strings can round a fractional pixel down a second time at zoom.
+      const box = entries?.[0].borderBoxSize[0];
+      layer.style.width = box ? box.inlineSize + "px" : width;
+      layer.style.height = box ? box.blockSize + "px" : height;
+      // Keep the right edge anchored when only the wrapper changes size.
+      layer.style.left = right === "0px" ? "auto" : left;
+      layer.style.top = top === "auto" ? "0px" : top;
     }
   };
   sync();

@@ -10,7 +10,17 @@ Wähle für jede neue Partie zuerst die Bedenkzeit und starte sie dann über **K
 
 Die Zeitlinien am Brett zeigen die Restzeit beider Seiten. Nur die Seite am Zug verbraucht Zeit, solange das Brett sichtbar und spielbereit ist. Während einer Drehung, der Zugwiedergabe, einer Aufgabe oder in einem ausgeblendeten Tab pausieren die Uhren. Der Session-Timer läuft davon unabhängig. Bestehende Partien ohne Uhr bleiben zeitlich unbegrenzt.
 
-Im Modus **Rechtsklick-Vorschau** schaltet **AltGr** die dauerhafte Vorschau ein und aus. **P** wechselt zwischen Zugvorschau und Wegeanalyse. Beim Aufgeben bestätigt ein zweiter Klick auf die Flagge innerhalb von drei Sekunden die Aufgabe. Mit **×** brichst du ab.
+Beim Aufgeben bestätigt ein zweiter Klick auf die Flagge innerhalb von drei Sekunden die Aufgabe. Mit **×** brichst du ab.
+
+## Rechtsklick-Vorschau
+
+**AltGr** schaltet die dauerhafte Vorschau ein und aus. **P** wechselt zwischen Zugvorschau und Wegeanalyse.
+
+Nach dem ersten Vorschauzug erscheint die **Basis** als Minibrett. Mit **+** speicherst du die aktuelle Stellung samt Zugfolge als weiteres Minibrett. Die ersten zehn Snapshots erhalten eine freie Ziffer (**1–9**, **0**). Eine freie Zifferntaste kannst du auch direkt zum Speichern drücken. Weitere Stellungen fügst du mit **+** hinzu und rufst sie per Maus auf.
+
+Die Minibretter übernehmen Feldfarben und Ecken des Hauptbretts. Fährst du mit der Maus über ein Minibrett, siehst du die jeweilige Stellung auf dem Hauptbrett. Eine dünne Umrandung zeigt die Farbe der Seite am Zug. Beim Verlassen erscheint wieder deine bisherige Variante. Mit einem Klick oder der zugehörigen Taste übernimmst du die angezeigte Stellung. Die **Breite der Snapshot-Bretter** stellst du im Popup unter **Pfeile** oder in den Optionen unter **Zugmarkierungen** ein.
+
+**Basis** oder **S** bringt dich zur Ausgangsstellung der Vorschau zurück. Alle Snapshots bleiben dabei erhalten. Beim Beenden der Vorschau oder beim Moduswechsel werden sie gelöscht.
 
 ## Installation
 

@@ -386,6 +386,234 @@ test("right-click move preview stays visual and restores the live board", {
       }
     });
 
+    await t.test("snapshot tiles and digits recall independent branches, including from the preview base", async () => {
+      const viewport = width => send("Emulation.setDeviceMetricsOverride", { width, height: 512, deviceScaleFactor: 1, mobile: false });
+      const key = (key, options = {}) => evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", {
+        key: ${JSON.stringify(key)}, bubbles: true, cancelable: true, ...${JSON.stringify(options)}
+      }))`);
+      const position = () => evaluate("document.querySelector('#lfs-move-preview').dataset.position");
+      const panel = "#lfs-preview-snapshots";
+      const occupied = () => evaluate(`[...document.querySelectorAll('${panel} [data-slot]')].map(b => b.dataset.slot)`);
+      const center = slot => evaluate(`(() => {
+        const button = document.querySelector('${panel} ${slot === "+" ? ".lfs-snapshot-add" : slot ? '[data-slot="' + slot + '"]' : "[data-base]"}');
+        const { left, top, width, height } = button.getBoundingClientRect();
+        return [left + width / 2, top + height / 2];
+      })()`);
+      const hover = async slot => {
+        const [x, y] = slot === "board" ? [288, 288] : await center(slot);
+        await mouse("mouseMoved", x, y, "none", 0);
+        await settle();
+      };
+      const click = async slot => {
+        const [x, y] = await center(slot);
+        for (const type of ["mousePressed", "mouseReleased"]) {
+          await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+        }
+        await settle();
+      };
+      await viewport(720);
+      await evaluate("document.documentElement.style.width = document.body.style.width = '720px'");
+      try {
+        assert.equal(await key("1"), true);
+        await drag("e2", "e4");
+        const e4 = await position();
+        assert.deepEqual(await evaluate(`(() => {
+          const panel = document.querySelector('${panel}');
+          const buttons = [...panel.querySelectorAll("button")];
+          const base = panel.querySelector("[data-base] .lfs-snapshot-board");
+          return [buttons.length, base.querySelectorAll('piece').length, base.querySelector('piece.white.pawn[data-key=e2]') != null,
+            base.getBoundingClientRect().width, base.getBoundingClientRect().height,
+            base.getBoundingClientRect().left - board.getBoundingClientRect().right,
+            buttons.every(b => getComputedStyle(b).outlineStyle === "none" && getComputedStyle(b).borderWidth === "0px")];
+        })()`), [2, 32, true, 96, 96, 32, true]);
+        assert.equal(await key("1", { repeat: true }), false);
+        assert.equal(await key("1", { ctrlKey: true }), true);
+        assert.equal(await key("s", { isComposing: true }), true);
+        assert.equal(await evaluate(`(() => {
+          const input = document.createElement('textarea');
+          document.body.append(input);
+          const allowed = input.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true, cancelable: true }));
+          input.remove();
+          return allowed;
+        })()`), true);
+        assert.deepEqual(await occupied(), []);
+        assert.equal(await key("1"), false);
+        await drag("e7", "e5");
+        const e5 = await position();
+        await click("+");
+        assert.deepEqual(await occupied(), ["1", "2"]);
+        assert.deepEqual(await evaluate(`[...document.querySelectorAll('${panel} .lfs-snapshot-board')].map(b =>
+          [...b.querySelectorAll('piece.pawn')].filter(p => p.dataset.key.startsWith('e')).map(p => p.dataset.key))`),
+          [["e7", "e2"], ["e7", "e4"], ["e5", "e4"]]);
+        await key("1");
+        assert.equal(await position(), e4);
+        await drag("c7", "c5");
+        const c5 = await position();
+        assert.notEqual(c5, e5);
+        await hover("2");
+        assert.equal(await position(), e5);
+        await hover("1");
+        assert.equal(await position(), e4);
+        assert.equal(await evaluate("document.querySelectorAll('#lfs-move-preview .lfs-move-preview-paths path').length"), 1);
+        await hover("+");
+        assert.equal(await position(), c5, "the plus button returns to the unsaved line");
+        await hover();
+        assert.match(await position(), /8\/PPPPPPPP\/RNBQKBNR w$/);
+        await hover("board");
+        assert.equal(await position(), c5, "leaving Basis restores the working variation");
+        await key("0", { code: "Numpad0" });
+        await click();
+        assert.match(await position(), /8\/PPPPPPPP\/RNBQKBNR w$/);
+        assert.equal(await evaluate(`document.querySelector('${panel} .lfs-snapshot-add').disabled`), true);
+        await key("3");
+        assert.deepEqual(await occupied(), ["1", "2", "0"]);
+        await drag("d2", "d4");
+        await hover("2");
+        await click("2");
+        await hover("board");
+        assert.equal(await position(), e5);
+        assert.equal(await evaluate("document.querySelectorAll('#lfs-move-preview .lfs-move-preview-paths path').length"), 2);
+        await hover("1");
+        await key("0");
+        await hover("board");
+        assert.equal(await position(), c5);
+        await key("s");
+        await drag("g1", "f3");
+        await key("2");
+        assert.equal(await position(), e5);
+        await drag("g1", "f3");
+        assert.match(await position(), /5N2\/PPPP1PPP\/RNBQKB1R b$/);
+        assert.equal(await evaluate("!!board.querySelector('piece[data-key=e2]')"), true);
+        await key("Escape");
+        assert.equal(await evaluate(`!!document.querySelector('${panel}')`), false);
+        assert.equal(await key("s"), true);
+        await drag("d2", "d4");
+        assert.deepEqual(await occupied(), []);
+        await key("5");
+        await click("+");
+        assert.deepEqual(await occupied(), ["5", "1"]);
+        await evaluate(`for (let i = 0; i < 8; i++) document.querySelector('${panel} .lfs-snapshot-add').click()`);
+        await drag("d7", "d5");
+        const d5 = await position();
+        await click("+");
+        assert.deepEqual(await occupied(), ["5", "1", "2", "3", "4", "6", "7", "8", "9", "0", "11"]);
+        await key("s");
+        await hover("11");
+        assert.equal(await position(), d5);
+        await click("11");
+        await hover("board");
+        assert.equal(await position(), d5);
+        assert.deepEqual(await evaluate(`(() => {
+          LichessMovePreview.update({ ...previewSettings, previewSnapshotWidthPx: 144 });
+          const panel = document.querySelector('${panel}');
+          const list = panel.querySelector('.lfs-snapshot-list');
+          return [list.scrollHeight > list.clientHeight, panel.getBoundingClientRect().bottom <= board.getBoundingClientRect().bottom,
+            [...panel.querySelectorAll('.lfs-snapshot-board')].every(b => b.getBoundingClientRect().width === 144),
+            panel.querySelectorAll('[data-slot]').length];
+        })()`), [true, true, true, 11]);
+      } finally {
+        await evaluate("LichessMovePreview.restore(); LichessMovePreview.update(previewSettings); document.documentElement.style.width = document.body.style.width = ''");
+        await viewport(512);
+        await settle();
+      }
+    });
+
+    await t.test("snapshot fields match the preview and hover only outlines the side to move", async () => {
+      const viewport = height => send("Emulation.setDeviceMetricsOverride", { width: 512, height, deviceScaleFactor: 1, mobile: false });
+      await viewport(720);
+      await evaluate(`(() => {
+        const root = document.documentElement;
+        const css = document.createElement("style");
+        css.id = "snapshot-test-style";
+        css.textContent = 'html, body { height:720px; } cg-board::before { content:""; position:absolute; inset:0; }' +
+          'html { --lfs-board-outer-clip:inset(0 round 5%); --lfs-board-outer-radius:5%; --lfs-board-corner-shape:round;' +
+          '--lfs-board-bevel-mask:radial-gradient(black 70%, transparent 71%);' +
+          '--lfs-white-piece-color:#f08020; --lfs-black-piece-color:#2040c0; }';
+        document.head.append(css);
+        for (const name of ["board-bevel", "remove-gradients", "remove-rounded-corners", "remove-outlines"]) {
+          root.setAttribute("data-lfs-" + name, "");
+        }
+      })()`);
+      const appearance = selector => evaluate(`(() => {
+        const button = document.querySelector('#lfs-preview-snapshots ${selector}');
+        const diagram = button.querySelector('.lfs-snapshot-board');
+        const edge = getComputedStyle(diagram, '::after');
+        return [edge.borderWidth, edge.borderColor, edge.borderRadius, edge.backgroundColor,
+          getComputedStyle(button).backgroundColor, getComputedStyle(button).filter];
+      })()`);
+      const sameFields = () => evaluate(`(() => {
+        const mini = document.querySelector('#lfs-preview-snapshots button:hover .lfs-snapshot-board');
+        const main = document.querySelector('#lfs-move-preview');
+        const fields = element => {
+          const gap = getComputedStyle(element), squares = getComputedStyle(element, "::before");
+          return [gap.clipPath, gap.backgroundColor, gap.backgroundImage, squares.maskImage, squares.maskSize,
+            squares.backgroundImage, squares.backgroundPosition, squares.backgroundSize, squares.backgroundColor];
+        };
+        const values = fields(mini);
+        return [JSON.stringify(values) === JSON.stringify(fields(main)), values[0], values[3] !== "none",
+          values[5] !== "none", mini.hasAttribute("data-lfs-threat-board")];
+      })()`);
+      try {
+        await drag("e2", "e4");
+        await evaluate("document.querySelector('.lfs-snapshot-add').click()");
+        await settle();
+        assert.deepEqual(await evaluate(`[...document.querySelectorAll('#lfs-preview-snapshots button')].map(button =>
+          [button.textContent, button.offsetHeight, button.getAttribute("aria-keyshortcuts")])`),
+          [["", 96, "S"], ["", 96, "1"], ["", 96, null]]);
+        assert.equal(await evaluate("document.querySelector('#lfs-preview-snapshots :is([data-base], [data-slot])[title]')"), null);
+        const resting = await appearance("[data-slot]");
+        assert.equal(resting[0], "0px");
+        assert.equal(resting[5], "none");
+        await mouse("mouseMoved", 150, 580, "none", 0);
+        await settle();
+        const hovered = await appearance("[data-slot]");
+        assert.deepEqual(hovered.slice(0, 3), ["1px", "rgb(32, 64, 192)", "5%"]);
+        assert.deepEqual(hovered.slice(3), resting.slice(3));
+        assert.deepEqual(await sameFields(), [true, "inset(0px round 5%)", true, true, true]);
+        await mouse("mouseMoved", 45, 580, "none", 0);
+        await settle();
+        assert.equal((await appearance("[data-slot]"))[0], "0px");
+        assert.deepEqual((await appearance("[data-base]")).slice(0, 2), ["1px", "rgb(240, 128, 32)"]);
+        assert.deepEqual(await sameFields(), [true, "inset(0px round 5%)", true, true, true]);
+        await evaluate("LichessThreatCoding.update({ ...previewSettings, threatColoringEnabled: false })");
+        await settle();
+        assert.deepEqual(await sameFields(), [true, "inset(0px round 5%)", true, true, false]);
+        await evaluate("document.documentElement.setAttribute('data-lfs-monochrome-board', '')");
+        assert.deepEqual(await sameFields(), [true, "inset(0px round 5%)", true, false, false]);
+        await evaluate("LichessThreatCoding.update({ ...previewSettings, monochromeBoard: true })");
+        await settle();
+        assert.deepEqual(await sameFields(), [true, "inset(0px round 5%)", true, true, true]);
+      } finally {
+        await evaluate(`LichessMovePreview.restore();
+          document.getElementById("snapshot-test-style").remove();
+          for (const name of ["board-bevel", "remove-gradients", "remove-rounded-corners", "remove-outlines", "monochrome-board"]) {
+            document.documentElement.removeAttribute("data-lfs-" + name);
+          }
+          LichessThreatCoding.update(previewSettings);`);
+        await viewport(512);
+        await settle();
+      }
+    });
+
+    await t.test("route snapshots restore piece paths in Zen and disappear when switching modes", async () => {
+      const key = key => evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "${key}" }))`);
+      await key("p");
+      try {
+        await drag("b8", "d4");
+        await key("9");
+        await key("s");
+        await drag("a1", "a4");
+        await key("9");
+        assert.equal(await evaluate("document.querySelector('#lfs-move-preview text[data-route-end]')?.textContent"), "2");
+        assert.equal(await evaluate(`document.documentElement.setAttribute('data-lfs-zen-mode', '');
+          getComputedStyle(document.querySelector('#lfs-preview-snapshots [data-slot] .lfs-snapshot-board')).visibility`), "visible");
+      } finally {
+        await key("p");
+        await evaluate("document.documentElement.removeAttribute('data-lfs-zen-mode')");
+      }
+      assert.equal(await evaluate("!!document.querySelector('#lfs-preview-snapshots')"), false);
+    });
+
     await t.test("P switches between free route analysis and normal moves", async () => {
       const toggle = () => evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'p' }))");
       await toggle();

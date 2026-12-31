@@ -67,10 +67,12 @@
   }
 
   function alignSessionLayers(session) {
-    session.bounds = measureLayers(session.board, session.wrapper);
+    const rect = session.board.getBoundingClientRect();
+    session.bounds = measureLayers(session.board, session.wrapper, rect);
     for (const layer of [session.overlay, session.mixOverlay, pending?.layer, pendingPromotion?.layer]) {
       alignPreviewLayer(layer, session.bounds);
     }
+    if (session.snapshotPanel) alignSnapshotPanel(session, rect);
   }
 
   function getSquareAtPoint(board, x, y, rect = board.getBoundingClientRect()) {
@@ -640,10 +642,8 @@
     }));
   }
 
-  function renderMoves(session, overlay, pieceIds, state) {
-    const moves = session.moves.slice(0, session.index);
-    const lastMove = session.dragPreview ?? session.moves[session.index - 1]
-      ?? (session.index === 0 ? session.baseState.lastMove : null);
+  function renderMoves(session, overlay, pieceIds, state, moves) {
+    const lastMove = session.dragPreview ?? moves.at(-1) ?? session.baseState.lastMove;
     if (analysisMode) {
       const { svg, blackOrientation } = session;
       const latest = new Map();
@@ -814,7 +814,10 @@
 
   function render(session) {
     if (active !== session || !session.board.isConnected || !session.wrapper.isConnected) return;
-    const state = session.dragPreview?.state ?? session.states[session.index];
+    // Hover changes only the rendered line. The working variation and its
+    // wheel position stay intact, even when it has no snapshot of its own.
+    const { states, index, pieceIdStates, moves } = session.hoverSnapshot ?? session;
+    const state = session.dragPreview?.state ?? states[index];
     const overlay = ensureOverlay(session);
     session.blackOrientation = getWrapper(session.board)?.classList.contains("orientation-black") ?? false;
     if (overlay.className !== "cg-board") overlay.className = "cg-board";
@@ -826,13 +829,13 @@
       if (!child.matches("piece, [data-lfs-board-overlay]")) child.remove();
     }
     const pieceIds = session.dragPreview
-      ? movePieceIds(session.states[session.index], session.pieceIdStates[session.index],
+      ? movePieceIds(states[index], pieceIdStates[index],
         session.dragPreview.from, session.dragPreview.to, analysisMode)
-      : session.pieceIdStates[session.index];
+      : pieceIdStates[index];
     session.svg = createSvgElement("svg", { viewBox: "0 0 100 100", "aria-hidden": "true" });
     session.svg.classList.add("lfs-move-preview-paths");
     overlay.append(session.svg);
-    renderMoves(session, overlay, pieceIds, state);
+    renderMoves(session, overlay, pieceIds, state, moves.slice(0, index));
 
     for (let row = 0; row < 8; row++) {
       for (let col = 0; col < 8; col++) {
@@ -888,6 +891,7 @@
       session.wrapper.insertBefore(overlay, session.mixOverlay?.parentElement === session.wrapper ? session.mixOverlay : null);
     }
     ensurePreviewMix(session);
+    if (!session.provisional && !pending && !pendingPromotion) syncSnapshotPanel(session);
     document.dispatchEvent(new CustomEvent("lfs-hover-preview-change", { detail: overlay }));
   }
 
@@ -958,6 +962,7 @@
     stopObservers();
     restoreMaterial(session);
     session.overlay?.remove();
+    session.snapshotPanel?.remove();
     session.board.removeAttribute("data-lfs-move-preview-active");
     session.board.removeAttribute("data-lfs-move-preview-turn");
     syncIdleMix(isPreviewEnabled() ? getCurrentMainBoard() : null, session);
@@ -1055,7 +1060,7 @@
     if (!wrapper) return null;
     const session = {
       board, wrapper, bounds: bounds ?? measureLayers(board, wrapper), baseState, states: [baseState], moves: [], index: 0,
-      pieceIdStates: [createPieceIds(baseState.board)],
+      pieceIdStates: [createPieceIds(baseState.board)], snapshots: new Map(),
       blackOrientation: baseState.blackOrientation, baseIdentity: baseState.identity,
       provisional: false, dragPreview: null, dragPreviewKey: null,
       overlay: null, svg: null, wheelDelta: 0
@@ -1207,6 +1212,168 @@
     render(session);
   }
 
+  // Moves, positions and piece IDs are immutable per ply. Only the history
+  // arrays are truncated in place when a new variation branches off.
+  function copyPreviewLine({ moves, states, pieceIdStates, index }, end = index) {
+    return {
+      index: end, moves: moves.slice(0, end), states: states.slice(0, end + 1),
+      pieceIdStates: pieceIdStates.slice(0, end + 1)
+    };
+  }
+
+  function clearSnapshotHover(session) {
+    if (!session?.hoverSnapshot || active !== session) return;
+    session.hoverSnapshot = null;
+    render(session);
+  }
+
+  function useSnapshot(session, key) {
+    if (active !== session || session.rewinding) return;
+    if (key === "+") {
+      key = [..."1234567890"].find(digit => !session.snapshots.has(digit)) ?? String(session.snapshots.size + 1);
+    }
+    const snapshot = session.snapshots.get(key);
+    if (key !== "s" && !snapshot) {
+      if (!session.index || pendingPromotion || (pending && !pending.waiting)) return;
+      const line = copyPreviewLine(session);
+      session.snapshots.set(key, line);
+      const tile = createSnapshotTile(session, key, line);
+      tile.ariaCurrent = "true";
+      session.snapshotList.append(tile);
+      revealSnapshotTile(tile);
+      return;
+    }
+
+    // Drop a selection or an unfinished move before changing the underlying line.
+    session.hoverSnapshot = null;
+    clearDragVisual(pending);
+    pending = null;
+    clearPromotionChoice(pendingPromotion);
+    pendingPromotion = null;
+    session.dragPreview = null;
+    session.dragPreviewKey = null;
+    session.wheelDelta = 0;
+    const index = snapshot?.index ?? 0;
+    if (snapshot && session.states[index] !== snapshot.states[index]) {
+      Object.assign(session, copyPreviewLine(snapshot));
+    } else {
+      // Keep forward wheel navigation when jumping along the same variation.
+      session.index = index;
+    }
+    render(session);
+  }
+
+  function alignSnapshotPanel(session, rect) {
+    const panel = session.snapshotPanel;
+    alignPreviewLayer(panel, session.bounds);
+    const width = settings.previewSnapshotWidthPx;
+    const gap = 32;
+    const scrollbar = 12;
+    // The scrollbar is to the right of the diagrams, inside the gap on the left.
+    const side = rect.left >= width + gap ? "left" : innerWidth - rect.right >= width + gap + scrollbar ? "right"
+      : rect.top > innerHeight - rect.bottom ? "above" : "below";
+    if (panel.dataset.side !== side) panel.dataset.side = side;
+    panel.style.setProperty("--lfs-snapshot-width", width + "px");
+    panel.style.setProperty("--lfs-snapshot-gap", gap + "px");
+    panel.style.setProperty("--lfs-snapshot-scrollbar", scrollbar + "px");
+    const selected = session.snapshotList.querySelector('[aria-current="true"]');
+    if (selected) revealSnapshotTile(selected);
+  }
+
+  // Only scroll the snapshot list, leaving the page and board in place.
+  function revealSnapshotTile(tile) {
+    const list = tile.parentElement;
+    const { offsetTop, offsetLeft, offsetWidth, offsetHeight } = tile;
+    list.scrollTop = Math.min(offsetTop, Math.max(list.scrollTop, offsetTop + offsetHeight - list.clientHeight));
+    list.scrollLeft = Math.min(offsetLeft, Math.max(list.scrollLeft, offsetLeft + offsetWidth - list.clientWidth));
+  }
+
+  // The thumbnail uses the current piece set, but isn't a Chessground surface.
+  // Keep the coordinates fixed and turn the whole diagram with the live board.
+  function snapshotDiagram(state) {
+    const diagram = document.createElement("span");
+    diagram.className = "lfs-snapshot-board";
+    diagram.setAttribute("aria-hidden", "true");
+    globalThis.LichessThreatCoding?.prepareSnapshot?.(diagram, state.board);
+    for (const [row, rank] of state.board.entries()) {
+      for (const [col, piece] of rank.entries()) {
+        if (!piece) continue;
+        const figure = document.createElement("piece");
+        figure.className = (piece[0] === "w" ? "white " : "black ") + typeNames[piece[1]];
+        figure.dataset.key = boardLogic.squareKey({ row, col });
+        figure.style.left = col * 12.5 + "%";
+        figure.style.top = row * 12.5 + "%";
+        diagram.append(figure);
+      }
+    }
+    return diagram;
+  }
+
+  function createSnapshotTile(session, key, snapshot) {
+    const button = document.createElement("button");
+    button.type = "button";
+    const state = snapshot.states[snapshot.index];
+    button.style.setProperty("--lfs-snapshot-turn", state.turn === "w" ? "var(--lfs-white-piece-color)" : "var(--lfs-black-piece-color)");
+    if (key === "s") button.dataset.base = "";
+    else button.dataset.slot = key;
+    if (key.length === 1) button.setAttribute("aria-keyshortcuts", key.toUpperCase());
+    button.setAttribute("aria-label", key === "s" ? "Zur Ausgangsstellung der Vorschau" : "Snapshot wiederherstellen");
+    button.append(snapshotDiagram(state));
+    button.addEventListener("click", () => useSnapshot(session, key));
+    button.addEventListener("pointerenter", event => {
+      if (event.pointerType === "touch" || session !== active || session.rewinding || pending || pendingPromotion) return;
+      session.hoverSnapshot = snapshot;
+      render(session);
+    });
+    button.addEventListener("pointerleave", () => clearSnapshotHover(session));
+    return button;
+  }
+
+  function createSnapshotPanel(session) {
+    const panel = document.createElement("div");
+    panel.id = "lfs-preview-snapshots";
+    panel.setAttribute("role", "group");
+    panel.setAttribute("aria-label", "Snapshots der Vorschau");
+    const list = document.createElement("div");
+    list.className = "lfs-snapshot-list";
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "lfs-snapshot-add";
+    add.title = "Aktuelle Stellung als Snapshot speichern";
+    add.setAttribute("aria-label", add.title);
+    add.append(LichessIcons.create("plus", 18));
+    add.addEventListener("click", () => useSnapshot(session, "+"));
+    panel.append(createSnapshotTile(session, "s", copyPreviewLine(session, 0)), list, add);
+    session.snapshotPanel = panel;
+    session.snapshotList = list;
+    alignSnapshotPanel(session, session.board.getBoundingClientRect());
+    session.wrapper.insertBefore(panel, session.mixOverlay);
+  }
+
+  function syncSnapshotPanel(session) {
+    if (!session.snapshotPanel) createSnapshotPanel(session);
+    const panel = session.snapshotPanel;
+    if (panel.hidden !== Boolean(session.rewinding)) panel.hidden = Boolean(session.rewinding);
+    if (panel.hidden) return;
+    panel.style.setProperty("--lfs-snapshot-tint", `color-mix(in srgb, ${settings.movePreviewMixColor} ${settings.movePreviewMixPercent}%, transparent)`);
+    if (panel.style.getPropertyValue("--lfs-snapshot-width") !== settings.previewSnapshotWidthPx + "px") {
+      alignSnapshotPanel(session, session.board.getBoundingClientRect());
+    }
+    const current = session.states[session.index];
+    if (session.snapshotPosition === current) return;
+    session.snapshotPosition = current;
+    panel.firstElementChild.ariaCurrent = String(!session.index);
+    panel.lastElementChild.disabled = !session.index;
+    let selected;
+    for (const button of session.snapshotList.children) {
+      const line = session.snapshots.get(button.dataset.slot);
+      const matches = line.states[line.index] === current;
+      if (button.ariaCurrent !== String(matches)) button.ariaCurrent = String(matches);
+      if (matches) selected = button;
+    }
+    if (selected) revealSnapshotTile(selected);
+  }
+
   function isPreviewEnabled() {
     return settings?.enabled !== false && settings?.userArrowMode === "rightClickPreview";
   }
@@ -1289,6 +1456,8 @@
     if (analysisMode || !session.index || session.rewinding || pending || settings.disableAnimations ||
       document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return restore();
     const rewindToken = session.rewinding = { index: session.index };
+    session.hoverSnapshot = null;
+    session.snapshotPanel.hidden = true;
     try {
       const { replaySchedule, rewindSettings } = await import(chrome.runtime.getURL("board-flip.mjs"));
       if (active !== session || session.rewinding !== rewindToken) return;
@@ -1329,7 +1498,8 @@
   }
 
   document.addEventListener("pointerdown", event => {
-    if (lockButton?.contains(event.target)) return;
+    if (lockButton?.contains(event.target) || active?.snapshotPanel?.contains(event.target)) return;
+    clearSnapshotHover(active);
     if (pendingPromotion) {
       const choice = event.target?.closest?.("#lfs-move-promotion-choice [data-promotion]");
       if (event.button === 0 && choice) {
@@ -1468,10 +1638,16 @@
   }, true);
 
   function handlePreviewShortcut(event) {
+    if (event.isComposing || !isPreviewEnabled()) return false;
     const altGr = event.key === "AltGraph" || event.code === "AltRight" ||
       (event.key === "Alt" && event.location === 2);
-    const mode = event.key?.toLowerCase() === "p" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
-    if ((!altGr && !mode) || event.isComposing || !isPreviewEnabled()) return false;
+    const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+    const key = event.key?.toLowerCase();
+    if (plain && active?.snapshotPanel && !active.rewinding && /^[s0-9]$/.test(key) && !event.target?.closest?.("select")) {
+      if (!event.repeat) useSnapshot(active, key);
+      return true;
+    }
+    if (!altGr && !(plain && key === "p")) return false;
     const board = getCurrentMainBoard();
     if (!board) return false;
     if (!event.repeat) {
@@ -1506,6 +1682,10 @@
     if (active) alignSessionLayers(active);
   });
 
+  window.addEventListener("resize", () => {
+    if (active?.snapshotPanel) alignSnapshotPanel(active, active.board.getBoundingClientRect());
+  });
+
   document.addEventListener("contextmenu", event => {
     if (!isPreviewEnabled() || !getBoardFromEvent(event)) return;
     stopEvent(event);
@@ -1535,6 +1715,7 @@
   }, { capture: true, passive: false });
 
   window.addEventListener("blur", () => {
+    clearSnapshotHover(active);
     const drag = pending;
     clearDragVisual(drag);
     pending = null;

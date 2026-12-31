@@ -2221,6 +2221,7 @@ test("user arrow settings use stable defaults and supported limits", () => {
   assert.equal(defaults.userArrowOpacity, 100);
   assert.equal(defaults.userArrowCornerRadiusPercent, 25);
   assert.equal(defaults.routeColorVariationPercent, 18);
+  assert.equal(defaults.previewSnapshotWidthPx, 96);
   assert.equal(defaults.userArrowDashLengthPercent, 5);
   assert.equal(defaults.userArrowDashGapPercent, 3);
   assert.equal(defaults.userArrowDashed, false);
@@ -2232,6 +2233,7 @@ test("user arrow settings use stable defaults and supported limits", () => {
     userArrowWidthPercent: [[0.5, 0.5], [12, 12], [25, 20], [-1, 0.5], ["invalid", 3]],
     userArrowOpacity: [[0, 0], [45, 45], [120, 100], [-1, 0], ["invalid", 100]],
     routeColorVariationPercent: [[0, 0], [45, 45], [-5, 0], [120, 100], ["invalid", 18]],
+    previewSnapshotWidthPx: [[32, 64], [96, 96], [109, 112], [224, 192], ["invalid", 96]],
     userArrowCornerRadiusPercent: [[0, 0], [25, 25], [100, 100], [-1, 0], [120, 100], ["invalid", 25]],
     userArrowDashLengthPercent: [[1, 1], [50, 50], [120, 100], [0, 1], ["invalid", 5]],
     userArrowDashGapPercent: [[0, 0], [30, 30], [120, 100], [-1, 0], ["invalid", 3]]
@@ -2259,6 +2261,8 @@ test("move preview board mix defaults to white at 20 percent and exposes both co
     assert.match(html, /<input[^>]*type="range"[^>]*data-setting="movePreviewMixPercent"/);
     assert.match(html, /<input[^>]*type="range"[^>]*data-setting="routeColorVariationPercent"/);
     assert.match(html, /<output data-value-for="routeColorVariationPercent"/);
+    assert.match(html, /<input[^>]*type="range" min="64" max="192" step="8" data-setting="previewSnapshotWidthPx"/);
+    assert.match(html, /<output data-value-for="previewSnapshotWidthPx"/);
     assert.match(html, /<input[^>]*type="color"[^>]*data-setting="movePreviewMixColor"/);
   }
 });
@@ -6338,6 +6342,67 @@ ${marker}`));
         }
       })()`);
       assert.deepEqual(result, { stableLanding: true, width: 400, height: 400, visible: "visible", stable: true, unlocked: true, x: 350, y: 0 });
+    });
+
+    await t.test("the final replay frame stays aligned with a right-anchored Chessground after rounding", async () => {
+      const measure = () => evaluate(`(async () => {
+        const { createBoard } = await import('/dist/maia-board.js');
+        const host = document.createElement('div');
+        host.className = 'lfs-maia-game-page is2d';
+        host.setAttribute('data-lfs-self-play', '');
+        host.innerHTML = '<div class="main-board"><div style="width:405px;height:405px"></div></div>'
+          + '<style>.main-board cg-container {display:block;position:absolute;top:0;right:0;width:100%;height:100%}'
+          + '.main-board cg-board {width:100%;height:100%}</style>';
+        document.body.prepend(host);
+        const wrap = host.firstChild.firstChild;
+        const api = createBoard(wrap);
+        const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+        const start = { orientation:'white', turn:'white', fen:'4k3/8/8/8/8/8/4P3/4K3', dests:[], instant:true };
+        const live = () => wrap.querySelector(':scope > cg-container > cg-board');
+        const bounds = board => {
+          const rect = board.getBoundingClientRect();
+          return [rect.left - wrap.getBoundingClientRect().left, rect.width];
+        };
+        try {
+          api.update(start);
+          await frame();
+          const before = bounds(live());
+          api.update({ ...start, flip:true, orientation:'black', turn:'black',
+            fen:'4k3/8/8/8/4P3/8/8/4K3', lastMove:['e2','e4'], replay:[start] }, undefined,
+            { ...LichessSettings.defaults, boardFlipDurationMs:180, boardFlipReplayPlyMs:450 });
+          const buffer = wrap.querySelector('[data-lfs-puzzle-buffer]');
+          const [move] = buffer.querySelector('piece.pawn').getAnimations();
+          move.pause();
+          move.currentTime = move.effect.getTiming().duration - 1;
+          await buffer.parentElement.getAnimations()[0].finished;
+          await frame();
+          const replay = bounds(buffer);
+          // At 100% only the offset changes. At 150% the width also becomes fractional.
+          wrap.style.width = wrap.style.height = '406.5px';
+          await frame();
+          await frame();
+          const resized = bounds(buffer);
+          const done = new Promise(resolve => wrap.addEventListener('lfs-self-play-flip-end', resolve, { once:true }));
+          move.finish();
+          await done;
+          return { before, replay, resized, landed:bounds(live()) };
+        } finally {
+          api.destroy();
+          host.remove();
+        }
+      })()`);
+      assert.deepEqual(await measure(), { before:[5, 400], replay:[5, 400], resized:[6.5, 400], landed:[6.5, 400] });
+      const scale = deviceScaleFactor => send("Emulation.setDeviceMetricsOverride", {
+        width: 512, height: 512, deviceScaleFactor, mobile: false
+      });
+      try {
+        await scale(1.5);
+        const { resized, landed } = await measure();
+        assert.ok(!Number.isInteger(landed[1]));
+        assert.deepEqual(resized, landed);
+      } finally {
+        await scale(1);
+      }
     });
 
     await t.test("same-side flips measure a flat live face and match device-pixel rounding at handoff", async () => {

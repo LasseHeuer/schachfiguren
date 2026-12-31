@@ -2450,11 +2450,14 @@ function replaySchedule(settings, count, distances) {
 
 // board-replay.mjs
 function matchBoardLayer(layer, container) {
-  const sync = () => {
-    const { width, height } = getComputedStyle(container);
+  const sync = (entries) => {
+    const { width, height, left, right, top } = getComputedStyle(container);
     if (parseFloat(width) && parseFloat(height)) {
-      layer.style.width = width;
-      layer.style.height = height;
+      const box = entries?.[0].borderBoxSize[0];
+      layer.style.width = box ? box.inlineSize + "px" : width;
+      layer.style.height = box ? box.blockSize + "px" : height;
+      layer.style.left = right === "0px" ? "auto" : left;
+      layer.style.top = top === "auto" ? "0px" : top;
     }
   };
   sync();

@@ -31,6 +31,7 @@
 
   let settings = null;
   const observedBoards = new Map();
+  const snapshotPositions = new WeakMap();
   let documentObserver = null;
   let themeObserver = null;
   const threatImageCache = new Map();
@@ -850,8 +851,24 @@
     return preview;
   }
 
+  // Snapshots rotate as a whole in CSS and have no interactive mouse lens.
+  function renderSnapshot(diagram, position) {
+    if (settings?.enabled && settings.threatColoringEnabled && !settings.threatMouseEnabled) {
+      renderPosition(diagram, position, false);
+    } else {
+      clearThreatBackground(diagram);
+    }
+  }
+
   function render() {
     renderFrame = 0;
+    if (renderAllBoards) {
+      const panel = document.querySelector("#lfs-preview-snapshots");
+      for (const diagram of panel?.querySelectorAll(".lfs-snapshot-board") ?? []) {
+        const position = snapshotPositions.get(diagram);
+        if (position) renderSnapshot(diagram, position);
+      }
+    }
     if (boardListDirty || renderAllBoards) {
       observeBoards([...document.querySelectorAll(boardSelector)]);
       boardListDirty = false;
@@ -1067,6 +1084,10 @@
 
   globalThis.LichessThreatCoding = {
     update,
+    prepareSnapshot(diagram, position) {
+      snapshotPositions.set(diagram, position);
+      renderSnapshot(diagram, position);
+    },
     prepareCandidatePreview(board) {
       if (!settings?.enabled || !settings.threatColoringEnabled || !board?.closest(".is2d")) return;
       const parsed = readBoard(board);
