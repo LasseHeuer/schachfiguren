@@ -233,6 +233,7 @@ window.addEventListener("message", event => {
     else if (action === "resign" && selfPlay) void saveSelfPlayMove(null, true);
     else if (action === "resign") finishGame("loss", "Du hast aufgegeben", "resign");
     else if (action === "promotion" || action === "move") choosePendingMove(action, index);
+    else if (action === "step" && selfPlay) stepSelfPlayMove(event.data.gameId, event.data.delta);
     else if (action === "view" && Number.isInteger(index) && index >= 0 && index <= game.moves.length) {
       viewMove(index);
       return;
@@ -285,12 +286,22 @@ window.addEventListener("message", event => {
 
 // The last click can leave keyboard focus inside the extension frame.
 window.addEventListener("keydown", event => {
-  if (!game || !document.documentElement.classList.contains("maia-native-board") || event.isComposing ||
+  if (!game || event.isComposing ||
       event.target?.isContentEditable || event.target?.closest?.(
         'textarea, [role=textbox], input:not([type=button],[type=submit],[type=checkbox],[type=radio],[type=range])')) return;
   const { key, code, location, repeat, ctrlKey, metaKey, altKey, shiftKey } = event;
-  const snapshot = /^[s0-9]$/i.test(key) && !ctrlKey && !metaKey && !altKey && !shiftKey && !event.target?.closest?.("select");
-  if (key !== "AltGraph" && code !== "AltRight" && !(key === "Alt" && location === 2) && key.toLowerCase() !== "p" && !snapshot) return;
+  const plain = !ctrlKey && !metaKey && !altKey && !shiftKey && !event.target?.closest?.("select");
+  const step = plain && (key === "ArrowLeft" || key === "ArrowRight") && !event.target?.closest?.("input");
+  if (!document.documentElement.classList.contains("maia-native-board")) {
+    if (step && selfPlay) {
+      event.preventDefault();
+      stepSelfPlayMove(game.tree.id, key === "ArrowLeft" ? -1 : 1);
+    }
+    return;
+  }
+  if (step) event.preventDefault();
+  else if (key !== "AltGraph" && code !== "AltRight" && !(key === "Alt" && location === 2) && key.toLowerCase() !== "p"
+    && !(plain && /^[s0-9]$/i.test(key))) return;
   window.parent.postMessage({ type: "lfs-maia-preview-shortcut", key, code, location, repeat,
     ctrlKey, metaKey, altKey, shiftKey }, "https://lichess.org");
 }, true);
@@ -299,6 +310,7 @@ function publishTable() {
   if (!game || !document.documentElement.classList.contains("maia-native-board")) return;
   const choices = type => game.pendingChoice?.type === type ? game.pendingChoice.labels : [];
   window.parent.postMessage({ type: "lfs-maia-table", status: game.analysis ? "Lokale Analyse" : ui.gameStatus.textContent,
+    gameId: selfPlay ? game.tree.id : undefined,
     moves: game.moves.map(move => move.san), resign: selfPlay ? !savingSelfPlay && canRemoveSelfPlayPosition() : !ui.resign.hidden, pgn: game.pgn,
     ply: game.view ?? game.moves.length, color: game.playerColor, endReason: game.endReason, names: game.names,
     analysis: !!game.analysis, undo: !selfPlay && !game.ended && game.moves.length > 0,
@@ -473,7 +485,7 @@ function deploymentReserve(position, playableTurn = false) {
 
 function selectReserveRole(role) {
   if (savingSelfPlay || game.pendingChoice || !canRemoveSelfPlayPosition() ||
-      !DEPLOYMENT_ROLES.includes(role) || game.position.dropTargets(role).isEmpty()) return;
+      !DEPLOYMENT_ROLES.includes(role) || selfPlaySnapshot().position.dropTargets(role).isEmpty()) return;
   game.dropRole = game.dropRole === role && role !== "king" ? null : role;
   game.selectedFrom = null;
   renderBoard();
@@ -487,7 +499,8 @@ function renderBoard({ flip = false, entering = false, committedMove, finishedTr
   const snapshot = game.history[game.view];
   const source = game.analysis ?? snapshot?.position ?? game.position;
   resetResignConfirmation();
-  const orientation = selfPlay ? source.turn : game.playerColor;
+  // Keep the live game's perspective while stepping through its history.
+  const orientation = selfPlay ? game.position.turn : game.playerColor;
   const position = committedMove ? source.clone() : source;
   if (committedMove) position.play(committedMove);
   const lastMove = committedMove
@@ -529,7 +542,7 @@ function renderBoard({ flip = false, entering = false, committedMove, finishedTr
   reserveElement.hidden = !reserve;
   reserveElement.replaceChildren();
   if (reserve) {
-    for (const { role, label, count, enabled, selected } of reserve[orientation]) {
+    for (const { role, label, count, enabled, selected } of reserve[selfPlay ? position.turn : orientation]) {
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = label + " × " + count;
@@ -764,6 +777,14 @@ function renderSelfPlaySetting(input) {
   input.setAttribute("aria-valuetext", text);
 }
 
+// Resolve repeats on the current line without waiting for a table update.
+// Ignore keys sent while the parent was still showing the previous game.
+function stepSelfPlayMove(gameId, delta) {
+  if (gameId !== game.tree.id || (delta !== -1 && delta !== 1)) return;
+  const next = (game.view ?? game.moves.length) + delta;
+  if (next >= 0 && next <= game.moves.length) viewMove(next);
+}
+
 function viewMove(index) {
   if (savingSelfPlay || (selfPlay && !freezeGameClock())) return;
   game.view = index === game.moves.length ? null : index;
@@ -796,8 +817,9 @@ function displayGameClock() {
   if (key === lastClockDisplay) return;
   lastClockDisplay = key;
   const times = turn ? { ...clock, [turn]: remaining } : null;
-  const top = turn === "white" ? "black" : "white";
-  const players = times && [top, turn].map(color => ({
+  const bottom = game?.position.turn;
+  const top = bottom === "white" ? "black" : "white";
+  const players = times && [top, bottom].map(color => ({
     color, text: clockText(times[color]), remainingMs: times[color],
     maximumMs: Math.max(clock.initialMs, clock[color]), running: running && turn === color
   }));

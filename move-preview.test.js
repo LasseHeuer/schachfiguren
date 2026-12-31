@@ -525,7 +525,8 @@ test("right-click move preview stays visual and restores the live board", {
         const root = document.documentElement;
         const css = document.createElement("style");
         css.id = "snapshot-test-style";
-        css.textContent = 'html, body { height:720px; } cg-board::before { content:""; position:absolute; inset:0; }' +
+        css.textContent = 'html, body { height:720px; background:#111; } .main-board { margin: .5px 0 0 .5px; }' +
+          'cg-board::before { content:""; position:absolute; inset:0; }' +
           'html { --lfs-board-outer-clip:inset(0 round 5%); --lfs-board-outer-radius:5%; --lfs-board-corner-shape:round;' +
           '--lfs-board-bevel-mask:radial-gradient(black 70%, transparent 71%);' +
           '--lfs-white-piece-color:#f08020; --lfs-black-piece-color:#2040c0; }';
@@ -537,8 +538,8 @@ test("right-click move preview stays visual and restores the live board", {
       const appearance = selector => evaluate(`(() => {
         const button = document.querySelector('#lfs-preview-snapshots ${selector}');
         const diagram = button.querySelector('.lfs-snapshot-board');
-        const edge = getComputedStyle(diagram, '::after');
-        return [edge.borderWidth, edge.borderColor, edge.borderRadius, edge.backgroundColor,
+        const edge = getComputedStyle(button, '::after');
+        return [edge.borderWidth, edge.borderColor, edge.borderRadius, getComputedStyle(diagram, '::after').backgroundColor,
           getComputedStyle(button).backgroundColor, getComputedStyle(button).filter];
       })()`);
       const sameFields = () => evaluate(`(() => {
@@ -562,8 +563,26 @@ test("right-click move preview stays visual and restores the live board", {
           [["", 96, "S"], ["", 96, "1"], ["", 96, null]]);
         assert.equal(await evaluate("document.querySelector('#lfs-preview-snapshots :is([data-base], [data-slot])[title]')"), null);
         const resting = await appearance("[data-slot]");
-        assert.equal(resting[0], "0px");
+        assert.deepEqual(resting.slice(0, 2), ["1px", "rgba(255, 255, 255, 0.65)"]);
         assert.equal(resting[5], "none");
+        // Check the painted stroke. At half-pixel offsets a clipped border
+        // can lose two edges despite reporting the correct computed width.
+        const bounds = await evaluate("document.querySelector('#lfs-preview-snapshots [data-slot]').getBoundingClientRect().toJSON()");
+        assert.deepEqual([bounds.x % 1, bounds.y % 1], [.5, .5]);
+        const { data } = await send("Page.captureScreenshot", { format: "png", clip: {
+          x: Math.floor(bounds.x) - 2, y: Math.floor(bounds.y) - 2, width: 101, height: 101, scale: 1
+        } });
+        const edges = await evaluate(`(async () => {
+          const image = new Image();
+          image.src = "data:image/png;base64,${data}";
+          await image.decode();
+          const ctx = document.createElement('canvas').getContext('2d');
+          ctx.drawImage(image, 0, 0);
+          const white = (x, y, dx, dy) => Math.max(...Array.from({ length: 5 }, (_, i) =>
+            Math.min(...ctx.getImageData(x + dx * i, y + dy * i, 1, 1).data)));
+          return [white(0,50,1,0), white(50,0,0,1), white(96,50,1,0), white(50,96,0,1)];
+        })()`);
+        assert.ok(Math.min(...edges) > 170 && Math.max(...edges) - Math.min(...edges) < 25, edges.join(", "));
         await mouse("mouseMoved", 150, 580, "none", 0);
         await settle();
         const hovered = await appearance("[data-slot]");
@@ -572,7 +591,7 @@ test("right-click move preview stays visual and restores the live board", {
         assert.deepEqual(await sameFields(), [true, "inset(0px round 5%)", true, true, true]);
         await mouse("mouseMoved", 45, 580, "none", 0);
         await settle();
-        assert.equal((await appearance("[data-slot]"))[0], "0px");
+        assert.deepEqual(await appearance("[data-slot]"), resting);
         assert.deepEqual((await appearance("[data-base]")).slice(0, 2), ["1px", "rgb(240, 128, 32)"]);
         assert.deepEqual(await sameFields(), [true, "inset(0px round 5%)", true, true, true]);
         await evaluate("LichessThreatCoding.update({ ...previewSettings, threatColoringEnabled: false })");
@@ -583,6 +602,16 @@ test("right-click move preview stays visual and restores the live board", {
         await evaluate("LichessThreatCoding.update({ ...previewSettings, monochromeBoard: true })");
         await settle();
         assert.deepEqual(await sameFields(), [true, "inset(0px round 5%)", true, true, true]);
+        for (const type of ["mousePressed", "mouseReleased"]) {
+          await send("Input.dispatchMouseEvent", { type, x: 45, y: 580, button: "left", clickCount: 1 });
+        }
+        await mouse("mouseMoved", 288, 288, "none", 0);
+        for (const type of ["keyDown", "keyUp"]) {
+          await send("Input.dispatchKeyEvent", { type, key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 });
+        }
+        await settle();
+        assert.equal((await appearance("[data-base]"))[0], "0px", "mouse focus must not leave a second outline");
+        assert.deepEqual((await appearance("[data-slot]")).slice(0, 2), resting.slice(0, 2));
       } finally {
         await evaluate(`LichessMovePreview.restore();
           document.getElementById("snapshot-test-style").remove();
@@ -590,6 +619,121 @@ test("right-click move preview stays visual and restores the live board", {
             document.documentElement.removeAttribute("data-lfs-" + name);
           }
           LichessThreatCoding.update(previewSettings);`);
+        await viewport(512);
+        await settle();
+      }
+    });
+
+    await t.test("snapshot branches grow in rows and arrow steps track the nearest saved ancestor", async () => {
+      const viewport = width => send("Emulation.setDeviceMetricsOverride", { width, height: 512, deviceScaleFactor: 1, mobile: false });
+      const key = name => evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", {
+        key: "${name}", bubbles: true, cancelable: true
+      }))`);
+      const origin = () => evaluate(`[...document.querySelectorAll('#lfs-preview-snapshots [aria-current=true]')]
+        .map(tile => tile.dataset.slot ?? "s").join(",")`);
+      const position = () => evaluate("document.querySelector('#lfs-move-preview').dataset.position");
+      await viewport(1000);
+      await evaluate("document.documentElement.style.width = document.body.style.width = '1000px'");
+      try {
+        assert.equal(await key("ArrowLeft"), true);
+        await drag("e2", "e4");
+        await key("1");
+        await drag("e7", "e5");
+        assert.equal(await origin(), "1");
+        await key("2");
+        const e5 = await position();
+        await drag("g1", "f3");
+        await key("3");
+        await key("1");
+        await drag("c7", "c5");
+        await key("4");
+        await key("s");
+        await drag("d2", "d4");
+        assert.equal(await origin(), "s");
+        await key("5");
+        await key("2");
+        await drag("f1", "c4");
+        await evaluate("document.querySelector('.lfs-snapshot-add').click()");
+        await drag("b8", "c6");
+        const tip = await position();
+        assert.equal(await origin(), "6");
+        assert.deepEqual(await evaluate(`(() => {
+          const slots = [...document.querySelectorAll('#lfs-preview-snapshots [data-slot]')];
+          return slots.map(tile => [tile.dataset.parent ?? null,
+            tile.offsetLeft - slots[0].offsetLeft, tile.offsetTop - slots[0].offsetTop]);
+        })()`), [[null, 0, 0], ["1", 112, 0], ["2", 224, 0], ["1", 112, 204], [null, 0, 306], ["2", 224, 102]]);
+        for (const id of ["6", "2", "1", "s", "s"]) {
+          assert.equal(await key("ArrowLeft"), false);
+          assert.equal(await origin(), id);
+          if (id === "2") assert.equal(await position(), e5);
+        }
+        for (const id of ["1", "2", "6", "6", "6"]) {
+          assert.equal(await key("ArrowRight"), false);
+          assert.equal(await origin(), id);
+        }
+        assert.equal(await position(), tip);
+        await key("ArrowLeft");
+        await key("ArrowLeft");
+        await drag("d2", "d4");
+        await key("7");
+        assert.equal(await evaluate("document.querySelector('[data-slot=\"7\"]').dataset.parent"), "2");
+        await key("Escape");
+        assert.equal(await key("ArrowRight"), true);
+      } finally {
+        await evaluate("LichessMovePreview.restore(); document.documentElement.style.width = document.body.style.width = ''");
+        await viewport(512);
+        await settle();
+      }
+    });
+
+    await t.test("snapshot hover survives gaps between tiles, branches and the base", async () => {
+      const viewport = width => send("Emulation.setDeviceMetricsOverride", { width, height: 512, deviceScaleFactor: 1, mobile: false });
+      const key = name => evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "${name}" }))`);
+      const position = () => evaluate("document.querySelector('#lfs-move-preview').dataset.position");
+      await viewport(900);
+      await evaluate("document.documentElement.style.width = document.body.style.width = '900px'");
+      try {
+        await drag("e2", "e4");
+        const e4 = await position();
+        await key("1");
+        await drag("e7", "e5");
+        const e5 = await position();
+        await key("2");
+        await key("1");
+        await drag("c7", "c5");
+        const c5 = await position();
+        await key("3");
+        await drag("g1", "f3");
+        const current = await position();
+        const [x, y] = await evaluate(`(() => {
+          const overlay = document.querySelector('#lfs-move-preview');
+          window.hoverPositions = [];
+          new MutationObserver(() => hoverPositions.push(overlay.dataset.position))
+            .observe(overlay, { attributes: true, attributeFilter: ["data-position"] });
+          const rect = document.querySelector('#lfs-preview-snapshots [data-slot="1"]').getBoundingClientRect();
+          return [rect.left, rect.top];
+        })()`);
+        const move = async (dx, dy) => {
+          await mouse("mouseMoved", x + dx, y + dy, "none", 0);
+          await settle();
+          return position();
+        };
+        assert.equal(await move(48, 48), e4);
+        assert.equal(await move(104, 48), e4, "horizontal gap");
+        assert.equal(await evaluate(`getComputedStyle(document.querySelector('[data-slot="1"]'), '::after').borderWidth`), "1px");
+        assert.equal(await move(160, 48), e5);
+        assert.equal(await move(160, 99), e5, "vertical gap");
+        assert.equal(await move(160, 150), c5);
+        assert.equal(await move(48, 150), c5, "empty branch cell");
+        assert.equal(await move(48, 48), e4);
+        assert.equal(await move(48, -3), e4, "gap before the base");
+        const base = await move(48, -54);
+        assert.match(base, /8\/PPPPPPPP\/RNBQKBNR w$/);
+        assert.equal(await move(48, -3), base);
+        assert.deepEqual(await evaluate("hoverPositions"), [e4, e5, c5, e4, base]);
+        assert.equal(await move(-16, -3), current, "leaving the panel restores the working variation");
+      } finally {
+        await evaluate("LichessMovePreview.restore(); delete window.hoverPositions; document.documentElement.style.width = document.body.style.width = ''");
         await viewport(512);
         await settle();
       }

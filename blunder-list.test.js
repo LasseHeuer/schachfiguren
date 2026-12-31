@@ -764,6 +764,31 @@ test("Maia game uses arrow keys to navigate through moves regardless of move-lis
   assert.equal(context.maiaNavigation.index, 6);
 });
 
+test("Self Play arrows stay on the displayed game and frame keys prefer the move preview", () => {
+  const { api, context } = loadList("puzzle-playlist.js", `
+    handleMaiaGameNavigation,
+    setup() {
+      localGameMode = "self-play";
+      maiaPage = {};
+      maiaTableState = { gameId: 7, ply: 3, moveCount: 6 };
+      maiaFrame = { contentWindow: { postMessage: message => globalThis.actions.push(message) } };
+    },
+    frameKey(key) {
+      handleMaiaMessage({ source: maiaFrame.contentWindow, origin: extensionOrigin(),
+        data: { type: "lfs-maia-preview-shortcut", key } });
+    }
+  `);
+  const actions = context.actions = [];
+  api.setup();
+  api.handleMaiaGameNavigation({ key: "ArrowLeft", preventDefault() {}, stopPropagation() {} });
+  api.frameKey("ArrowRight");
+  assert.deepEqual(actions.map(({ action, gameId, delta }) => [action, gameId, delta]),
+    [["step", 7, -1], ["step", 7, 1]]);
+  context.LichessMovePreview = { handlePreviewShortcut: event => event.key === "ArrowLeft" };
+  api.frameKey("ArrowLeft");
+  assert.equal(actions.length, 2);
+});
+
 test("playlist click opens the list when all saved cards are scheduled for later", () => {
   const { api, assigned, context } = loadList("puzzle-playlist.js", `
     ensureHomeClickHandler,

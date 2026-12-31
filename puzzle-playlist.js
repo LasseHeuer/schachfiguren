@@ -976,14 +976,24 @@
     }, chrome.runtime.getURL("").replace(/\/$/, ""));
   }
 
+  function stepMaiaMove(key) {
+    if (!maiaPage || !maiaTableState || maiaTaskActive || !["ArrowLeft", "ArrowRight"].includes(key)) return false;
+    const delta = key === "ArrowLeft" ? -1 : 1;
+    const { gameId, ply, moveCount } = maiaTableState;
+    const action = localGameMode === "self-play"
+      ? { action: "step", gameId, delta }
+      : { action: "view", index: Math.max(0, Math.min(moveCount, ply + delta)) };
+    maiaFrame.contentWindow.postMessage({ type: "lfs-maia-table-action", ...action }, extensionOrigin());
+    return true;
+  }
+
   function handleMaiaGameNavigation(event) {
-    if (!maiaPage || !maiaTableState || !["ArrowLeft", "ArrowRight"].includes(event.key)
-      || event.altKey || event.ctrlKey || event.metaKey
-      || event.target?.closest?.("input, select, textarea, [contenteditable='true']")) return;
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+      || event.target?.isContentEditable || event.target?.closest?.("input, select, textarea, [role=textbox], [contenteditable='true']")) return;
+    if (!stepMaiaMove(event.key)) return;
     event.preventDefault();
     event.stopPropagation();
-    maiaFrame.contentWindow.postMessage({ type: "lfs-maia-table-action", action: "view",
-      index: Math.max(0, Math.min(maiaTableState.moveCount, maiaTableState.ply + (event.key === "ArrowLeft" ? -1 : 1))) }, extensionOrigin());
+    event.stopImmediatePropagation?.();
   }
 
   function renderMaiaBoardDetails(state) {
@@ -1029,7 +1039,7 @@
       document.body.append(notice);
       setTimeout(() => notice.remove(), 3500);
     } else if (event.data?.type === "lfs-maia-preview-shortcut" && !maiaTaskActive) {
-      globalThis.LichessMovePreview?.handlePreviewShortcut(event.data);
+      if (!globalThis.LichessMovePreview?.handlePreviewShortcut(event.data)) stepMaiaMove(event.data.key);
     } else if (event.data?.type === "lfs-maia-board-state") {
       // Reveal and populate the board in one task. Never paint the previous
       // position between dismissing the variant picker and starting rotation.
@@ -1060,7 +1070,7 @@
     else if (event.data?.type === "lfs-maia-table" && maiaTable) {
       const { status, moves, resign, choices, ply, pgn, undo, variations, canRemovePosition, sessionTimer } = event.data;
       setMaiaSessionTimer(sessionTimer);
-      maiaTableState = { ply, moveCount: moves.length };
+      maiaTableState = { ply, moveCount: moves.length, gameId: event.data.gameId };
       const button = (label, action, index) => {
         const element = document.createElement("button");
         element.type = "button";

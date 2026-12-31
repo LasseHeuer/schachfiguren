@@ -1207,7 +1207,14 @@
   function stepBy(session, delta) {
     if (active !== session) return;
     const nextIndex = Math.max(0, Math.min(session.moves.length, session.index + delta));
-    if (nextIndex === session.index) return;
+    if (nextIndex === session.index && !session.hoverSnapshot && !pending?.waiting) return;
+    if (pending?.waiting) {
+      clearDragVisual(pending);
+      pending = null;
+      session.dragPreview = null;
+      session.dragPreviewKey = null;
+    }
+    setSnapshotHover(session, null);
     session.index = nextIndex;
     render(session);
   }
@@ -1221,10 +1228,48 @@
     };
   }
 
+  function setSnapshotHover(session, snapshot) {
+    session.hoverSnapshot?.tile.removeAttribute("data-previewing");
+    session.hoverSnapshot = snapshot;
+    snapshot?.tile.setAttribute("data-previewing", "");
+  }
+
   function clearSnapshotHover(session) {
     if (!session?.hoverSnapshot || active !== session) return;
-    session.hoverSnapshot = null;
+    setSnapshotHover(session, null);
     render(session);
+  }
+
+  // A state object belongs to one exact ply of one variation. A transposition
+  // on a different line must not connect the two branches.
+  function snapshotAncestor(session, index) {
+    for (let i = index; i > 0; i--) {
+      const saved = session.snapshotByState.get(session.states[i]);
+      if (saved) return saved;
+    }
+    return session.snapshotBase;
+  }
+
+  function layoutSnapshotTree(root) {
+    // The first continuation shares its parent's row. Each sibling starts
+    // below the entire previous subtree, leaving room for nested forks.
+    let row = 1;
+    function place(parent, column) {
+      let previousRow;
+      for (const child of parent.children) {
+        const tile = child.tile;
+        tile.style.gridColumn = column;
+        tile.style.gridRow = row;
+        if (column > 1 && previousRow) {
+          tile.style.setProperty("--lfs-fork-rows", row - previousRow);
+          tile.classList.add("lfs-snapshot-fork");
+        }
+        previousRow = row;
+        if (child.children.length) place(child, column + 1);
+        else row++;
+      }
+    }
+    place(root, 1);
   }
 
   function useSnapshot(session, key) {
@@ -1235,17 +1280,21 @@
     const snapshot = session.snapshots.get(key);
     if (key !== "s" && !snapshot) {
       if (!session.index || pendingPromotion || (pending && !pending.waiting)) return;
-      const line = copyPreviewLine(session);
+      const parent = snapshotAncestor(session, session.index - 1);
+      const line = { ...copyPreviewLine(session), children: [] };
       session.snapshots.set(key, line);
-      const tile = createSnapshotTile(session, key, line);
-      tile.ariaCurrent = "true";
-      session.snapshotList.append(tile);
-      revealSnapshotTile(tile);
+      session.snapshotByState.set(line.states[line.index], line);
+      line.tile = createSnapshotTile(session, key, line);
+      if (parent !== session.snapshotBase) line.tile.dataset.parent = parent.tile.dataset.slot;
+      parent.children.push(line);
+      session.snapshotList.append(line.tile);
+      layoutSnapshotTree(session.snapshotBase);
+      syncSnapshotPanel(session);
       return;
     }
 
     // Drop a selection or an unfinished move before changing the underlying line.
-    session.hoverSnapshot = null;
+    setSnapshotHover(session, null);
     clearDragVisual(pending);
     pending = null;
     clearPromotionChoice(pendingPromotion);
@@ -1254,6 +1303,7 @@
     session.dragPreviewKey = null;
     session.wheelDelta = 0;
     const index = snapshot?.index ?? 0;
+    if (snapshot) session.snapshotByState.set(snapshot.states[index], snapshot);
     if (snapshot && session.states[index] !== snapshot.states[index]) {
       Object.assign(session, copyPreviewLine(snapshot));
     } else {
@@ -1268,24 +1318,26 @@
     alignPreviewLayer(panel, session.bounds);
     const width = settings.previewSnapshotWidthPx;
     const gap = 32;
-    const scrollbar = 12;
-    // The scrollbar is to the right of the diagrams, inside the gap on the left.
-    const side = rect.left >= width + gap ? "left" : innerWidth - rect.right >= width + gap + scrollbar ? "right"
+    const side = rect.left >= width + gap ? "left" : innerWidth - rect.right >= width + gap ? "right"
       : rect.top > innerHeight - rect.bottom ? "above" : "below";
+    const availableWidth = side === "left" ? rect.left - gap : innerWidth - rect.right - gap;
+    const availableHeight = (side === "above" ? rect.top : innerHeight - rect.bottom) - gap;
     if (panel.dataset.side !== side) panel.dataset.side = side;
     panel.style.setProperty("--lfs-snapshot-width", width + "px");
     panel.style.setProperty("--lfs-snapshot-gap", gap + "px");
-    panel.style.setProperty("--lfs-snapshot-scrollbar", scrollbar + "px");
-    const selected = session.snapshotList.querySelector('[aria-current="true"]');
-    if (selected) revealSnapshotTile(selected);
+    panel.style.setProperty("--lfs-snapshot-room", Math.floor(availableWidth) + "px");
+    panel.style.setProperty("--lfs-snapshot-height", Math.max(width + 12, Math.floor(availableHeight)) + "px");
+    if (session.snapshotOrigin?.tile.dataset.slot) revealSnapshotTile(session.snapshotOrigin.tile);
   }
 
   // Only scroll the snapshot list, leaving the page and board in place.
   function revealSnapshotTile(tile) {
     const list = tile.parentElement;
-    const { offsetTop, offsetLeft, offsetWidth, offsetHeight } = tile;
+    const { offsetTop, offsetWidth, offsetHeight } = tile;
+    // On the left of the board the RTL grid puts the scrollbar on the left.
+    const left = tile.offsetLeft - list.clientLeft;
     list.scrollTop = Math.min(offsetTop, Math.max(list.scrollTop, offsetTop + offsetHeight - list.clientHeight));
-    list.scrollLeft = Math.min(offsetLeft, Math.max(list.scrollLeft, offsetLeft + offsetWidth - list.clientWidth));
+    list.scrollLeft = Math.min(left, Math.max(list.scrollLeft, left + offsetWidth - list.clientWidth));
   }
 
   // The thumbnail uses the current piece set, but isn't a Chessground surface.
@@ -1319,13 +1371,18 @@
     if (key.length === 1) button.setAttribute("aria-keyshortcuts", key.toUpperCase());
     button.setAttribute("aria-label", key === "s" ? "Zur Ausgangsstellung der Vorschau" : "Snapshot wiederherstellen");
     button.append(snapshotDiagram(state));
-    button.addEventListener("click", () => useSnapshot(session, key));
+    button.addEventListener("click", event => {
+      // Otherwise the next arrow key revives :focus-visible on the last
+      // mouse selection, even after the working line has moved on.
+      if (event.detail) button.blur();
+      useSnapshot(session, key);
+    });
     button.addEventListener("pointerenter", event => {
       if (event.pointerType === "touch" || session !== active || session.rewinding || pending || pendingPromotion) return;
-      session.hoverSnapshot = snapshot;
+      if (session.hoverSnapshot === snapshot) return;
+      setSnapshotHover(session, snapshot);
       render(session);
     });
-    button.addEventListener("pointerleave", () => clearSnapshotHover(session));
     return button;
   }
 
@@ -1334,6 +1391,9 @@
     panel.id = "lfs-preview-snapshots";
     panel.setAttribute("role", "group");
     panel.setAttribute("aria-label", "Snapshots der Vorschau");
+    // Keep the last board and its highlight through gaps, including empty
+    // cells between branches. Only a new tile changes the preview.
+    panel.addEventListener("pointerleave", () => clearSnapshotHover(session));
     const list = document.createElement("div");
     list.className = "lfs-snapshot-list";
     const add = document.createElement("button");
@@ -1342,8 +1402,13 @@
     add.title = "Aktuelle Stellung als Snapshot speichern";
     add.setAttribute("aria-label", add.title);
     add.append(LichessIcons.create("plus", 18));
+    add.addEventListener("pointerenter", () => clearSnapshotHover(session));
     add.addEventListener("click", () => useSnapshot(session, "+"));
-    panel.append(createSnapshotTile(session, "s", copyPreviewLine(session, 0)), list, add);
+    const base = { ...copyPreviewLine(session, 0), children: [] };
+    base.tile = createSnapshotTile(session, "s", base);
+    panel.append(base.tile, list, add);
+    session.snapshotBase = base;
+    session.snapshotByState = new WeakMap();
     session.snapshotPanel = panel;
     session.snapshotList = list;
     alignSnapshotPanel(session, session.board.getBoundingClientRect());
@@ -1359,19 +1424,13 @@
     if (panel.style.getPropertyValue("--lfs-snapshot-width") !== settings.previewSnapshotWidthPx + "px") {
       alignSnapshotPanel(session, session.board.getBoundingClientRect());
     }
-    const current = session.states[session.index];
-    if (session.snapshotPosition === current) return;
-    session.snapshotPosition = current;
-    panel.firstElementChild.ariaCurrent = String(!session.index);
     panel.lastElementChild.disabled = !session.index;
-    let selected;
-    for (const button of session.snapshotList.children) {
-      const line = session.snapshots.get(button.dataset.slot);
-      const matches = line.states[line.index] === current;
-      if (button.ariaCurrent !== String(matches)) button.ariaCurrent = String(matches);
-      if (matches) selected = button;
-    }
-    if (selected) revealSnapshotTile(selected);
+    const origin = snapshotAncestor(session, session.index);
+    if (session.snapshotOrigin === origin) return;
+    if (session.snapshotOrigin) session.snapshotOrigin.tile.ariaCurrent = "false";
+    session.snapshotOrigin = origin;
+    origin.tile.ariaCurrent = "true";
+    if (origin !== session.snapshotBase) revealSnapshotTile(origin.tile);
   }
 
   function isPreviewEnabled() {
@@ -1456,7 +1515,7 @@
     if (analysisMode || !session.index || session.rewinding || pending || settings.disableAnimations ||
       document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return restore();
     const rewindToken = session.rewinding = { index: session.index };
-    session.hoverSnapshot = null;
+    setSnapshotHover(session, null);
     session.snapshotPanel.hidden = true;
     try {
       const { replaySchedule, rewindSettings } = await import(chrome.runtime.getURL("board-flip.mjs"));
@@ -1643,6 +1702,15 @@
       (event.key === "Alt" && event.location === 2);
     const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
     const key = event.key?.toLowerCase();
+    if (plain && active && (key === "arrowleft" || key === "arrowright") &&
+        !event.target?.closest?.("select, input[type=range], input[type=radio]")) {
+      // Consume both ends of the line too, so Self Play and Lichess stay put.
+      if (!active.rewinding && !active.provisional && !pendingPromotion && (!pending || pending.waiting)) {
+        active.wheelDelta = 0;
+        stepBy(active, key === "arrowleft" ? -1 : 1);
+      }
+      return true;
+    }
     if (plain && active?.snapshotPanel && !active.rewinding && /^[s0-9]$/.test(key) && !event.target?.closest?.("select")) {
       if (!event.repeat) useSnapshot(active, key);
       return true;

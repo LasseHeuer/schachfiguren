@@ -4115,14 +4115,17 @@ html:not([data-lfs-disabled]) body #lfs-preview-snapshots:not([hidden]) * {
   z-index: 2147483647;
   top: var(--lfs-preview-top, 0%);
   left: var(--lfs-preview-left, 0%);
-  translate: calc(0px - var(--lfs-snapshot-width) - var(--lfs-snapshot-gap)) 0;
+  translate: calc(-100% - var(--lfs-snapshot-gap)) 0;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
-  width: calc(var(--lfs-snapshot-width) + var(--lfs-snapshot-scrollbar));
+  --lfs-row-gap: 6px;
+  --lfs-branch-gap: 16px;
+  gap: var(--lfs-row-gap);
+  width: max-content;
+  max-width: var(--lfs-snapshot-room);
   max-height: var(--lfs-preview-height, 100%);
-  pointer-events: none;
+  pointer-events: auto;
   user-select: none;
 }
 
@@ -4131,20 +4134,44 @@ html:not([data-lfs-disabled]) body #lfs-preview-snapshots:not([hidden]) * {
   translate: none;
 }
 
+/* Keep the first column by the board and extend continuations outwards. */
+#lfs-preview-snapshots[data-side="left"] { align-items: flex-end; }
+#lfs-preview-snapshots[data-side="left"] .lfs-snapshot-list { direction: rtl; }
+
 #lfs-preview-snapshots .lfs-snapshot-list {
   position: relative;
-  display: flex;
-  flex-direction: inherit;
-  gap: inherit;
-  width: 100%;
+  display: grid;
+  grid-auto-rows: var(--lfs-snapshot-width);
+  grid-auto-columns: var(--lfs-snapshot-width);
+  gap: var(--lfs-row-gap) var(--lfs-branch-gap);
+  max-width: 100%;
+  min-width: 0;
   min-height: 0;
-  overflow: hidden auto;
+  overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--c-font, #eee) 40%, transparent) transparent;
   pointer-events: auto;
 }
 #lfs-preview-snapshots .lfs-snapshot-list:empty { display: none; }
+
+#lfs-preview-snapshots button:is([data-base], [data-slot]) { position: relative; }
+#lfs-preview-snapshots button[data-parent]::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  box-sizing: border-box;
+  inset-inline-end: 100%;
+  bottom: 50%;
+  width: var(--lfs-branch-gap);
+  border-bottom: 1px solid currentColor;
+  color: color-mix(in srgb, var(--c-font, #eee) 42%, transparent);
+}
+#lfs-preview-snapshots button.lfs-snapshot-fork::before {
+  width: calc(var(--lfs-branch-gap) / 2);
+  height: calc(var(--lfs-fork-rows) * (var(--lfs-snapshot-width) + var(--lfs-row-gap)));
+  border-inline-start: 1px solid currentColor;
+}
 
 #lfs-preview-snapshots button {
   display: flex;
@@ -4193,10 +4220,22 @@ html:not([data-lfs-disabled]) body #lfs-preview-snapshots:not([hidden]) * {
   z-index: 2147483647;
   background-color: var(--lfs-snapshot-tint);
 }
-#lfs-preview-snapshots button:is(:hover, :focus-visible) .lfs-snapshot-board::after {
+/* Keep the one-pixel stroke outside the diagram's clip path. Fractional
+   board positions otherwise cut off the right or bottom edge. */
+#lfs-preview-snapshots button[aria-current="true"]::after,
+#lfs-preview-snapshots button[data-previewing]::after,
+#lfs-preview-snapshots button:is([data-base], [data-slot]):focus-visible::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2147483647;
+  pointer-events: none;
   border: 1px solid var(--lfs-snapshot-turn);
 }
-html[data-lfs-board-bevel] #lfs-preview-snapshots .lfs-snapshot-board::after {
+#lfs-preview-snapshots button[aria-current="true"]:not([data-previewing])::after {
+  border-color: rgb(255 255 255 / 65%);
+}
+html[data-lfs-board-bevel] #lfs-preview-snapshots button::after {
   border-radius: var(--lfs-board-outer-radius) !important;
   corner-shape: var(--lfs-board-corner-shape);
 }
@@ -4224,9 +4263,7 @@ html[data-lfs-board-bevel] #lfs-preview-snapshots .lfs-snapshot-board::after {
   translate: 0 calc(-100% - var(--lfs-snapshot-gap));
 }
 #lfs-preview-snapshots:is([data-side="above"], [data-side="below"]) .lfs-snapshot-list {
-  width: auto;
-  min-width: 0;
-  overflow: auto hidden;
+  max-height: var(--lfs-snapshot-height);
 }
 #lfs-preview-snapshots:is([data-side="above"], [data-side="below"]) .lfs-snapshot-add {
   width: 32px;

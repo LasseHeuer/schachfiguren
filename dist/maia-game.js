@@ -2785,6 +2785,7 @@
       else if (action === "resign" && selfPlay) void saveSelfPlayMove(null, true);
       else if (action === "resign") finishGame("loss", "Du hast aufgegeben", "resign");
       else if (action === "promotion" || action === "move") choosePendingMove(action, index);
+      else if (action === "step" && selfPlay) stepSelfPlayMove(event.data.gameId, event.data.delta);
       else if (action === "view" && Number.isInteger(index) && index >= 0 && index <= game.moves.length) {
         viewMove(index);
         return;
@@ -2845,12 +2846,21 @@
     }
   });
   window.addEventListener("keydown", (event) => {
-    if (!game || !document.documentElement.classList.contains("maia-native-board") || event.isComposing || event.target?.isContentEditable || event.target?.closest?.(
+    if (!game || event.isComposing || event.target?.isContentEditable || event.target?.closest?.(
       "textarea, [role=textbox], input:not([type=button],[type=submit],[type=checkbox],[type=radio],[type=range])"
     )) return;
     const { key, code, location: location2, repeat, ctrlKey, metaKey, altKey, shiftKey } = event;
-    const snapshot = /^[s0-9]$/i.test(key) && !ctrlKey && !metaKey && !altKey && !shiftKey && !event.target?.closest?.("select");
-    if (key !== "AltGraph" && code !== "AltRight" && !(key === "Alt" && location2 === 2) && key.toLowerCase() !== "p" && !snapshot) return;
+    const plain = !ctrlKey && !metaKey && !altKey && !shiftKey && !event.target?.closest?.("select");
+    const step = plain && (key === "ArrowLeft" || key === "ArrowRight") && !event.target?.closest?.("input");
+    if (!document.documentElement.classList.contains("maia-native-board")) {
+      if (step && selfPlay) {
+        event.preventDefault();
+        stepSelfPlayMove(game.tree.id, key === "ArrowLeft" ? -1 : 1);
+      }
+      return;
+    }
+    if (step) event.preventDefault();
+    else if (key !== "AltGraph" && code !== "AltRight" && !(key === "Alt" && location2 === 2) && key.toLowerCase() !== "p" && !(plain && /^[s0-9]$/i.test(key))) return;
     window.parent.postMessage({
       type: "lfs-maia-preview-shortcut",
       key,
@@ -2869,6 +2879,7 @@
     window.parent.postMessage({
       type: "lfs-maia-table",
       status: game.analysis ? "Lokale Analyse" : ui.gameStatus.textContent,
+      gameId: selfPlay ? game.tree.id : void 0,
       moves: game.moves.map((move) => move.san),
       resign: selfPlay ? !savingSelfPlay && canRemoveSelfPlayPosition() : !ui.resign.hidden,
       pgn: game.pgn,
@@ -3033,7 +3044,7 @@
     }))]));
   }
   function selectReserveRole(role) {
-    if (savingSelfPlay || game.pendingChoice || !canRemoveSelfPlayPosition() || !DEPLOYMENT_ROLES.includes(role) || game.position.dropTargets(role).isEmpty()) return;
+    if (savingSelfPlay || game.pendingChoice || !canRemoveSelfPlayPosition() || !DEPLOYMENT_ROLES.includes(role) || selfPlaySnapshot().position.dropTargets(role).isEmpty()) return;
     game.dropRole = game.dropRole === role && role !== "king" ? null : role;
     game.selectedFrom = null;
     renderBoard();
@@ -3045,7 +3056,7 @@
     const snapshot = game.history[game.view];
     const source = game.analysis ?? snapshot?.position ?? game.position;
     resetResignConfirmation();
-    const orientation = selfPlay ? source.turn : game.playerColor;
+    const orientation = selfPlay ? game.position.turn : game.playerColor;
     const position = committedMove ? source.clone() : source;
     if (committedMove) position.play(committedMove);
     const lastMove = committedMove ? { from: committedMove.from, to: boardMoveDestination(source, committedMove, game.variant) } : game.analysis ? null : snapshot ? snapshot.lastMove : game.lastMove;
@@ -3098,7 +3109,7 @@
     reserveElement.hidden = !reserve;
     reserveElement.replaceChildren();
     if (reserve) {
-      for (const { role, label, count, enabled, selected } of reserve[orientation]) {
+      for (const { role, label, count, enabled, selected } of reserve[selfPlay ? position.turn : orientation]) {
         const button = document.createElement("button");
         button.type = "button";
         button.textContent = label + " \xD7 " + count;
@@ -3331,6 +3342,11 @@
     input.nextElementSibling.textContent = text;
     input.setAttribute("aria-valuetext", text);
   }
+  function stepSelfPlayMove(gameId, delta) {
+    if (gameId !== game.tree.id || delta !== -1 && delta !== 1) return;
+    const next = (game.view ?? game.moves.length) + delta;
+    if (next >= 0 && next <= game.moves.length) viewMove(next);
+  }
   function viewMove(index) {
     if (savingSelfPlay || selfPlay && !freezeGameClock()) return;
     game.view = index === game.moves.length ? null : index;
@@ -3364,8 +3380,9 @@
     if (key === lastClockDisplay) return;
     lastClockDisplay = key;
     const times = turn ? { ...clock, [turn]: remaining } : null;
-    const top = turn === "white" ? "black" : "white";
-    const players = times && [top, turn].map((color) => ({
+    const bottom = game?.position.turn;
+    const top = bottom === "white" ? "black" : "white";
+    const players = times && [top, bottom].map((color) => ({
       color,
       text: clockText(times[color]),
       remainingMs: times[color],
