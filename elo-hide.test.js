@@ -70,7 +70,7 @@ function loadModule({ containers = [], infosList = [], perfSpans = [], pluginEna
   vm.runInContext(readFileSync(join(__dirname, "elo-hide.js"), "utf8"), context);
   const api = context.LichessEloHide;
   api.update({ enabled: pluginEnabled, hideEloRatings: hideEnabled });
-  const fireMutation = () => { for (const callback of observerCallbacks) callback(); };
+  const fireMutation = records => { for (const callback of observerCallbacks) callback(records); };
   return { api, fireMutation };
 }
 
@@ -133,6 +133,20 @@ test("deaktivieren stellt alle werte wieder her und bei erneutem lichess-render 
   api.update({ enabled: true, hideEloRatings: true });
   fireMutation();
   assert.equal(freshText.textContent, "");
+});
+
+test("board effects skip rating scans while a player update in the same batch still hides Elo", () => {
+  const rating = textNode("1850");
+  const player = element("div", { className: "player", children: [rating] });
+  const { fireMutation } = loadModule({ containers: [player] });
+  rating.textContent = "1840";
+  const board = { nodeType: 1, closest: selector => selector.includes("cg-board") };
+  const pieceChange = { target: board, addedNodes: [] };
+  fireMutation([pieceChange]);
+  assert.equal(rating.textContent, "1840");
+  player.closest = selector => selector.includes(".player") ? player : null;
+  fireMutation([pieceChange, { target: rating, addedNodes: [] }]);
+  assert.equal(rating.textContent, "");
 });
 
 test("ausgeschaltete einstellung oder deaktivierte erweiterung entfernt nichts", () => {

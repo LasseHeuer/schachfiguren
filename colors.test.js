@@ -86,7 +86,7 @@ test("game analysis publishes only known mainline clock states", () => {
   const analysis = { asyncReady: true, chessground: {}, data: { game: { id: "abcdefgh" } },
     mainline: nodes, nodeList: nodes.slice(0, 3), node: nodes[2] };
   const window = { site: { analysis }, lichess: { events: { on(name, fn) { events[name] = fn; } } },
-    postMessage(value) { messages.push(value); }, addEventListener() {} };
+    postMessage(value) { messages.push(value); }, addEventListener(name, fn) { events[name] = fn; } };
   const context = vm.createContext({ window, location: { pathname: "/game/abcdefgh/white", origin: "https://lichess.org" },
     document: { addEventListener() {} }, MutationObserver: class { observe() { observing = true; } disconnect() {} },
     requestAnimationFrame(fn) { fn(); } });
@@ -94,6 +94,11 @@ test("game analysis publishes only known mainline clock states", () => {
   assert.equal(observing, true);
   const clocks = () => JSON.parse(JSON.stringify(messages.filter(message => message.channel === "lfs-analysis-clocks").at(-1).clocks));
   assert.deepEqual(clocks(), { white: 50, black: 75 });
+  const before = messages.length;
+  events.message({ source: window, origin: context.location.origin,
+    data: { channel: "lfs-move-preview-state-request", fenOnly: true } });
+  assert.deepEqual(messages.slice(before).map(value => value.channel), ["lfs-move-preview-fen"]);
+  assert.equal(messages.at(-1).fen, "two");
   analysis.nodeList = nodes.slice(0, 4); analysis.node = nodes[3]; events.ply();
   assert.deepEqual(clocks(), { white: 0, black: 75 });
   analysis.nodeList = [nodes[0], { ply: 1, clock: 1000 }]; events.ply();
@@ -1822,6 +1827,7 @@ test("candidate preview prepares analysis before switching boards and retains pi
     document, Element,
     settings: { enabled: true, disableAnimations: false, moveAnimationDuration: 200, moveAnimationCurve: [0, 0, 1, -90] },
     isAnalysisAutoDisabled: () => false,
+    pvMoveSelector: ":scope > :is(.pv-san, san[data-board])",
     pvPreview: null, pvPreviewBoard: null, pvPreviewSlider: slider, pvPreviewFen: box.dataset.fen,
     pvPreviewSourceIndex: -1, pvPreviewSourceSlider: null, pvPreviewSourceRow: null,
     pvPreviewSourceFen: null, pvPreviewSourceOrientation: null, pvPreviewStepDuration: undefined,
@@ -1850,23 +1856,26 @@ test("candidate board mount does not redraw the original analysis", () => {
   const source = readFileSync(join(__dirname, "selected-piece-wedge.js"), "utf8");
   const observer = source.match(/documentObserver = new MutationObserver\(mutations => \{([\s\S]*?)\n  \}\);/)?.[1];
   assert.ok(observer);
-  const original = { id: "original" };
-  const candidate = { id: "lfs-pv-preview" };
+  const board = id => ({ id, nodeType: 1, matches: () => true, querySelectorAll: () => [], closest: () => wrapper });
+  const original = board("original");
+  const candidate = board("lfs-pv-preview");
+  const wrapper = { querySelectorAll: () => [original, candidate] };
   const scheduled = [];
   let scans = 0;
   const context = vm.createContext({
-    containsBoard: node => Boolean(node.id),
+    Node: { ELEMENT_NODE: 1 }, boardSelector: "cg-board",
     scanBoards: () => scans++,
     observedBoards: new Map([[original, {}], [candidate, {}]]),
     scheduleRender: board => scheduled.push(board.id)
   });
-  const update = vm.runInContext(`mutations => {${observer}}`, context);
+  const helper = source.match(/  function getChangedBoards\(mutations\) \{[\s\S]*?\n  \}/)[0];
+  const update = vm.runInContext(`${helper}\nmutations => {${observer}}`, context);
   update([{ addedNodes: [candidate], removedNodes: [] }]);
   update([{ addedNodes: [], removedNodes: [candidate] }]);
   assert.equal(scans, 2);
   assert.deepEqual(scheduled, []);
   update([{ addedNodes: [original], removedNodes: [] }]);
-  assert.deepEqual(scheduled, ["original", "lfs-pv-preview"]);
+  assert.deepEqual(scheduled, ["original"], "an unrelated candidate needs no second render");
 });
 
 test("candidate slider follows the pointer across overlapping rows", () => {
@@ -3851,6 +3860,11 @@ test("hover state follows scrolling, window exit and re-entry without pointer mo
   context.testing.observedBoards.set(board, entry);
   const event = { clientX: 450, clientY: 450, target: board };
   listeners.pointermove(event);
+  const pointerFrame = nextFrameId;
+  listeners.pointermove(event);
+  assert.equal(nextFrameId, pointerFrame, "pointer events share one frame");
+  frames.get(pointerFrame)();
+  frames.delete(pointerFrame);
   assert.deepEqual({ ...entry.hoveredSquare }, { row: 4, col: 4 });
   entry.previewPointerMotion = { smooth: true };
   top = -100;
@@ -3868,6 +3882,7 @@ test("hover state follows scrolling, window exit and re-entry without pointer mo
   assert.equal(entry.hoveredSquare, null);
   assert.equal(entry.defenseHoverStartedKey, null);
   listeners.pointerover(event);
+  frames.get(nextFrameId)();
   assert.deepEqual({ ...entry.hoveredSquare }, { row: 5, col: 4 }, "re-entry must restore hover without pointermove");
   listeners.blur();
   assert.equal(entry.hoveredSquare, null);
@@ -3948,7 +3963,7 @@ test("board mount changes identify only boards in the changed DOM nodes", () => 
     const source = readFileSync(join(__dirname, file), "utf8");
     const helper = source.match(/  function getChangedBoards\(mutations\) \{[\s\S]*?\n  \}/)?.[0];
     assert.ok(helper, `${file} should collect affected boards directly`);
-    const context = vm.createContext({ Node: { ELEMENT_NODE: 1 }, boardSelector: ".test-board" });
+    const context = vm.createContext({ Node: { ELEMENT_NODE: 1 }, boardSelector: ".test-board", observedBoards: new Map() });
     vm.runInContext(`${helper}\nglobalThis.getChangedBoards = getChangedBoards;`, context);
 
     const directBoard = { id: "direct", nodeType: 1, matches: () => true, querySelectorAll: () => [] };

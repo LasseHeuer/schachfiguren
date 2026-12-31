@@ -19,3 +19,20 @@ Im Modus **Rechtsklick-Vorschau** schaltet **AltGr** die dauerhafte Vorschau ein
 Der Build kopiert die unveränderte WASM-Ausgabe von `fairy-stockfish-nnue.wasm@1.1.12` samt GPL-3.0-Lizenz und Autorenliste nach `dist/fairy-stockfish/`. [Fairy-Stockfish-WASM-Quellcode und Buildanleitung](https://github.com/fairy-stockfish/fairy-stockfish.wasm/tree/1.1.12)
 
 Gezielte Tests laufen mit `node --test deployment-chess.test.mjs self-play.test.mjs`.
+
+## Laufzeit der Zugvorschau prüfen
+
+`node scripts/preview-performance.cjs d940d5e` vergleicht den Stand vor der Optimierung mit dem Arbeitsverzeichnis. Ohne Git-Revision misst das Skript nur das Arbeitsverzeichnis. Es benötigt Chrome und das optionale Node-Modul `playwright-core`. Über `CHROME_PATH` und `PLAYWRIGHT_CORE` lassen sich eine vorhandene Browserdatei und ein vorhandener Modulordner angeben.
+
+Der lokale Test lädt die beim Seitenstart aktiven Skripte und Styles aus dem Manifest in eine gemeinsame Testseite mit simuliertem Erweiterungsspeicher. Er schaltet AltGr ein, wählt e2 aus und prüft die Vorschau auf e4. Er vergleicht kurze und lange Analyselisten, eine Liste ohne aktuelle Analysestellung und ein nachgebildetes Self-Play-Brett. Pro Fall folgen auf vier Aufwärmrunden 31 Messungen. `ROUNDS` ändert die Anzahl.
+
+Die Ausgabe nennt je Messgröße den Median und das 95. Perzentil in Millisekunden. `lock` bezeichnet AltGr und `select` die erste Figurenauswahl. `Sync` misst die direkte Ereignisverarbeitung. `Layout` schließt DOM-Beobachter und Layoutberechnung ein. `FrameTask` reicht bis zur anschließenden Browser-Aufgabe und nähert die Arbeit am ersten Bild an. Die tatsächliche Verzögerung von Tastatur und Bildschirm erfasst der Test nicht.
+
+Lokaler Vergleich mit `d940d5e` in Chrome unter Windows am 31.12.2026, jeweils vorher → nachher in ms (Median aus 31 Durchläufen).
+
+| Testseite | AltGr direkt | AltGr mit Layout | AltGr bis Folgeaufgabe | Figur direkt | Figur mit Layout | Figur bis Folgeaufgabe |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Analyse, 80 Einträge | 1,415 → 0,115 | 1,760 → 0,370 | 2,350 → 1,025 | 9,485 → 1,475 | 10,545 → 3,605 | 12,390 → 5,485 |
+| Analyse, 600 Einträge | 1,530 → 0,115 | 1,985 → 0,400 | 2,605 → 1,095 | 16,020 → 1,490 | 17,365 → 3,590 | 19,430 → 5,465 |
+| 600 Einträge ohne aktuelle Analysestellung | 1,545 → 0,140 | 2,025 → 0,455 | 2,630 → 1,230 | 16,055 → 2,555 | 17,350 → 4,845 | 19,290 → 6,620 |
+| Self Play | 1,850 → 0,105 | 2,200 → 0,375 | 2,800 → 0,940 | 10,355 → 1,425 | 11,555 → 3,985 | 13,510 → 5,775 |

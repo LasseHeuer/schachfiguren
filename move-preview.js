@@ -3,6 +3,7 @@
   const previewBoardId = "lfs-move-preview";
   const baseBoardSelector = ".round__app .main-board cg-board, .analyse__board cg-board, .bot-game__board cg-board, .puzzle__board cg-board, .study__board cg-board";
   const pieceTypes = { pawn: "P", knight: "N", bishop: "B", rook: "R", queen: "Q", king: "K" };
+  const pieceNames = Object.keys(pieceTypes);
   const typeNames = { P: "pawn", N: "knight", B: "bishop", R: "rook", Q: "queen", K: "king" };
   const svgNamespace = "http://www.w3.org/2000/svg";
   const boardLogic = globalThis.LichessMovePreviewBoard;
@@ -24,7 +25,7 @@
   let documentObserver = null;
   let resizeObserver = null;
   let pageDataText = null;
-  let pageDataFens = [];
+  const pageDataFens = new Map();
   let pageVariantKey = "standard";
   let mainFenInfo = null;
 
@@ -32,25 +33,43 @@
     return board?.closest(".cg-wrap") ?? null;
   }
 
-  function alignPreviewLayer(board, layer, boardRect = board.getBoundingClientRect()) {
-    const parent = layer.offsetParent;
-    if (!parent?.offsetWidth || !parent.offsetHeight || !parent.clientWidth || !parent.clientHeight) return;
+  // All preview layers are absolutely positioned siblings. Measure once before
+  // inserting them so that no subsequent layer forces a style/layout flush.
+  function measureLayers(board, wrapper, boardRect = board.getBoundingClientRect()) {
+    if (!wrapper) return null;
+    const tint = active?.mixOverlay ?? idleMix?.mixOverlay;
+    let parent = tint?.parentElement === wrapper && tint.offsetParent;
+    if (!parent) {
+      const style = getComputedStyle(wrapper);
+      parent = style.position === "static" && style.transform === "none" ? wrapper.offsetParent : wrapper;
+    }
+    if (!parent) return null;
+    const { offsetWidth, offsetHeight, clientWidth, clientHeight, clientLeft, clientTop } = parent;
+    if (!offsetWidth || !offsetHeight || !clientWidth || !clientHeight) return null;
     const rect = parent.getBoundingClientRect();
-    const scaleX = rect.width / parent.offsetWidth;
-    const scaleY = rect.height / parent.offsetHeight;
-    if (!scaleX || !scaleY) return;
-    const left = ((boardRect.left - rect.left) / scaleX - parent.clientLeft) / parent.clientWidth;
-    const top = ((boardRect.top - rect.top) / scaleY - parent.clientTop) / parent.clientHeight;
-    layer.style.setProperty("--lfs-preview-left", (left * 100) + "%");
-    layer.style.setProperty("--lfs-preview-top", (top * 100) + "%");
-    layer.style.setProperty("--lfs-preview-width", (boardRect.width / (scaleX * parent.clientWidth) * 100) + "%");
-    layer.style.setProperty("--lfs-preview-height", (boardRect.height / (scaleY * parent.clientHeight) * 100) + "%");
+    const scaleX = rect.width / offsetWidth;
+    const scaleY = rect.height / offsetHeight;
+    if (!scaleX || !scaleY) return null;
+    return {
+      left: ((boardRect.left - rect.left) / scaleX - clientLeft) / clientWidth * 100 + "%",
+      top: ((boardRect.top - rect.top) / scaleY - clientTop) / clientHeight * 100 + "%",
+      width: boardRect.width / (scaleX * clientWidth) * 100 + "%",
+      height: boardRect.height / (scaleY * clientHeight) * 100 + "%"
+    };
+  }
+
+  function alignPreviewLayer(layer, bounds) {
+    if (!layer || !bounds) return;
+    for (const [key, value] of Object.entries(bounds)) {
+      const property = "--lfs-preview-" + key;
+      if (layer.style.getPropertyValue(property) !== value) layer.style.setProperty(property, value);
+    }
   }
 
   function alignSessionLayers(session) {
-    const rect = session.board.getBoundingClientRect();
+    session.bounds = measureLayers(session.board, session.wrapper);
     for (const layer of [session.overlay, session.mixOverlay, pending?.layer, pendingPromotion?.layer]) {
-      if (layer) alignPreviewLayer(session.board, layer, rect);
+      alignPreviewLayer(layer, session.bounds);
     }
   }
 
@@ -76,24 +95,25 @@
     return row >= 0 && row < 8 && col >= 0 && col < 8 ? { row, col } : null;
   }
 
-  function parsePiecePosition(board) {
+  function parsePiecePosition(board, rect = board.getBoundingClientRect()) {
     if (!board?.closest(".is2d")) return null;
     const position = Array.from({ length: 8 }, () => Array(8).fill(""));
     const blackOrientation = getWrapper(board)?.classList.contains("orientation-black") ?? false;
-    const rect = board.getBoundingClientRect();
-    let count = 0;
+    let whiteKings = 0, blackKings = 0;
     for (const element of board.querySelectorAll(":scope > piece")) {
       if (element.classList.contains("ghost") || element.classList.contains("fading") || element.classList.contains("lfs-move-preview-piece")) continue;
       const color = element.classList.contains("white") ? "w" : element.classList.contains("black") ? "b" : null;
-      const type = Object.keys(pieceTypes).find(name => element.classList.contains(name));
+      const type = pieceNames.find(name => element.classList.contains(name));
       const square = getPieceSquare(board, element, blackOrientation, rect);
       if (!color || !type || !square) return null;
       if (position[square.row][square.col]) return null;
       position[square.row][square.col] = color + pieceTypes[type];
-      count++;
+      if (type === "king") {
+        if (color === "w") whiteKings++;
+        else blackKings++;
+      }
     }
-    if (!count || position.flat().filter(piece => piece === "wK").length !== 1
-      || position.flat().filter(piece => piece === "bK").length !== 1) return null;
+    if (whiteKings !== 1 || blackKings !== 1) return null;
     return { position, blackOrientation };
   }
 
@@ -109,8 +129,7 @@
     return null;
   }
 
-  function readLastMove(board, position, blackOrientation) {
-    const boardRect = board.getBoundingClientRect();
+  function readLastMove(board, position, blackOrientation, boardRect = board.getBoundingClientRect()) {
     if (!boardRect.width || !boardRect.height) return null;
     const squares = [...board.querySelectorAll(":scope > square.last-move")]
       .map(square => {
@@ -144,10 +163,14 @@
     return { from: squares[0], to: squares[1], doublePawn: false };
   }
 
-  function addFen(value, output) {
-    if (typeof value !== "string" || !/^[pnbrqkPNBRQK1-8/]+\s+[wb]\s+[-KQkq]+\s+[-a-h][1-8]?\s+\d+\s+\d+/.test(value.trim())) return;
-    const parsed = boardLogic.parseFen(value);
-    if (parsed) output.push({ fen: value.trim(), state: parsed });
+  function fenPlacement(value) {
+    if (typeof value !== "string") return null;
+    const placement = /^\s*([pnbrqkPNBRQK1-8/]+)\s+[wb]\s+[-KQkq]+\s+[-a-h][1-8]?\s+\d+\s+\d+/.exec(value)?.[1];
+    if (!placement) return null;
+    // The parser also accepts split runs of empty squares.
+    if (!/\d\d/.test(placement)) return placement;
+    const state = boardLogic.parseFen(value);
+    return state && boardLogic.getPlacement(state);
   }
 
   function readPageDataFens() {
@@ -156,7 +179,7 @@
     const text = script?.textContent ?? "";
     if (text === pageDataText) return pageDataFens;
     pageDataText = text;
-    pageDataFens = [];
+    pageDataFens.clear();
     if (!text) return pageDataFens;
     try {
       const data = JSON.parse(text);
@@ -168,14 +191,18 @@
           for (const item of value) collect(item, depth + 1);
           return;
         }
-        addFen(value.fen, pageDataFens);
+        const placement = fenPlacement(value.fen);
+        if (placement) {
+          if (!pageDataFens.has(placement)) pageDataFens.set(placement, new Set());
+          pageDataFens.get(placement).add(value.fen.trim());
+        }
         for (const [key, item] of Object.entries(value)) {
           if (key !== "fen") collect(item, depth + 1);
         }
       };
       collect(data);
     } catch {
-      pageDataFens = [];
+      pageDataFens.clear();
     }
     return pageDataFens;
   }
@@ -195,58 +222,54 @@
 
   window.addEventListener("message", event => {
     if (event.source !== window || event.origin !== location.origin || event.data?.channel !== "lfs-move-preview-fen") return;
-    const state = boardLogic.parseFen(event.data.fen);
+    const identity = typeof event.data.identity === "string" ? event.data.identity : null;
+    const variant = typeof event.data.variant === "string" ? event.data.variant : null;
+    const state = mainFenInfo && mainFenInfo.fen === event.data.fen ? mainFenInfo.state : boardLogic.parseFen(event.data.fen);
     if (!state) return;
     mainFenInfo = {
       fen: event.data.fen,
-      variant: typeof event.data.variant === "string" ? event.data.variant : null,
-      identity: typeof event.data.identity === "string" ? event.data.identity : null
+      variant, identity, state, placement: boardLogic.getPlacement(state)
     };
     const rightsKey = value => `${[...value.castling].sort().join("")}|${value.enPassant ? `${value.enPassant.row},${value.enPassant.col}` : "-"}`;
     const stateChanged = base => (mainFenInfo.identity && base.identity !== mainFenInfo.identity)
-      || boardLogic.getPlacement(state) !== boardLogic.getPlacement(base)
+      || mainFenInfo.placement !== boardLogic.getPlacement(base)
       || state.turn !== base.turn || rightsKey(state) !== rightsKey(base);
     if (active && stateChanged(active.baseState)) restore();
     if (pendingPromotion && !active && stateChanged(pendingPromotion.state)) cancelPromotion();
-    if (pending) {
+    if (pending && !active) {
       const refreshed = readBaseState(pending.board);
       if (refreshed && boardLogic.getPlacement(refreshed) === boardLogic.getPlacement(pending.state)) pending.state = refreshed;
     }
   });
 
   function requestMainFen() {
-    window.postMessage({ channel: "lfs-move-preview-state-request" }, location.origin);
+    window.postMessage({ channel: "lfs-move-preview-state-request", fenOnly: true }, location.origin);
   }
 
-  function getFenCandidates(board) {
-    const candidates = [];
+  function getFenCandidates(board, placement) {
+    const fens = new Set();
+    const collect = value => {
+      if (fenPlacement(value) === placement) fens.add(value.trim());
+    };
     for (const element of [board, getWrapper(board), board.closest(".analyse__board, .round__app, .puzzle__board, .study__board")]) {
-      addFen(element?.dataset?.fen, candidates);
+      collect(element?.dataset?.fen);
     }
     for (const element of document.querySelectorAll(".analyse__moves [data-fen], .round__app [data-fen], .pv_box[data-fen]")) {
-      addFen(element.dataset.fen, candidates);
+      collect(element.dataset.fen);
     }
     for (const move of document.querySelectorAll(".analyse__moves [data-board], .pv-san[data-board]")) {
-      addFen(move.dataset.board?.split("|")[0], candidates);
+      collect(move.dataset.board?.split("|", 1)[0]);
     }
-    candidates.push(...readPageDataFens());
+    for (const fen of readPageDataFens().get(placement) ?? []) fens.add(fen);
+    const candidates = [];
+    for (const fen of fens) {
+      const state = boardLogic.parseFen(fen);
+      if (state) candidates.push({ fen, state });
+    }
     return candidates;
   }
 
-  function makeFallbackFen(position, turn, lastMove) {
-    const placement = position.map(rank => {
-      let empty = 0;
-      let output = "";
-      for (const piece of rank) {
-        if (!piece) empty++;
-        else {
-          if (empty) output += empty;
-          empty = 0;
-          output += piece[0] === "w" ? piece[1] : piece[1].toLowerCase();
-        }
-      }
-      return output + (empty || "");
-    }).join("/");
+  function makeFallbackFen(placement, turn, lastMove) {
     let ep = "-";
     if (lastMove?.doublePawn) {
       const row = (lastMove.from.row + lastMove.to.row) / 2;
@@ -255,35 +278,26 @@
     return `${placement} ${turn} - ${ep} 0 1`;
   }
 
-  function readBaseState(board) {
-    const parsed = parsePiecePosition(board);
+  function readBaseState(board, boardRect = board.getBoundingClientRect()) {
+    const parsed = parsePiecePosition(board, boardRect);
     if (!parsed) return null;
-    const lastMove = readLastMove(board, parsed.position, parsed.blackOrientation);
+    const lastMove = readLastMove(board, parsed.position, parsed.blackOrientation, boardRect);
     const displayedTurn = getTurn(board, parsed.position, lastMove);
-    const placement = parsed.position.map(rank => {
-      let empty = 0;
-      let output = "";
-      for (const piece of rank) {
-        if (!piece) empty++;
-        else {
-          if (empty) output += empty;
-          empty = 0;
-          output += piece[0] === "w" ? piece[1] : piece[1].toLowerCase();
-        }
-      }
-      return output + (empty || "");
-    }).join("/");
-    const mainState = mainFenInfo ? boardLogic.parseFen(mainFenInfo.fen) : null;
-    const positionCandidates = getFenCandidates(board).filter(({ state }) => boardLogic.getPlacement(state) === placement);
+    const placement = boardLogic.getPlacement({ board: parsed.position });
+    // The current analysis node already has authoritative turn, castling and en passant rights.
+    const mainMatches = mainFenInfo?.placement === placement && (!displayedTurn || mainFenInfo.state.turn === displayedTurn);
+    if (mainMatches) {
+      if (!mainFenInfo.variant) readPageDataFens();
+      if (!["standard", "fromPosition"].includes(getVariantKey())) return null;
+      return { ...mainFenInfo.state, board: parsed.position, blackOrientation: parsed.blackOrientation, lastMove,
+        identity: mainFenInfo.identity };
+    }
+    const positionCandidates = getFenCandidates(board, placement);
     const candidateTurns = new Set(positionCandidates.map(({ state }) => state.turn));
-    const turn = displayedTurn ?? (mainState && boardLogic.getPlacement(mainState) === placement
-      ? mainState.turn
-      : candidateTurns.size === 1 ? positionCandidates[0].state.turn : null);
-    const mainMatches = mainState && boardLogic.getPlacement(mainState) === placement
-      && (!displayedTurn || mainState.turn === displayedTurn);
+    const turn = displayedTurn ?? (candidateTurns.size === 1 ? positionCandidates[0].state.turn : null);
     const candidates = positionCandidates.filter(({ state }) => state.turn === turn);
     const explicit = candidates.find(({ fen }) => [board, getWrapper(board)].some(element => element?.dataset?.fen === fen));
-    let state = mainMatches ? mainState : explicit?.state ?? null;
+    let state = explicit?.state ?? null;
     if (!state && candidates.length) {
       state = {
         ...candidates[0].state,
@@ -299,10 +313,10 @@
         }
       }
     }
-    state ??= boardLogic.parseFen(makeFallbackFen(parsed.position, turn ?? "w", lastMove));
+    state ??= boardLogic.parseFen(makeFallbackFen(placement, turn ?? "w", lastMove));
     if (!state || !["standard", "fromPosition"].includes(getVariantKey())) return null;
     return { ...state, board: parsed.position, blackOrientation: parsed.blackOrientation, lastMove,
-      identity: mainMatches ? mainFenInfo.identity : null };
+      identity: null };
   }
 
   function getVariantKey() {
@@ -342,28 +356,30 @@
       Number.isFinite(radiusPercent) ? radiusPercent : 25));
   }
 
-  function createDragVisual(drag) {
+  function createDragVisual(drag, bounds, boardRect) {
     const layer = document.createElement("div");
     layer.id = "lfs-move-preview-drag";
     layer.setAttribute("aria-hidden", "true");
     const pieceCode = drag.state.board[drag.source.row][drag.source.col];
     const blackOrientation = getWrapper(drag.board)?.classList.contains("orientation-black") ?? false;
     layer.dataset.lfsSelectedPieceColor = settings.moveDotsPlayerColor ? pieceCode[0] : "";
+    drag.targetSquares = [];
     for (const key of analysisMode ? [] : drag.legalTargets) {
       const target = boardLogic.parseSquare(key);
       const occupied = target && drag.state.board[target.row][target.col];
-      addSquare(layer, target, `move-dest${occupied ? " oc" : ""}`, blackOrientation);
+      const square = addSquare(layer, target, `move-dest${occupied ? " oc" : ""}`, blackOrientation);
+      drag.targetSquares.push({ ...target, square });
     }
     const piece = document.createElement("piece");
     piece.className = `${pieceCode[0] === "w" ? "white" : "black"} ${typeNames[pieceCode[1]]} lfs-move-preview-drag-piece`;
     const sourceBoard = active?.board === drag.board ? active.overlay ?? drag.board : drag.board;
-    const boardRect = sourceBoard?.getBoundingClientRect() ?? drag.board.getBoundingClientRect();
-    drag.sourceElement = [...(sourceBoard?.querySelectorAll(":scope > piece") ?? [])]
+    drag.sourceElement = sourceBoard !== drag.board
+      ? sourceBoard.querySelector(`:scope > piece[data-key="${boardLogic.squareKey(drag.source)}"]`)
+      : [...sourceBoard.querySelectorAll(":scope > piece")]
       .find(element => {
         const square = getPieceSquare(sourceBoard, element, blackOrientation, boardRect);
         return square?.row === drag.source.row && square?.col === drag.source.col;
       }) ?? null;
-    drag.sourceElement?.classList.add("lfs-move-preview-drag-source");
     const sourceStyle = drag.sourceElement && getComputedStyle(drag.sourceElement);
     if (sourceStyle) {
       piece.style.background = sourceStyle.background;
@@ -380,8 +396,7 @@
     const path = createSvgElement("path", getArrowAttributes(pieceCode[0]));
     if (!analysisMode) svg.append(path);
     layer.append(svg, piece);
-    drag.board.closest(".cg-wrap").append(layer);
-    alignPreviewLayer(drag.board, layer);
+    alignPreviewLayer(layer, bounds);
     drag.layer = layer;
     drag.piece = piece;
     drag.path = path;
@@ -393,16 +408,19 @@
       globalThis.LichessKingMovementFields?.renderDragPreview(
         piece, drag.state.board, drag.source, blackOrientation);
     }
+    // An active preview already hides both the live board and its candidate.
+    // Changing the live piece's class would also invalidate every analysis layer.
+    if (!active) drag.sourceElement?.classList.add("lfs-move-preview-drag-source");
+    const wrapper = getWrapper(drag.board);
+    const tint = active?.mixOverlay ?? idleMix?.mixOverlay;
+    wrapper.insertBefore(layer, tint?.parentElement === wrapper ? tint : null);
   }
 
   function renderDragMoveOutline(drag) {
     if (!drag?.layer) return;
-    const piece = drag.piece;
-    piece?.classList.add("ghost");
-    globalThis.LichessSelectedPieceWedge?.renderMoveOutline(
+    globalThis.LichessSelectedPieceWedge?.renderDragOutline(
       drag.layer, drag.outlineEntry, settings.moveDotsPlayerColor ? drag.state.board[drag.source.row][drag.source.col][0] : null,
-      screenSquare(drag.source, drag.blackOrientation));
-    piece?.classList.remove("ghost");
+      screenSquare(drag.source, drag.blackOrientation), drag.targetSquares.map(target => screenSquare(target, drag.blackOrientation)));
   }
 
   function dispatchPreviewPointerMove(drag, x, y) {
@@ -441,8 +459,7 @@
     ], { duration, easing: "cubic-bezier(" + [t1, v1 / -90, t2, v2 / -90].join(",") + ")" });
   }
 
-  function updateDragVisual(drag, x, y) {
-    const rect = drag.board.getBoundingClientRect();
+  function updateDragVisual(drag, x, y, rect = drag.board.getBoundingClientRect()) {
     if (!rect.width || !rect.height) return;
     const target = getSquareAtPoint(drag.board, x, y, rect);
     const targetKey = target && boardLogic.squareKey(target);
@@ -488,7 +505,9 @@
     if (!drag) return;
     if (drag.frame) cancelAnimationFrame(drag.frame);
     drag.frame = 0;
-    drag.sourceElement?.classList.remove("lfs-move-preview-drag-source");
+    if (drag.sourceElement?.classList.contains("lfs-move-preview-drag-source")) {
+      drag.sourceElement.classList.remove("lfs-move-preview-drag-source");
+    }
     drag.hoverAnimation?.cancel();
     drag.layer?.remove();
     drag.sourceElement = null;
@@ -552,7 +571,6 @@
     overlay.id = previewBoardId;
     overlay.setAttribute("aria-hidden", "true");
     overlay.dataset.position = "";
-    session.wrapper.append(overlay);
     session.overlay = overlay;
     return overlay;
   }
@@ -570,6 +588,7 @@
     element.style.left = `${screen.col * 12.5}%`;
     element.style.top = `${screen.row * 12.5}%`;
     board.append(element);
+    return element;
   }
 
   function getPathPointsData(points, blackOrientation, cornerRadiusPercent, { first = true, last = true } = {}) {
@@ -779,9 +798,16 @@
     const rows = [...(root?.querySelectorAll(".material") ?? [])];
     const top = rows.find(row => row.classList.contains("material-top")) ?? rows[0];
     const bottom = rows.find(row => row !== top && row.classList.contains("material-bottom")) ?? rows.find(row => row !== top);
+    // A non-capturing move normally leaves both material rows unchanged.
+    if (!session.material && (!top || !bottom)) return;
+    const materialKey = placement.split(" ", 1)[0].replace(/[^a-z]/gi, "").split("").sort().join("") + session.blackOrientation;
+    if (session.materialKey === materialKey && session.material?.every(({ element, preview }, index) =>
+      element === (index === 0 ? top : bottom) && element.childNodes.length === preview.length
+      && preview.every((node, i) => element.childNodes[i] === node))) return;
     restoreMaterial(session);
     if (!top || !bottom || [top, bottom].some(row => row.classList.contains("lfs-deployment-reserve"))) return;
     session.material = [top, bottom].map(element => ({ element, original: [...element.childNodes] }));
+    session.materialKey = materialKey;
     boardLogic.renderMaterial(top, bottom, placement, session.blackOrientation);
     for (const entry of session.material) entry.preview = [...entry.element.childNodes];
   }
@@ -791,7 +817,7 @@
     const state = session.dragPreview?.state ?? session.states[session.index];
     const overlay = ensureOverlay(session);
     session.blackOrientation = getWrapper(session.board)?.classList.contains("orientation-black") ?? false;
-    overlay.className = "cg-board";
+    if (overlay.className !== "cg-board") overlay.className = "cg-board";
     overlay.toggleAttribute("data-lfs-move-preview-dragging", pending?.board === session.board);
     // Keep pieces (and their king fields) connected across drag target changes.
     const pieces = new Map([...overlay.querySelectorAll(":scope > piece")]
@@ -844,53 +870,69 @@
           if (dx || dy || element.style.translate) element.style.translate = dx + "% " + dy + "%";
         } else {
           if (element.style.translate) element.style.removeProperty("translate");
-          element.style.left = screen.col * 12.5 + "%";
-          element.style.top = screen.row * 12.5 + "%";
+          const left = screen.col * 12.5 + "%", top = screen.row * 12.5 + "%";
+          if (element.style.left !== left) element.style.left = left;
+          if (element.style.top !== top) element.style.top = top;
         }
       }
     }
     for (const element of pieces.values()) element.remove();
     const baseKey = `${boardLogic.getPlacement(state)} ${state.turn}`;
-    overlay.dataset.position = baseKey;
+    if (overlay.dataset.position !== baseKey) overlay.dataset.position = baseKey;
     previewMaterial(session, baseKey);
-    session.board.dataset.lfsMovePreviewTurn = state.turn === "w" ? "white" : "black";
+    const turn = state.turn === "w" ? "white" : "black";
+    if (session.board.dataset.lfsMovePreviewTurn !== turn) session.board.dataset.lfsMovePreviewTurn = turn;
     if (!session.board.hasAttribute("data-lfs-move-preview-active")) session.board.dataset.lfsMovePreviewActive = "";
+    if (!overlay.isConnected) {
+      alignPreviewLayer(overlay, session.bounds);
+      session.wrapper.insertBefore(overlay, session.mixOverlay?.parentElement === session.wrapper ? session.mixOverlay : null);
+    }
     ensurePreviewMix(session);
-    alignSessionLayers(session);
     document.dispatchEvent(new CustomEvent("lfs-hover-preview-change", { detail: overlay }));
   }
 
-  // The lock can be visible before a position or a move has been selected.
+  // Keep the tint in the same stacking order while switching between idle,
+  // locked and dragging. AltGr only changes the tint's opacity and the button.
   let idleMix = null;
-  function syncIdleMix() {
-    const board = locked && !active && isPreviewEnabled() ? getCurrentMainBoard() : null;
+  function syncIdleMix(board, previous) {
+    if (active || !isPreviewEnabled()) board = null;
     const wrapper = board && getWrapper(board);
     if (idleMix && (idleMix.board !== board || idleMix.wrapper !== wrapper)) {
       idleMix.observer.disconnect();
       idleMix.mixOverlay.remove();
       idleMix = null;
     }
+    if (previous && previous.wrapper !== wrapper) previous.mixOverlay?.remove();
     if (!wrapper) return;
     if (!idleMix) {
       const observer = new ResizeObserver(() => {
-        if (idleMix?.board === board) alignPreviewLayer(board, idleMix.mixOverlay);
+        if (idleMix?.board !== board) return;
+        idleMix.bounds = measureLayers(board, wrapper);
+        alignPreviewLayer(idleMix.mixOverlay, idleMix.bounds);
       });
-      idleMix = { board, wrapper, observer };
+      idleMix = { board, wrapper, observer, mixOverlay: previous?.wrapper === wrapper ? previous.mixOverlay : null };
       observer.observe(board);
       observer.observe(wrapper);
     }
+    idleMix.bounds = measureLayers(board, wrapper);
     ensurePreviewMix(idleMix);
-    alignPreviewLayer(board, idleMix.mixOverlay);
+  }
+
+  function showTint(layer, visible) {
+    if (visible && !layer.id) layer.id = "lfs-move-preview-mix";
+    else if (!visible && layer.id) layer.removeAttribute("id");
   }
 
   function ensurePreviewMix(session) {
     if (!session.mixOverlay) {
       session.mixOverlay = document.createElement("div");
-      session.mixOverlay.id = "lfs-move-preview-mix";
+      session.mixOverlay.className = "lfs-preview-tint";
       session.mixOverlay.setAttribute("aria-hidden", "true");
     }
+    showTint(session.mixOverlay, locked || session === active);
     session.mixOverlay.style.backgroundColor = settings.movePreviewMixColor;
     session.mixOverlay.style.opacity = String(settings.movePreviewMixPercent / 100);
+    alignPreviewLayer(session.mixOverlay, session.bounds);
     if (session.wrapper.lastElementChild !== session.mixOverlay) session.wrapper.append(session.mixOverlay);
   }
 
@@ -916,16 +958,18 @@
     stopObservers();
     restoreMaterial(session);
     session.overlay?.remove();
-    session.mixOverlay?.remove();
-    syncIdleMix();
     session.board.removeAttribute("data-lfs-move-preview-active");
     session.board.removeAttribute("data-lfs-move-preview-turn");
+    syncIdleMix(isPreviewEnabled() ? getCurrentMainBoard() : null, session);
     document.dispatchEvent(new CustomEvent("lfs-hover-preview-change", { detail: session.board }));
   }
 
   function getCurrentMainBoard() {
-    return [...document.querySelectorAll(baseBoardSelector)].find(board =>
-      board.isConnected && !board.hasAttribute("data-lfs-puzzle-buffer") && board.closest(".is2d") && board.getBoundingClientRect().width > 0) ?? null;
+    const visible = board => board.isConnected && board.id !== previewBoardId && board.id !== "lfs-pv-preview"
+      && !board.hasAttribute("data-lfs-puzzle-buffer") && board.closest(".is2d") && board.getBoundingClientRect().width > 0;
+    const first = document.querySelector(baseBoardSelector);
+    if (!first || visible(first)) return first;
+    return [...document.querySelectorAll(baseBoardSelector)].find(visible) ?? null;
   }
 
   function isRelevantPositionMutation(record, board) {
@@ -982,7 +1026,9 @@
     });
     const wrapper = getWrapper(session.board);
     orientationObserver = new MutationObserver(() => {
-      if (active === session) render(session);
+      if (active !== session) return;
+      alignSessionLayers(session);
+      render(session);
     });
     orientationObserver.observe(wrapper, { attributes: true, attributeFilter: ["class"] });
     resizeObserver = new ResizeObserver(() => alignSessionLayers(session));
@@ -990,27 +1036,36 @@
     resizeObserver.observe(wrapper);
     documentObserver = new MutationObserver(records => {
       if (active !== session) return;
-      const touchesBoard = records.some(record => session.board.contains(record.target)
-        || record.target.contains?.(session.board)
-        || [...record.addedNodes, ...record.removedNodes].some(node =>
-          node === session.board || node.contains?.(session.board)));
-      if (!touchesBoard) return;
-      if (!session.board.isConnected || !session.wrapper.isConnected || getCurrentMainBoard() !== session.board) restore();
+      if (!session.board.isConnected || !session.wrapper.isConnected || getWrapper(session.board) !== session.wrapper) {
+        restore();
+        return;
+      }
+      // The board observer owns piece changes. Only another real board can
+      // supersede this connected board when the page mounts siblings.
+      const newBoard = records.some(record => !session.board.contains(record.target) && !session.overlay?.contains(record.target)
+        && [...record.addedNodes].some(node => node.nodeType === Node.ELEMENT_NODE && node !== session.overlay
+          && node.id !== "lfs-pv-preview" && (node.matches(baseBoardSelector) || node.querySelector(baseBoardSelector))));
+      if (newBoard && getCurrentMainBoard() !== session.board) restore();
     });
     documentObserver.observe(document.documentElement, { childList: true, subtree: true });
   }
 
-  function startSession(board, baseState) {
+  function startSession(board, baseState, bounds) {
     const wrapper = getWrapper(board);
     if (!wrapper) return null;
     const session = {
-      board, wrapper, baseState, states: [baseState], moves: [], index: 0,
+      board, wrapper, bounds: bounds ?? measureLayers(board, wrapper), baseState, states: [baseState], moves: [], index: 0,
       pieceIdStates: [createPieceIds(baseState.board)],
       blackOrientation: baseState.blackOrientation, baseIdentity: baseState.identity,
       provisional: false, dragPreview: null, dragPreviewKey: null,
       overlay: null, svg: null, wheelDelta: 0
     };
     active = session;
+    if (idleMix?.board === board && idleMix.wrapper === wrapper) {
+      idleMix.observer.disconnect();
+      session.mixOverlay = idleMix.mixOverlay;
+      idleMix = null;
+    }
     syncIdleMix();
     monitorSession(session);
     return session;
@@ -1100,8 +1155,6 @@
     const source = preview?.from ?? drag?.source;
     if (!source) return null;
     const state = session.states[session.index];
-    const dragSquares = new Map([...(drag?.layer?.querySelectorAll(":scope > square.move-dest") ?? [])]
-      .map(square => [square.dataset.key, square]));
     return {
       position: preview?.state.board ?? state.board,
       source,
@@ -1110,10 +1163,7 @@
       pieceId: session.pieceIdStates[session.index][source.row][source.col],
       basePosition: state.board,
       blackOrientation: session.blackOrientation,
-      legalTargets: drag ? [...drag.legalTargets].map(key => {
-        const target = boardLogic.parseSquare(key);
-        return target ? { ...target, square: dragSquares.get(key) ?? null } : null;
-      }).filter(Boolean) : null,
+      legalTargets: drag?.targetSquares ?? null,
       legal: Boolean(preview),
       isHoverPreview: false,
       isDragging: Boolean(drag || preview)
@@ -1165,7 +1215,7 @@
   const lockKey = "lfs-preview-lock";
   let locked = sessionStorage.getItem(lockKey) === "1";
 
-  function toggleLock() {
+  function toggleLock(board) {
     locked = !locked;
     sessionStorage.setItem(lockKey, locked ? "1" : "0");
     if (locked && active?.rewinding) {
@@ -1184,12 +1234,16 @@
       }
       if (active) rewind(active);
     }
-    syncModeButton();
+    if (!active && board && idleMix?.board === board && idleMix.wrapper === getWrapper(board)
+      && idleMix.mixOverlay.parentElement === idleMix.wrapper && lockButton?.isConnected) {
+      showTint(idleMix.mixOverlay, locked);
+      lockButton.ariaPressed = String(locked);
+    } else syncModeButton(board);
   }
 
-  function syncModeButton() {
-    syncIdleMix();
-    if (!isPreviewEnabled() || !getCurrentMainBoard()) {
+  function syncModeButton(board = isPreviewEnabled() ? getCurrentMainBoard() : null) {
+    syncIdleMix(board);
+    if (!isPreviewEnabled() || !board) {
       modeButton?.remove();
       lockButton?.remove();
       return;
@@ -1200,7 +1254,7 @@
       lockButton.id = lockKey;
       lockButton.title = "Dauerhafte Vorschau (AltGr)";
       lockButton.setAttribute("aria-label", lockButton.title);
-      lockButton.addEventListener("click", toggleLock);
+      lockButton.addEventListener("click", () => toggleLock(getCurrentMainBoard()));
       lockButton.append(LichessIcons.create("eye"));
       modeButton = document.createElement("button");
       modeButton.type = "button";
@@ -1300,12 +1354,13 @@
     if (event.button === 0 && active && getBoardFromEvent(event) !== active.board) restore();
     if ((event.button !== 2 && !previewClick) || !isPreviewEnabled()) return;
     const board = getBoardFromEvent(event);
-    if (!board || board.id === "lfs-pv-preview" || board.id === previewBoardId) return;
+    if (!board || !getWrapper(board) || board.id === "lfs-pv-preview" || board.id === previewBoardId) return;
     if (active?.rewinding) restore();
     requestMainFen();
     stopEvent(event);
     if (active && active.board !== board) restore();
-    let source = getSquareAtPoint(board, event.clientX, event.clientY);
+    const boardRect = board.getBoundingClientRect();
+    let source = getSquareAtPoint(board, event.clientX, event.clientY, boardRect);
     if (pending?.waiting) {
       const selection = pending;
       const key = source && boardLogic.squareKey(source);
@@ -1324,13 +1379,13 @@
       resetSessionDragPreview(selection);
       if (previewClick && same && board === selection.board) return;
     }
-    const state = active?.board === board ? active.states[active.index] : readBaseState(board);
+    const state = active?.board === board ? active.states[active.index] : readBaseState(board, boardRect);
     // Only the live position can inherit Chessground's normal left-click selection.
     // Route the destination through the same drag/release path, including promotion.
     const selected = !active && previewClick && source && state && board.querySelector(":scope > square.selected");
     let secondClick = false;
     if (selected) {
-      const origin = getPieceSquare(board, selected, state.blackOrientation);
+      const origin = getPieceSquare(board, selected, state.blackOrientation, boardRect);
       const piece = origin && state.board[origin.row][origin.col];
       if (piece && (analysisMode || piece[0] === state.turn)
         && (origin.row !== source.row || origin.col !== source.col) && previewMove(state, origin, source, "Q")) {
@@ -1343,14 +1398,15 @@
       return;
     }
     const legalTargets = new Set(analysisMode ? [] : boardLogic.getLegalMoves(state, source).map(move => boardLogic.squareKey(move)));
+    const bounds = measureLayers(board, getWrapper(board), boardRect);
     pending = { board, source, state, legalTargets, secondClick, pointerId: event.pointerId, button: event.button };
     if (!active && (analysisMode || legalTargets.size)) {
-      const session = startSession(board, state);
+      const session = startSession(board, state, bounds);
       if (session) session.provisional = true;
     }
-    createDragVisual(pending);
-    updateDragVisual(pending, event.clientX, event.clientY);
-    if (active?.board === board) render(active);
+    createDragVisual(pending, bounds, boardRect);
+    updateDragVisual(pending, event.clientX, event.clientY, boardRect);
+    if (active?.board === board && !active.dragPreview) render(active);
   }, true);
 
   document.addEventListener("pointermove", event => {
@@ -1415,9 +1471,11 @@
     const altGr = event.key === "AltGraph" || event.code === "AltRight" ||
       (event.key === "Alt" && event.location === 2);
     const mode = event.key?.toLowerCase() === "p" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
-    if ((!altGr && !mode) || event.isComposing || !isPreviewEnabled() || !getCurrentMainBoard()) return false;
+    if ((!altGr && !mode) || event.isComposing || !isPreviewEnabled()) return false;
+    const board = getCurrentMainBoard();
+    if (!board) return false;
     if (!event.repeat) {
-      if (altGr) toggleLock();
+      if (altGr) toggleLock(board);
       else toggleMode();
     }
     return true;

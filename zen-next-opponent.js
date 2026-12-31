@@ -91,7 +91,7 @@
       });
     }
     const localBot = Boolean(nativeButton?.closest("[data-lfs-local-bot]"));
-    nativeAnalysis = localBot ? nativeButton.parentElement.querySelector(".lfs-bot-postgame-analysis") : null;
+    nativeAnalysis = localBot ? nativeButton.parentElement?.querySelector(".lfs-bot-postgame-analysis") : null;
     const title = localBot ? "Neues Spiel" : BUTTON_TEXT;
     if (button.textContent !== title) button.textContent = title;
     let actions = button;
@@ -122,7 +122,18 @@
 
   function startObserver() {
     if (observer || typeof MutationObserver !== "function") return;
-    observer = new MutationObserver(() => sync());
+    observer = new MutationObserver(records => {
+      if (records && !records.some(record => {
+        if (record.target === document.documentElement && record.attributeName !== "style") return true;
+        if (!isActive()) return false;
+        const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+        if (target?.closest("cg-board, #lfs-move-preview-drag, .lfs-preview-tint, .rclock, .mini-game__clock")) return false;
+        if (record.type === "attributes") return Boolean(button?.isConnected);
+        if (record.type === "characterData") return Boolean(target?.closest(".result, .game__result"));
+        return true;
+      })) return;
+      sync();
+    });
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-lfs-zen-mode", "data-lfs-disabled", "style"], childList: true, characterData: true, subtree: true });
     window.addEventListener("resize", sync);
   }

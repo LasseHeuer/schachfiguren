@@ -1604,14 +1604,20 @@
     scheduleZenClockUpdate();
   });
 
-  document.addEventListener("lfs-hover-preview-change", () => {
-    syncSelfPlayTurnOutline();
-    scheduleZenClockUpdate();
+  document.addEventListener("lfs-hover-preview-change", event => {
+    // Only puzzle and Self Play outlines depend on the preview turn. Other
+    // clocks are driven by their own clock and layout events.
+    if (event.detail?.closest?.(".puzzle, .lfs-maia-game-page[data-lfs-self-play], [data-lfs-puzzle-intro]")) {
+      scheduleZenClockUpdate();
+    }
   });
 
   window.addEventListener("message", event => {
     if (event.source !== window || event.origin !== location.origin || event.data?.channel !== "lfs-analysis-clocks") return;
-    analysisClocks = event.data.clocks && typeof event.data.clocks === "object" ? event.data.clocks : null;
+    const clocks = event.data.clocks && typeof event.data.clocks === "object" ? event.data.clocks : null;
+    if (Boolean(clocks) === Boolean(analysisClocks) && clocks?.white === analysisClocks?.white
+      && clocks?.black === analysisClocks?.black) return;
+    analysisClocks = clocks;
     scheduleZenClockUpdate();
   });
   window.postMessage({ channel: "lfs-move-preview-state-request" }, location.origin);
@@ -2058,7 +2064,8 @@
 
     syncPvLineSliders();
     const row = pvPreviewSlider?._lfsPvRow;
-    const move = row?.querySelectorAll(pvMoveSelector)[Number(pvPreviewSlider.value)];
+    const previewMoves = row?.querySelectorAll(pvMoveSelector);
+    const move = previewMoves?.[Number(pvPreviewSlider.value)];
     if (!pvPreviewSlider?.isConnected || !row?.isConnected || !move?.dataset.board
       || row.closest(".pv_box")?.dataset.fen !== pvPreviewFen) {
       clearPvPreview();
@@ -2112,7 +2119,6 @@
 
     // Use Lichess's per-move FEN, not the mini-board's pixel-sized DOM.
     const [fen, uci] = move.dataset.board.split("|");
-    const previewMoves = [...row.querySelectorAll(pvMoveSelector)];
     const previewIndex = Number(pvPreviewSlider.value);
     const boardRect = board.getBoundingClientRect();
     const baseDuration = pvPreviewStepDuration ?? (settings.moveAnimationLichessSpeed ? 250 : settings.moveAnimationDuration);
@@ -2222,7 +2228,7 @@
     if (lastMoveOutline) fragment.append(lastMoveOutline);
     const variationPaths = globalThis.LichessMovePreview?.createVariationPathSvg(
       pvPreviewFen,
-      previewMoves.slice(0, previewIndex + 1).map(candidate => candidate.dataset.board?.split("|")[1]),
+      Array.from(previewMoves).slice(0, previewIndex + 1).map(candidate => candidate.dataset.board?.split("|")[1]),
       blackOrientation
     );
     if (variationPaths) fragment.append(variationPaths);
@@ -2716,11 +2722,20 @@
     "lfs-pv-preview"
   ]);
   const isTransientOverlayNode = node => node.nodeType === Node.ELEMENT_NODE &&
-    (transientOverlayIds.has(node.id) || node.hasAttribute?.("data-lfs-puzzle-intro"));
+    (transientOverlayIds.has(node.id) || node.classList?.contains("lfs-preview-tint") || node.hasAttribute?.("data-lfs-puzzle-intro"));
   const isInsideTransientOverlay = element => Boolean(element?.closest?.("#lfs-move-preview, #lfs-move-preview-drag, #lfs-move-preview-mix, #lfs-move-promotion-choice, #lfs-pv-preview, [data-lfs-puzzle-intro]"));
 
   new MutationObserver(records => {
     const targetElement = record => record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement;
+    // Board graphics cannot change the page layout, game controls, clocks or profile.
+    // Keep unrelated records delivered in the same batch, including real board mounts.
+    records = records.filter(record => {
+      const target = targetElement(record);
+      if (target?.closest?.("cg-board, #lfs-move-preview-drag, [data-lfs-board-overlay]")) return false;
+      if (record.type !== "childList") return true;
+      return ![...record.addedNodes, ...record.removedNodes].every(isTransientOverlayNode);
+    });
+    if (!records.length) return;
     const isZenClockMutation = record => {
       const target = targetElement(record);
       if (record.attributeName === "data-live" || record.attributeName === "href") {

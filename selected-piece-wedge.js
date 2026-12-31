@@ -3873,6 +3873,18 @@
 
   // One outline for all connected move destinations. Shared straight edges are omitted; bevel corners
   // are kept as the connection between diagonal squares and dropped where three or four squares meet.
+  // The preview owns these squares and their stacking order. Build the outline
+  // from the legal targets before mounting the layer, without measuring the DOM.
+  function renderDragOutline(layer, entry, selectedColor, sourceSquare, targets) {
+    const cells = settings?.enabled && settings.moveIndicatorMode === "outline" && targets.length
+      ? [...targets, sourceSquare] : [];
+    const svg = entry.moveOutlineSvg = drawMoveOutline(layer, entry.moveOutlineSvg, cells, selectedColor, "move", sourceSquare);
+    if (!svg || svg.parentNode === layer) return;
+    svg.dataset.lfsBoardOverlay = "between-pieces";
+    svg.style.setProperty("z-index", "1", "important");
+    layer.insertBefore(svg, layer.querySelector("piece"));
+  }
+
   function renderMoveOutline(board, entry, selectedColor, sourceSquare = null) {
     const targets = settings?.enabled && settings.moveIndicatorMode === "outline" && board.closest(".is2d")
       ? board.querySelectorAll(":scope > square.move-dest, :scope > square.premove-dest")
@@ -4973,7 +4985,7 @@
     const boards = new Set();
     const addBoard = board => {
       boards.add(board);
-      if (board.id !== "lfs-move-preview" && board.id !== "lfs-pv-preview") return;
+      if (board.id !== "lfs-move-preview") return;
       const wrapper = board.closest(".cg-wrap");
       for (const relatedBoard of wrapper?.querySelectorAll(boardSelector) ?? []) boards.add(relatedBoard);
     };
@@ -4981,7 +4993,8 @@
       for (const node of [...mutation.addedNodes, ...mutation.removedNodes]) {
         if (node.nodeType !== Node.ELEMENT_NODE) continue;
         // Detached containers have lost the .cg-wrap ancestor from boardSelector.
-        if (observedBoards.has(node) || node.matches(boardSelector)) addBoard(node);
+        if (node.matches(boardSelector) || observedBoards.has(node)) addBoard(node);
+        if (node.childElementCount === 0 || node.localName === "svg") continue;
         for (const board of node.querySelectorAll("cg-board")) {
           if (observedBoards.has(board) || board.matches(boardSelector)) addBoard(board);
         }
@@ -5022,7 +5035,11 @@
     const changedBoards = getChangedBoards(mutations);
     if (!changedBoards.size) return;
     scanBoards();
-    for (const board of changedBoards) if (observedBoards.has(board)) scheduleRender(board);
+    for (const board of changedBoards) {
+      // A PV board has already been prepared synchronously. scanBoards handles
+      // initial rendering of any other new board and cleanup of removed ones.
+      if (board.id !== "lfs-pv-preview" && observedBoards.has(board)) scheduleRender(board);
+    }
   });
   documentObserver.observe(document, { childList: true, subtree: true });
   scanBoards();
@@ -5054,6 +5071,7 @@
     },
     createLastMovePreview,
     renderLastMoveOutline,
+    renderDragOutline,
     renderMoveOutline,
     prepareCandidatePreview(board) {
       if (!settings || !board?.isConnected) return;

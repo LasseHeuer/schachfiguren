@@ -595,6 +595,7 @@
     const selector = atHome ? "main.lobby, .lobby__side" : ".study, .study__metadata";
     const relevant = records.some(record => {
       const target = record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement;
+      if (target?.closest(".cg-wrap")) return false;
       if (atHome ? target?.matches(selector) : target?.closest(selector)) return true;
       return [...record.addedNodes, ...record.removedNodes].some(node => node.nodeType === Node.ELEMENT_NODE
         && (node.matches(selector) || node.querySelector(selector)));

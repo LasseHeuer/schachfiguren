@@ -1493,7 +1493,7 @@ html:not([data-lfs-disabled]) #lfs-pv-preview {
   visibility: visible !important;
 }
 
-html:not([data-lfs-disabled]) :is(#lfs-move-preview, #lfs-move-preview-drag, #lfs-move-preview-mix) {
+html:not([data-lfs-disabled]) :is(#lfs-move-preview, #lfs-move-preview-drag, .lfs-preview-tint) {
   position: absolute !important;
   inset: var(--lfs-preview-top, 0%) auto auto var(--lfs-preview-left, 0%) !important;
   width: var(--lfs-preview-width, 100%) !important;
@@ -1560,10 +1560,14 @@ html:not([data-lfs-disabled]) #lfs-move-preview-drag {
   pointer-events: none !important;
 }
 
-html:not([data-lfs-disabled]) #lfs-move-preview-mix {
+html:not([data-lfs-disabled]) .lfs-preview-tint {
   z-index: 2147483647 !important;
   pointer-events: none !important;
   clip-path: var(--lfs-board-outer-clip, none) !important;
+}
+
+.lfs-preview-tint:not(#lfs-move-preview-mix) {
+  opacity: 0 !important;
 }
 
 html:not([data-lfs-disabled]) #lfs-move-preview-drag > square {

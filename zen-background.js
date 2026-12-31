@@ -64,6 +64,7 @@
     sync();
   });
   const observer = new MutationObserver(records => {
+    if (!document.documentElement.hasAttribute("data-lfs-zen-mode") && (!background || background.hidden)) return;
     if (records.some(record => record.target === document.documentElement && record.type === "attributes"
       || record.target.nodeType === 1 && record.target.closest?.(".material")
       || record.target.parentElement?.closest(".material")

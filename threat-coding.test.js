@@ -17,6 +17,7 @@ test("threat rendering reads a changed board once and rescans when boards are re
       matches(selector) { return selector === "cg-board" || this.isConnected; },
       closest(selector) { return selector === ".is2d" ? this : null; },
       getBoundingClientRect() { this.positionReads++; },
+      querySelector: () => null,
       querySelectorAll: () => [],
       removeAttribute() {},
       style: { removeProperty() {} }

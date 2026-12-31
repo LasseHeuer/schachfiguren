@@ -113,8 +113,19 @@
 
   function startObserver() {
     if (observer || typeof MutationObserver !== "function") return;
-    observer = new MutationObserver(() => {
-      if (isActive()) scrub();
+    const ratingSelectors = containersSelector + ", .infos.puzzle, .perf-stat";
+    observer = new MutationObserver(records => {
+      if (!isActive()) return;
+      // Avoid rescanning every player and game on animation, clock and board updates.
+      if (!records || records.some(record => {
+        const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+        if (target?.closest("cg-board, #lfs-move-preview-drag")) return false;
+        if (target?.closest(ratingSelectors)) return true;
+        for (const node of record.addedNodes) {
+          if (node.nodeType === 1 && (node.matches(ratingSelectors) || node.querySelector(ratingSelectors))) return true;
+        }
+        return false;
+      })) scrub();
     });
     observer.observe(document, { childList: true, subtree: true, characterData: true });
   }

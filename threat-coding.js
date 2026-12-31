@@ -871,7 +871,7 @@
         return parsed;
       };
       const preview = readInteractionPreview(board, lastPointerPosition?.x, lastPointerPosition?.y, readPosition);
-      if (pieceInteractionActive) {
+      if (pieceInteractionActive || (preview && board.id === "lfs-move-preview")) {
         if (preview) renderPosition(board, preview.position, preview.blackOrientation);
         continue;
       }
@@ -893,7 +893,7 @@
     const boards = new Set();
     const addBoard = board => {
       boards.add(board);
-      if (board.id !== "lfs-move-preview" && board.id !== "lfs-pv-preview") return;
+      if (board.id !== "lfs-move-preview") return;
       const wrapper = board.closest(".cg-wrap");
       for (const relatedBoard of wrapper?.querySelectorAll(boardSelector) ?? []) boards.add(relatedBoard);
     };
@@ -902,6 +902,7 @@
         if (node.nodeType !== Node.ELEMENT_NODE) continue;
         // Removed boards may no longer match selectors that refer to their ancestors.
         if (node.matches("cg-board") && (node.matches(boardSelector) || observedBoards.has(node))) addBoard(node);
+        if (node.childElementCount === 0 || node.localName === "svg") continue;
         for (const board of node.querySelectorAll("cg-board")) {
           if (board.matches(boardSelector) || observedBoards.has(board)) addBoard(board);
         }

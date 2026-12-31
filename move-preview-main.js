@@ -30,7 +30,7 @@
   let subscribedEvents = null;
   const mayHaveAnalysis = /^\/(?:analysis(?:\/|$)|(?:game\/)?[a-zA-Z0-9]{8}(?:\/|$))/.test(location.pathname);
 
-  function publish() {
+  function publish(fenOnly = false) {
     if (document.documentElement?.hasAttribute("data-lfs-disabled")) return;
     const analysis = window.site?.analysis;
     const fen = analysis?.node?.fen;
@@ -41,6 +41,7 @@
       variant: analysis.data?.game?.variant?.key,
       identity: `${analysis.data?.game?.id ?? ""}:${analysis.path ?? ""}:${analysis.node?.ply ?? ""}`
     }, location.origin);
+    if (fenOnly === true) return;
     const game = analysis.data?.game;
     const nodes = analysis.nodeList;
     const mainline = analysis.mainline;
@@ -77,8 +78,8 @@
     const events = window.lichess?.events;
     if (events && events !== subscribedEvents && typeof events.on === "function") {
       subscribedEvents = events;
-      events.on("analysis.change", publish);
-      events.on("ply", publish);
+      events.on("analysis.change", () => publish());
+      events.on("ply", () => publish());
     }
   }
 
@@ -90,7 +91,8 @@
 
   window.addEventListener("message", event => {
     if (event.source !== window || event.origin !== location.origin || event.data?.channel !== "lfs-move-preview-state-request") return;
-    connect();
+    if (event.data.fenOnly && window.site?.analysis?.asyncReady && window.site.analysis.chessground) publish(true);
+    else connect();
   });
 
   const observer = new MutationObserver(scheduleConnect);

@@ -248,6 +248,36 @@ test("right-click move preview stays visual and restores the live board", {
       assert.deepEqual(results, [true, "true", "true", "true", "false", "false"]);
     });
 
+    await t.test("AltGr reuses one aligned tint without rebuilding or measuring the layers", async () => {
+      await settle();
+      const result = await evaluate(`(() => {
+        const wrapper = board.closest(".cg-wrap");
+        const tint = wrapper.querySelector(".lfs-preview-tint");
+        const observer = new MutationObserver(() => {});
+        observer.observe(wrapper, { childList: true });
+        const rect = wrapper.getBoundingClientRect;
+        let reads = 0;
+        wrapper.getBoundingClientRect = function() { reads++; return rect.call(this); };
+        const press = repeat => document.dispatchEvent(new KeyboardEvent("keydown", {
+          key: "AltGraph", code: "AltRight", repeat
+        }));
+        try {
+          press(false);
+          press(true);
+          const same = document.getElementById("lfs-move-preview-mix") === tint;
+          const opacity = getComputedStyle(tint).opacity;
+          press(false);
+          return [same, Number(opacity), Number(getComputedStyle(tint).opacity), reads,
+            observer.takeRecords().length, sessionStorage.getItem("lfs-preview-lock")];
+        } finally {
+          observer.disconnect();
+          wrapper.getBoundingClientRect = rect;
+          document.querySelector('#lfs-preview-lock[aria-pressed=true]')?.click();
+        }
+      })()`);
+      assert.deepEqual(result, [true, await evaluate("previewSettings.movePreviewMixPercent / 100"), 0, 0, 0, "0"]);
+    });
+
     await t.test("lock tint, native selection and continuation across preview inputs", async () => {
       const toggle = () => evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{code:'AltRight',key:'AltGraph'}))");
       const click = async (y, alt = 0) => {
@@ -1390,6 +1420,56 @@ test("right-click move preview stays visual and restores the live board", {
       await evaluate("previewSettings.userArrowMode = 'normal'; LichessMovePreview.update(previewSettings)");
       assert.equal(await evaluate("document.getElementById('lfs-move-preview')"), null);
       await evaluate("previewSettings.userArrowMode = 'rightClickPreview'; LichessMovePreview.update(previewSettings)");
+    });
+
+    await t.test("preview skips unrelated history, checks the live node, and intersects ambiguous rights", async () => {
+      const result = await evaluate(`(() => {
+        const fen = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1";
+        setBoardFen(fen);
+        const data = document.getElementById("page-init-data");
+        data.textContent = JSON.stringify({ moves: [
+          { fen }, { fen: fen.replace("KQkq", "Qkq") },
+          ...Array.from({ length: 200 }, (_, i) => ({ fen: "4k3/8/8/8/8/8/8/4K3 w - - 0 " + (i + 1) }))
+        ] });
+        const sendFen = (value, identity) => window.dispatchEvent(new MessageEvent("message", {
+          source: window, origin: location.origin, data: { channel: "lfs-move-preview-fen",
+            fen: value, variant: "standard", identity }
+        }));
+        const original = LichessMovePreviewBoard.parseFen;
+        const query = document.querySelectorAll;
+        let parsed = 0, scans = 0;
+        LichessMovePreviewBoard.parseFen = value => { parsed++; return original(value); };
+        document.querySelectorAll = function(selector) {
+          if (selector.includes(".analyse__moves")) scans++;
+          return query.call(this, selector);
+        };
+        const select = () => {
+          parsed = scans = 0;
+          board.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 2,
+            pointerId: 7, clientX: 288, clientY: 480 }));
+          const canCastle = !!document.querySelector("#lfs-move-preview-drag square[data-key=g1]");
+          return { canCastle, parsed, scans };
+        };
+        try {
+          sendFen("4k3/8/8/8/8/8/8/4K3 w - - 0 1", "stale");
+          const fallback = select();
+          LichessMovePreview.restore();
+          sendFen(fen, "live");
+          const live = select();
+          sendFen(fen, "live");
+          const stillActive = LichessMovePreview.isActive();
+          sendFen(fen, "different-node");
+          return { fallback, live, stillActive, stopped: !LichessMovePreview.isActive() };
+        } finally {
+          LichessMovePreview.restore();
+          document.querySelectorAll = query;
+          LichessMovePreviewBoard.parseFen = original;
+        }
+      })()`);
+      assert.equal(result.fallback.canCastle, false);
+      assert.equal(result.fallback.parsed, 2);
+      assert.deepEqual(result.live, { canCastle: true, parsed: 0, scans: 0 });
+      assert.equal(result.stillActive && result.stopped, true);
     });
 
     await t.test("animated piece style writes skip snapshots but real position changes still restore", async () => {
