@@ -101,6 +101,63 @@ test("hover follows the glow duration, keeping inactive presets out of the page"
   assert.deepEqual(calls, [["cancel", "hover"]]);
 });
 
+test("one replay cue follows the actual duration, including puzzle intros and interrupted runs", () => {
+  const { catalog, configure, calls, fx, attrs, location, sound } = fixture();
+  const play = fx.play;
+  fx.play = (...args) => { play(...args); return () => calls.push(["stop"]); };
+  configure({});
+  assert.equal(catalog.playReplay(200, 150), undefined);
+  const active = configure({ movereplay:synth });
+  assert.equal(active.movereplay.patch.sync, true);
+  assert.equal(catalog.playReplay(0, 150), undefined);
+  location.pathname = "/training/example";
+  attrs.add("data-lfs-puzzle-intro-active");
+  const stop = catalog.playReplay(5200, 355);
+  const other = catalog.playReplay(43, 400);
+  stop();
+  other();
+  assert.deepEqual(calls.splice(0), [["movereplay","air",1,5200,355], ["stop"],
+    ["movereplay","air",1,43,400], ["stop"]]);
+  configure({ movereplay:{ ...synth, patch:{ preset:"tick", sync:false, duration:110 } } });
+  catalog.playReplay(3500, 500);
+  assert.deepEqual(calls.splice(0), [["movereplay","tick",1,110,500]]);
+  sound.theme = "silent";
+  catalog.playReplay(200, 550);
+  assert.deepEqual(calls, [["stop"]]);
+});
+
+test("a loop uses the actual run length even when the previous setting was one-shot", () => {
+  const { catalog, configure, calls, fx } = fixture();
+  const patch = { loop:true, sync:false, duration:210 };
+  const envelope = { attackMs:25, releaseMs:125 };
+  const active = configure({ movereplay:{ ...synth, patch, envelope }, move:{ ...synth, patch } });
+  assert.equal(active.move.patch.loop, undefined);
+  fx.play = (value, start, ms, reverse, site, options) => {
+    calls.push([value.loop, value.duration, ms, { ...options.envelope }]);
+  };
+  catalog.playReplay(7100, 150);
+  catalog.playReplay(35, 155);
+  assert.deepEqual(calls, [[true,210,7100,envelope], [true,210,35,envelope]]);
+});
+
+test("a late file load cannot resurrect a cancelled replay and file sync follows the entire run", async () => {
+  const { catalog, configure, calls, fx, sound } = fixture();
+  const pending = Promise.withResolvers();
+  sound.load = () => pending.promise;
+  const envelope = { attackMs:12, releaseMs:50 };
+  fx.play = (_, start, ms, reverse, site, options) =>
+    calls.push([options.channel, options.volume, options.loopMs, start, { ...options.envelope }]);
+  configure({ movereplay:{ source:"custom:test.wav", volume:40, sync:true, envelope } });
+  const cancel = catalog.playReplay(1234, 150);
+  cancel();
+  pending.resolve({ buffer:{} });
+  await new Promise(setImmediate);
+  assert.deepEqual(calls, []);
+  catalog.playReplay(4321, 200);
+  await new Promise(setImmediate);
+  assert.deepEqual(calls, [["movereplay",.4,4321,200,envelope]]);
+});
+
 test("SAN overrides keep checks and mates separate and special moves inherit unless configured", async () => {
   const { calls, configure, sound } = fixture();
   const base = { move:synth, capture:synth, check:synth, checkmate:synth };

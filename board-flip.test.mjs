@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import "./colors.js";
 import "./settings.js";
 import { boardFlipFrames, animateBoardFlip, animateBufferedBoardFlip, prepareBufferedFlip,
-  rewindSettings, replayDistance, replaySchedule, replayTiming } from "./board-flip.mjs";
+  rewindSettings, replayDistance, replaySchedule, replayTiming, previewReplaySchedule, snapshotTiming } from "./board-flip.mjs";
 
 const { defaults, normalize } = globalThis.LichessSettings;
 
@@ -16,6 +16,39 @@ test("replay limit scales slowdown and overlap together only for longer sequence
     .map(({ start, end }) => ({ start: start / 2, end: end / 2 })));
   assert.equal(replayTiming(capped, 4).duration, 600);
   assert.equal(replayTiming(capped, 4).boundary(1), 100);
+});
+
+test("snapshot playback uses the exact shared ply, independent speeds, overlap and a single time limit", () => {
+  const root = {}, shared = {}, transposition = { turn: "b" };
+  const makeLine = (states, distances) => ({ index: distances.length, states,
+    moves: distances.map(col => ({ from:{row:0,col:0}, to:{row:0,col} })) });
+  const a = makeLine([root, shared, {}, transposition], [1, 1, 6]);
+  const b = makeLine([root, shared, {}, {...transposition}, {}], [1, 1, 6, 3]);
+  const timing = normalize({ boardFlipReplayPlyMs: 200, boardFlipRewindPlyMs: 300, boardFlipReplayMoves: 0,
+    previewSnapshotSpeed: 2, previewRewindOverlapPercent: 35, moveAnimationTimeDistance: true,
+    moveAnimationDistanceFactor: .4, boardFlipReplaySlowdownPercent: 100 });
+  const fast = snapshotTiming(timing);
+  const steps = previewReplaySchedule(fast, a, b);
+  assert.deepEqual(steps.map(({line, index}) => [line === a ? "a" : "b", index]),
+    [["a",2],["a",1],["b",2],["b",3],["b",4]]);
+  const times = steps.map(({ start, end }) => ({ start, end }));
+  assert.deepEqual(times.slice(0, 2), replaySchedule(rewindSettings(fast), 2, [6, 1]));
+  assert.equal(steps[1].end, steps[2].start);
+  assert.equal(steps[2].start, 450);
+  assert.deepEqual(times.slice(2), replaySchedule(fast, 3, [1, 6, 3])
+    .map(({start, end}) => ({start:start+450, end:end+450})));
+  assert.equal(steps.at(-1).end, 900);
+  assert.equal(previewReplaySchedule(timing, a, b).at(-1).end, 1800);
+  assert.deepEqual(previewReplaySchedule(fast, a, b, 4), []);
+  assert.deepEqual(previewReplaySchedule(fast, a, a), []);
+  const capped = previewReplaySchedule({ ...fast, boardFlipReplayMaxMs: 600 }, a, b);
+  assert.equal(capped[1].end, 300);
+  assert.equal(capped.at(-1).end, 600);
+  const instant = previewReplaySchedule({ ...fast, boardFlipRewindPlyMs: 0 }, a, b);
+  assert.equal(instant[1].end, 0);
+  assert.equal(instant.at(-1).end, 450);
+  assert.equal(normalize({ previewSnapshotSpeed: 0 }).previewSnapshotSpeed, .25);
+  assert.equal(normalize({ previewSnapshotHoverScale: 50 }).previewSnapshotHoverScale, 3);
 });
 
 test("popup and full board share timing, angles and relative perspective", () => {

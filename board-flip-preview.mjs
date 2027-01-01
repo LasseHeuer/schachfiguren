@@ -1,4 +1,4 @@
-import { animateBufferedBoardFlip, rewindSettings, replayDistance, replayTiming, replaySchedule } from "./board-flip.mjs";
+import { animateBufferedBoardFlip, rewindSettings, snapshotTiming, replayDistance, replayTiming, replaySchedule } from "./board-flip.mjs";
 
 export { replayTiming };
 
@@ -76,7 +76,7 @@ export function createFlipPreview(panel) {
 // independent animation tracks and can be played in either direction.
 const opening = ["e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "f8c5", "d2d3", "d7d6", "b1c3", "g8f6"];
 
-export function createTimingPreview(panel) {
+export function createTimingPreview(panel, playSound) {
   const board = panel.querySelector(".timing-board");
   const track = panel.querySelector(".timing-track div");
   const buttons = panel.querySelectorAll("[data-replay]");
@@ -91,11 +91,13 @@ export function createTimingPreview(panel) {
     }
     return cell;
   });
-  let settings, timer;
+  let settings, timer, stopSound;
   let reverse = false;
   const animations = [];
   function stop() {
     clearTimeout(timer);
+    stopSound?.();
+    stopSound = null;
     for (const animation of animations.splice(0)) animation.cancel();
   }
 
@@ -135,6 +137,7 @@ export function createTimingPreview(panel) {
       return { node, frames, ...schedule[i] };
     });
     function start() {
+      if (duration) stopSound = playSound?.(duration);
       for (const { node, frames, start, end } of tracks) {
         animations.push(node.animate({ transform: frames, zIndex: [1, 1] }, {
           delay: start, duration: end - start, fill: "forwards", easing: "ease-in-out",
@@ -147,8 +150,9 @@ export function createTimingPreview(panel) {
   buttons.forEach(button => button.addEventListener("click", () => play(button.dataset.replay === "reverse")));
   return {
     stop,
-    show(values, backwards = reverse) {
-      settings = values;
+    show(values, backwards = reverse, snapshots = false) {
+      settings = snapshots ? snapshotTiming(values) : values;
+      panel.querySelector(".flip-actions strong").textContent = snapshots ? "Snapshot-Tempo" : "Zugvorschau";
       cells.forEach((cell, index) => {
         cell.style.backgroundColor = (Math.floor(index / 8) + index) % 2 ? settings.boardDarkDark : settings.boardLightDark;
       });

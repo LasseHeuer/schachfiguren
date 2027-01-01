@@ -135,9 +135,16 @@
           </div>
           <div class="control-grid compact-grid">
             <label class="field"><span>Wegeanalyse · Farbabweichung</span><input type="range" min="0" max="100" step="1" data-setting="routeColorVariationPercent"><output data-value-for="routeColorVariationPercent"></output></label>
+            <label class="field"><span>Größe der Zugnummern</span><input type="range" min="60" max="150" step="5" data-setting="previewNumberSizePercent"><output data-value-for="previewNumberSizePercent"></output></label>
             <label class="field"><span>Breite der Snapshot-Bretter</span><input type="range" min="64" max="192" step="8" data-setting="previewSnapshotWidthPx"><output data-value-for="previewSnapshotWidthPx"></output></label>
-            <label class="field"><span>Vorschauzüge: Mischmenge</span><input type="range" min="0" max="100" step="1" data-setting="movePreviewMixPercent"><output data-value-for="movePreviewMixPercent"></output></label>
-            <label class="field"><span>Vorschauzüge: Mischfarbe</span><input type="color" data-setting="movePreviewMixColor"></label>
+            <label class="field"><span>Snapshot-Zoom bei Hover</span><input type="range" min="1" max="3" step="0.05" data-setting="previewSnapshotHoverScale"><output data-value-for="previewSnapshotHoverScale"></output></label>
+            <label class="field"><span>Snapshot-Tempo</span><input type="range" min="0.25" max="4" step="0.05" data-setting="previewSnapshotSpeed"><output data-value-for="previewSnapshotSpeed"></output></label>
+            <label class="switch-field"><span>Zuglinien in der Vorschau</span><input type="checkbox" data-setting="movePreviewLinesEnabled" role="switch"></label>
+            <label class="switch-field"><span><strong>Hintergrund der Vorschau färben</strong><small>Ausgeschaltet wird das Brett eingefärbt.</small></span><input type="checkbox" data-setting="movePreviewTintBackground" role="switch"></label>
+            <label class="field"><span>Hintergrundfarbe der Vorschau</span><input type="color" data-setting="movePreviewBackgroundColor"></label>
+            <label class="field"><span>Deckkraft im Hintergrund</span><input type="range" min="0" max="100" step="1" data-setting="movePreviewBackgroundPercent"><output data-value-for="movePreviewBackgroundPercent"></output></label>
+            <label class="field"><span>Deckkraft auf dem Brett</span><input type="range" min="0" max="100" step="1" data-setting="movePreviewMixPercent"><output data-value-for="movePreviewMixPercent"></output></label>
+            <label class="field"><span>Brettfarbe der Vorschau</span><input type="color" data-setting="movePreviewMixColor"></label>
           </div>
         </section>
 

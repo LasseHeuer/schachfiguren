@@ -31,6 +31,22 @@ test("automation shares one bounded, logarithmic curve between editor and audio"
   }
 });
 
+test("loop normalization closes all lanes without mutating the source or the presets", () => {
+  for (const preset of Object.keys(synth.presets)) {
+    const original = synth.normalize({ preset });
+    const loop = synth.normalize({ ...original, loop: true });
+    assert.equal(loop.loop, true);
+    for (const [key, list] of Object.entries(loop.points)) {
+      assert.deepEqual(list.at(-1), [1, list[0][1]]);
+      near(synth.sample(loop, key, 0), synth.sample(loop, key, 1));
+      assert.deepEqual(list.slice(0, -1), original.points[key].slice(0, -1));
+    }
+    assert.deepEqual(synth.normalize(loop), loop);
+    assert.deepEqual(synth.normalize({ preset }), original);
+  }
+  assert.equal(synth.normalize({ loop: "false" }).loop, false);
+});
+
 test("malformed points, oversized curves and invalid sources cannot poison playback", () => {
   const bad = synth.normalize({ preset: "__proto__", noise: "unknown", duration: -50, volume: Infinity,
     points: { high: [[0, 100], [0, 888], [1, 200]], pan: [[0, -900], [1, 500]],
@@ -45,11 +61,14 @@ test("malformed points, oversized curves and invalid sources cannot poison playb
 function audioContext() {
   const sources = [], curves = [];
   const param = () => ({
-    setValueAtTime() { return this; }, linearRampToValueAtTime() { return this; }, cancelAndHoldAtTime() {}, cancelScheduledValues() {},
+    events: [],
+    setValueAtTime(v, t) { this.events.push(["set", v, t]); return this; },
+    linearRampToValueAtTime(v, t) { this.events.push(["ramp", v, t]); return this; },
+    cancelAndHoldAtTime(t) { this.events.push(["hold", t]); }, cancelScheduledValues() {},
     setValueCurveAtTime(samples, start, duration) { curves.push({ samples, start, duration }); },
   });
   const node = () => ({
-    connect(to) { return to; }, disconnect() {}, gain: param(), Q: param(), frequency: param(), pan: param(),
+    connect(to) { this.output = to; return to; }, disconnect() {}, gain: param(), Q: param(), frequency: param(), pan: param(),
     start(t, offset) { sources.push(this); this.startTime = t; this.offset = offset; }, stop(t) { this.endTime = t; },
   });
   return { currentTime: 10, state: "running", sources, curves, sampleRate: 44100, destination: node(),
@@ -224,6 +243,95 @@ test("buffered flip uses the visual clock only once, excluding long replays and 
   b.effect.onfinish();
   assert.equal(events.length, 3);
   assert.equal(cancelled, 1, "natural completion lets a longer custom sound finish");
+});
+
+test("only replay tracks trigger the sequence sound, starting at the edge for their precise duration", t => {
+  const sounds = [];
+  globalThis.document = { timeline: { currentTime: 100 } };
+  globalThis.Animation = class { cancel() {} };
+  globalThis.LichessSoundCatalog = {
+    playReplay(duration, start) { sounds.push([duration, start]); return () => sounds.push("cancel"); }
+  };
+  t.after(() => { delete globalThis.LichessSoundCatalog; delete globalThis.Animation; delete globalThis.document; });
+  const face = () => ({ offsetWidth: 450, style: {}, animate() { return this.effect = { cancel() {} }; } });
+  const config = { ...defaults, boardFlipSound: {enabled:false}, boardFlipThicknessPercent: 0 };
+  const run = durations => animateBufferedBoardFlip(face(), face(), config, () => {},
+    durations.map(endTime => ({getComputedTiming: () => ({endTime})})));
+  run([])();
+  run([110, 110])();
+  run([3200, 3200])();
+  assert.deepEqual(sounds, [[110,355],"cancel",[3200,355],"cancel"]);
+});
+
+test("a loop renders one cycle, joins both channels and shapes the entire run just once", async () => {
+  const ctx = audioContext(), pending = Promise.withResolvers();
+  let renders = 0;
+  const isolated = { document: { hidden: false, addEventListener() {} }, performance: { now: () => 10 },
+    OfflineAudioContext: class {
+      constructor(channels, length, sampleRate) {
+        renders++;
+        const data = Array.from({ length: channels }, (_, i) => {
+          const samples = new Float32Array(length);
+          samples.fill(i + 1, sampleRate * .2);
+          return samples;
+        });
+        return { ...audioContext(), sampleRate, startRendering: async () => {
+          await pending.promise;
+          return { length, sampleRate, getChannelData: ch => data[ch] };
+        } };
+      }
+    } };
+  vm.runInNewContext(readFileSync(new URL("./flip-sound.js", import.meta.url), "utf8"), isolated);
+  const fx = isolated.LichessFlipSound, channel = "movereplay";
+  const patch = { duration:200, loop:true, sync:true };
+  const play = duration => fx.play(patch, 120, duration, false, { ctx },
+    { channel, volume:.5, envelope:{attackMs:100, releaseMs:300} });
+  const cancelled = play(520);
+  cancelled();
+  const long = play(7140);
+  assert.equal(ctx.sources.length, 0);
+  pending.resolve();
+  await new Promise(setImmediate);
+  assert.equal(ctx.sources.length, 1, "an obsolete hover stays silent even after preparation");
+  const source = ctx.sources[0];
+  const events = src => src.output.gain.events.map(([type,v,t]) => [type,v,Math.round((t-src.startTime)*1000)]);
+  assert.equal(source.loop, true);
+  near(source.loopEnd, .2);
+  near(source.endTime - source.startTime, 7.14);
+  assert.deepEqual(events(source), [["set",0,0],["ramp",.5,100],["set",.5,6840],["ramp",0,7140]]);
+  assert.equal(source.buffer.length, 48000 * .206);
+  for (let ch = 0; ch < 2; ch++) {
+    const data = source.buffer.getChannelData(ch);
+    near(data[0], ch + 1);
+    near(data[144], (ch + 1) / 2);
+    near(data[288], 0);
+  }
+  source.onended();
+  await long.finished;
+  const short = play(32);
+  const next = ctx.sources[1];
+  assert.equal(renders, 1);
+  assert.equal(source.buffer, next.buffer);
+  near(next.endTime - next.startTime, .032);
+  assert.deepEqual(events(next), [["set",0,0],["ramp",.5,8],["ramp",0,32]]);
+  ctx.currentTime = next.startTime + .002;
+  short();
+  assert.equal(next.output.gain.events.at(-2)[0], "hold", "cancellation never jumps to full volume");
+  near(next.endTime, ctx.currentTime + .004);
+  await short.finished;
+});
+
+test("a linked file repeats to the exact replay end and cancellation fades it immediately", t => {
+  const ctx = audioContext();
+  globalThis.document = { hidden: false };
+  t.after(() => { delete globalThis.document; });
+  const buffer = { duration: .12 };
+  const stop = synth.play(undefined, performance.now(), 0, false, { ctx }, { channel:"movereplay", buffer, loopMs:4500 });
+  assert.equal(ctx.sources[0].loop, true);
+  near(ctx.sources[0].endTime - ctx.sources[0].startTime, 4.5);
+  ctx.currentTime += .1;
+  stop();
+  near(ctx.sources[0].endTime, 10.104);
 });
 
 test("game waits for both faces, then applies the MAIN audio reply to the entire buffered turn", async t => {

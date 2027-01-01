@@ -438,22 +438,27 @@ export function animateBufferedBoardFlip(first, second, settings, finish, replay
   const tint = blend && (fade ? blend[1] : [...blend[0], colors.to]);
   animateEdge(second, fade ? incoming : parts, tint ?? (colors && [colors.to]), fade ? fromEdge : fromStart, cleanup);
   let end = back;
+  let replayDuration = 0;
   let duration = incoming.duration;
   for (const effect of replay) {
     const animation = new Animation(effect, document.timeline);
     fromEdge(animation);
     cleanup.push(() => animation.cancel());
     const length = effect.getComputedTiming().endTime;
+    replayDuration = Math.max(replayDuration, length);
     if (length > duration) {
       end = animation;
       duration = length;
     }
   }
-  let stopped = false, start, stopSound;
+  let stopped = false, start, stopSound, stopReplaySound;
   const cancel = (completed = false) => {
     if (stopped) return;
     stopped = true;
-    if (!completed) stopSound?.();
+    if (!completed) {
+      stopSound?.();
+      stopReplaySound?.();
+    }
     away.onfinish = null;
     end.onfinish = null;
     for (const dispose of cleanup) dispose();
@@ -489,6 +494,7 @@ export function animateBufferedBoardFlip(first, second, settings, finish, replay
     stopSound = sound;
     stop.startTime = start = stopSound?.startTime == null ? epoch : stopSound.startTime - delay;
     for (const [motion, offset] of tracks) motion.startTime = start + offset;
+    if (replayDuration) stopReplaySound = globalThis.LichessSoundCatalog?.playReplay?.(replayDuration, start + cut);
   }
   // A busy game page can spend a whole frame in layout after creating the
   // effects. Keep frame zero pinned until the browser has processed both
@@ -607,4 +613,49 @@ export function replaySchedule(settings, count, distances) {
     start: boundary(i) * scale,
     end: i === count - 1 ? duration : boundary(i + 1) * scale + windowMs,
   }));
+}
+
+export function snapshotTiming(settings) {
+  const speed = settings.previewSnapshotSpeed ?? 1;
+  return { ...settings, boardFlipReplayPlyMs: settings.boardFlipReplayPlyMs / speed,
+    boardFlipRewindPlyMs: (settings.boardFlipRewindPlyMs ?? settings.boardFlipReplayPlyMs) / speed };
+}
+
+// Preview lines share immutable states up to the exact fork, even when
+// nobody saved a snapshot there. Equal positions reached later are distinct.
+export function previewReplaySchedule(settings, from, to, maxSteps = Infinity) {
+  let fork = 0, hi = Math.min(from.index, to.index);
+  while (fork < hi) {
+    const mid = Math.ceil((fork + hi) / 2);
+    if (from.states[mid] === to.states[mid]) fork = mid;
+    else hi = mid - 1;
+  }
+  if (from.index + to.index - 2 * fork > maxSteps) return [];
+
+  const steps = [];
+  let duration = 0;
+  function append(line, reverse) {
+    const moves = line.moves.slice(fork, line.index);
+    if (!moves.length) return;
+    if (reverse) moves.reverse();
+    const distances = moves.map(({ from, to }) => Math.hypot(to.col - from.col, to.row - from.row));
+    const timing = reverse ? rewindSettings(settings) : settings;
+    const schedule = replaySchedule({ ...timing, boardFlipReplayMaxMs: 0 }, moves.length, distances);
+    for (const [i, { start, end }] of schedule.entries()) {
+      const index = reverse ? line.index - i - 1 : fork + i + 1;
+      steps.push({ line, index, start: duration + start, end: duration + end });
+    }
+    duration += schedule.at(-1).end;
+  }
+  // Finish the return to the fork before allowing overlap on the new line.
+  append(from, true);
+  append(to, false);
+  const limit = settings.boardFlipReplayMaxMs;
+  if (limit > 0 && duration > limit) {
+    for (const step of steps) {
+      step.start = step.start / duration * limit;
+      step.end = step.end / duration * limit;
+    }
+  }
+  return steps;
 }

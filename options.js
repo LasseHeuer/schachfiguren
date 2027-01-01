@@ -34,6 +34,10 @@
     if (control.type !== "range") return;
     const output = control.closest("label").querySelector(`[data-value-for="${control.dataset.setting}"]`);
     if (!output) return;
+    if (["previewSnapshotSpeed", "previewSnapshotHoverScale"].includes(control.dataset.setting)) {
+      output.value = Number(control.value).toLocaleString("de-DE") + "×";
+      return;
+    }
     if (["threatMoveDepth", "defenseHighlightDepth", "wedgePotentialCutoffValue", "wedgePotentialPerPieceCount"].includes(control.dataset.setting)) {
       output.value = control.value;
       return;

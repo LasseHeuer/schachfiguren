@@ -145,10 +145,10 @@
     if (!timingPanel || timingPanel.hidden) return;
     const { createTimingPreview } = await import("./board-flip-preview.mjs");
     if (revision !== timingRevision) return;
-    timingPreview ??= createTimingPreview(timingPanel);
+    timingPreview ??= createTimingPreview(timingPanel, previewReplaySound);
     const key = event?.target?.dataset.setting;
     const direction = key === "boardFlipRewindPlyMs" ? true : key === "boardFlipReplayPlyMs" ? false : undefined;
-    timingPreview.show(currentSettings, direction);
+    timingPreview.show(currentSettings, direction, key === "previewSnapshotSpeed");
   }
   timingPanel?.addEventListener("input", updateReplayTimes);
   timingPanel?.addEventListener("change", updateReplayTimes);
@@ -179,6 +179,7 @@
   }
 
   function formatOutput(control) {
+    if (["previewSnapshotSpeed", "previewSnapshotHoverScale"].includes(control.dataset.setting)) return Number(control.value).toLocaleString("de-DE") + "×";
     if (["threatMoveDepth", "defenseHighlightDepth", "wedgePotentialCutoffValue", "wedgePotentialPerPieceCount"].includes(control.dataset.setting)) {
       return control.value;
     }
@@ -421,7 +422,20 @@
     });
   }
 
-  async function previewSound(event, source, volume) {
+  function previewReplaySound(duration) {
+    const event = soundCatalog.events.find(item => item.sync === "replay");
+    const setting = currentSoundSettings[event.key];
+    if (setting?.source === "synth") {
+      return globalThis.LichessFlipSound.play(eventPatch(event), performance.now(), duration,
+        false, null, { channel: event.key, envelope: setting.envelope });
+    }
+    if (setting?.source?.startsWith("custom:")) {
+      previewSound(event, setting.source, setting.volume ?? 100, duration);
+      return stopSoundPreview;
+    }
+  }
+
+  async function previewSound(event, source, volume, duration = 1000) {
     if (source === "synth") return previewSynth(event);
     stopSoundPreview();
     const revision = previewRevision;
@@ -447,7 +461,9 @@
       }
       const buffer = await previewFile.job;
       if (revision !== previewRevision) return;
-      fx.play(undefined, performance.now(), 0, false, null, { buffer, channel: "preview", volume: Number(volume) / 100 });
+      const loopMs = event.sync === "replay" && currentSoundSettings[event.key]?.sync ? duration : undefined;
+      fx.play(undefined, performance.now(), 0, false, null, { buffer, loopMs, channel: "preview",
+        volume: Number(volume) / 100, envelope: currentSoundSettings[event.key]?.envelope });
     } catch {
       if (revision === previewRevision) soundFolderStatus.textContent = "Soundvorschau konnte nicht abgespielt werden.";
     }
@@ -530,9 +546,12 @@
   function previewSynth(event) {
     stopSoundPreview();
     const patch = eventPatch(event);
-    const stop = globalThis.LichessFlipSound.play(patch, performance.now(),
-      eventDuration(event) ?? patch.duration, false, null, { channel: "preview" });
-    if (stop && event === selectedEvent) eventEditor?.play(stop.startTime);
+    // Audition at least two passes so the seam is audible even with long cycles.
+    const ms = eventDuration(event) ?? patch.duration;
+    const duration = patch.loop ? Math.max(ms, 2 * patch.duration) : ms;
+    const stop = globalThis.LichessFlipSound.play(patch, performance.now(), duration, false, null,
+      { channel: "preview", envelope: currentSoundSettings[event.key]?.envelope });
+    if (stop && event === selectedEvent) eventEditor?.play(stop.startTime, duration);
   }
 
   function updateSoundLabel(event) {
@@ -560,10 +579,11 @@
 
   function showEventEditor() {
     if (eventPanel.hidden || !eventEditor) return;
-    const glow = selectedEvent.sync === "glow";
-    eventPanel.querySelector("#event-synth-sync").parentElement.title = glow
-      ? "Dauer des Glanzes auf der Figur" : "Eingestellte Grunddauer der Zuganimation, mindestens 80 ms";
-    eventEditor.show(eventPatch(selectedEvent), eventDuration(selectedEvent), glow ? "Mit Glanz" : "Zugzeit");
+    const glow = selectedEvent.sync === "glow", replay = selectedEvent.sync === "replay";
+    eventPanel.querySelector("#event-synth-sync").parentElement.title = replay
+      ? "An die Dauer der ganzen Zugfolge anpassen oder einmal mit fester Länge starten"
+      : glow ? "Dauer des Glanzes auf der Figur" : "Eingestellte Grunddauer der Zuganimation, mindestens 80 ms";
+    eventEditor.show(eventPatch(selectedEvent), eventDuration(selectedEvent), replay ? "Ganze Dauer" : glow ? "Mit Glanz" : "Zugzeit", replay);
   }
   import("./flip-sound-editor.mjs").then(({ createSoundEditor }) => {
     eventEditor = createSoundEditor(eventPanel, saveEventPatch, "event-");
@@ -573,6 +593,7 @@
   function useSynth(patch) {
     const value = structuredClone(patch);
     if (!selectedEvent.sync) value.sync = false;
+    if (selectedEvent.sync !== "replay") delete value.loop;
     const previous = currentSoundSettings[selectedEvent.key];
     const previousSource = previous?.source === "synth" ? previous.previousSource : previous?.source;
     saveSound({ source: "synth", patch: value, previousSource });
@@ -585,7 +606,7 @@
     const patch = key === "flip"
       ? { ...globalThis.LichessFlipSound.normalize(currentSettings.boardFlipSound), variants: currentSettings.boardFlipSound.variants }
       : currentSoundSettings[key].patch;
-    useSynth({ ...patch, enabled: true, sync: false, duration: patch.sync
+    useSynth({ ...patch, enabled: true, sync: false, duration: patch.sync && !patch.loop
       ? (key === "flip" ? currentSettings.boardFlipDurationMs : eventDuration(soundCatalog.events.find(e => e.key === key)))
       : patch.duration });
   };
@@ -724,6 +745,42 @@
     };
     volume.onchange = playButton.onclick;
     if (!editing && !silent) row.append(volumeLabel);
+    if (event.sync === "replay") {
+      if (selected.source.startsWith("custom:")) {
+        const label = document.createElement("label");
+        label.className = "switch-setting";
+        const sync = document.createElement("input");
+        sync.type = "checkbox";
+        sync.role = "switch";
+        sync.checked = setting.sync === true;
+        sync.onchange = () => { saveSound({ sync: sync.checked }); playButton.click(); };
+        label.append("Ganze Dauer · Datei wiederholen", sync);
+        row.append(label);
+      }
+      const help = document.createElement("p");
+      help.className = "sound-help";
+      help.textContent = editing
+        ? "„Ganze Dauer“ passt die Kurve an die Zugfolge an. „Loop“ koppelt die Kurvenenden und wiederholt den Klang bis zum letzten Zug. Der Regler bestimmt dann die Länge einer Schleife."
+        : "Für Snapshots, Rücklauf, Self Play und Rätsel. „Ganze Dauer“ folgt der Zugfolge. Ausgeschaltet erklingt der Ton einmal beim Start.";
+      row.append(help);
+      if (!silent) {
+        const controls = document.getElementById("replay-envelope").content.cloneNode(true);
+        const envelope = { ...setting.envelope };
+        for (const control of controls.querySelectorAll("[data-ramp]")) {
+          const key = control.dataset.ramp;
+          const output = control.nextElementSibling;
+          control.value = envelope[key] ?? 5;
+          output.value = control.value + " ms";
+          control.oninput = () => {
+            output.value = control.value + " ms";
+            envelope[key] = control.valueAsNumber;
+            saveSound({ envelope: { ...envelope } });
+          };
+          control.onchange = playButton.onclick;
+        }
+        row.append(controls);
+      }
+    }
     if (!editing) {
       const help = document.createElement("p");
       help.className = "sound-help";

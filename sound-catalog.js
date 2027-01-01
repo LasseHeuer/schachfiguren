@@ -6,7 +6,7 @@
   function group(label, entries, kind = "site") {
     for (const [id, title, preset = "chime", duration = 420, volume = 40, sync, packs] of entries) {
       events.push({ id, key: id.toLowerCase(), file: id[0].toUpperCase() + id.slice(1),
-        label: title, group: label, kind, packs, sync, patch: { preset, duration, volume, sync: sync === "glow" } });
+        label: title, group: label, kind, packs, sync, patch: { preset, duration, volume, sync: sync === "glow" || sync === "replay" } });
     }
   }
   group("Figuren", [
@@ -21,6 +21,9 @@
     ["checkmate", "Schachmatt", "sparkle", 720, 48],
     ["explosion", "Explosion", "impact", 540, 64],
   ]);
+  group("Züge", [
+    ["moveReplay", "Zugablauf · Vor- und Rücklauf", "air", 320, 28, "replay"],
+  ], "board");
   group("Sonderzüge", [
     ["castle", "Rochade", "double", 245, 50, "move"],
     ["promotion", "Umwandlung", "sparkle", 500, 48, "move"],
@@ -63,9 +66,10 @@
   group("Countdown", Array.from({ length: 11 }, (_, i) => [`countDown${i}`, `Countdown ${i}`, "tick", 130, 34]));
 
   let active = {};
-  let flipPatch, primeId = 0;
+  let flipPatch, primeId = 0, replayId = 0;
   const durationFor = (event, settings) => event.sync === "glow" ? settings.defenseHighlightDurationMs
-    : event.sync === "move" ? Math.max(80, settings.moveAnimationDuration) : null;
+    : event.sync === "move" ? Math.max(80, settings.moveAnimationDuration)
+    : event.sync === "replay" ? 1000 : null; // Audition length. Live runs supply their own.
 
   // Send only configured sources and their active curves across the isolated
   // world boundary. Stored variants stay private to the editor.
@@ -76,9 +80,14 @@
       if (!setting || typeof setting.source !== "string") continue;
       const { source, volume } = setting;
       const item = active[event.key] = { source, volume, kind: event.kind };
+      if (event.sync === "replay") {
+        if (source.startsWith("custom:")) item.sync = setting.sync === true;
+        if (setting.envelope) item.envelope = { attackMs: setting.envelope.attackMs, releaseMs: setting.envelope.releaseMs };
+      }
       if (source !== "synth") continue;
       item.patch = { ...event.patch, ...setting.patch };
       delete item.patch.variants;
+      if (event.sync !== "replay") delete item.patch.loop;
       item.duration = durationFor(event, settings) ?? item.patch.duration;
     }
     return active;
@@ -105,6 +114,15 @@
     hasMoveSynth() {
       return ["move", "capture", "check", "checkmate", "promotion", "castle", "drop"]
         .some(key => active[key]?.source === "synth");
+    },
+    playReplay(duration, start) {
+      if (!(duration > 0) || !assigned("movereplay")) return;
+      const id = ++replayId;
+      const send = detail => document.dispatchEvent(new CustomEvent("lfs-board-sound", {
+        detail: JSON.stringify({ key: "movereplay", id, ...detail }),
+      }));
+      send({ duration, start });
+      return () => send({ cancel: true });
     },
     emit(key, duration) {
       if (!assigned(key)) return;

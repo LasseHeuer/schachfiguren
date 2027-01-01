@@ -2399,22 +2399,27 @@ function animateBufferedBoardFlip(first, second, settings, finish, replay = [], 
   const tint = blend && (fade ? blend[1] : [...blend[0], colors2.to]);
   animateEdge(second, fade ? incoming : parts, tint ?? (colors2 && [colors2.to]), fade ? fromEdge : fromStart, cleanup);
   let end3 = back;
+  let replayDuration = 0;
   let duration = incoming.duration;
   for (const effect of replay) {
     const animation = new Animation(effect, document.timeline);
     fromEdge(animation);
     cleanup.push(() => animation.cancel());
     const length = effect.getComputedTiming().endTime;
+    replayDuration = Math.max(replayDuration, length);
     if (length > duration) {
       end3 = animation;
       duration = length;
     }
   }
-  let stopped = false, start4, stopSound;
+  let stopped = false, start4, stopSound, stopReplaySound;
   const cancel3 = (completed = false) => {
     if (stopped) return;
     stopped = true;
-    if (!completed) stopSound?.();
+    if (!completed) {
+      stopSound?.();
+      stopReplaySound?.();
+    }
     away.onfinish = null;
     end3.onfinish = null;
     for (const dispose of cleanup) dispose();
@@ -2443,6 +2448,7 @@ function animateBufferedBoardFlip(first, second, settings, finish, replay = [], 
     stopSound = sound;
     stop2.startTime = start4 = stopSound?.startTime == null ? epoch : stopSound.startTime - delay;
     for (const [motion, offset] of tracks) motion.startTime = start4 + offset;
+    if (replayDuration) stopReplaySound = globalThis.LichessSoundCatalog?.playReplay?.(replayDuration, start4 + cut);
   }
   if (waitForPaint && !fade) {
     for (const [motion] of tracks) motion.pause();

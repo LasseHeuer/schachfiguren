@@ -396,7 +396,7 @@
     const svg = createSvgElement("svg", { viewBox: "0 0 100 100", "aria-hidden": "true" });
     svg.classList.add("lfs-move-preview-drag-paths");
     const path = createSvgElement("path", getArrowAttributes(pieceCode[0]));
-    if (!analysisMode) svg.append(path);
+    if (!analysisMode && settings.movePreviewLinesEnabled) svg.append(path);
     layer.append(svg, piece);
     alignPreviewLayer(layer, bounds);
     drag.layer = layer;
@@ -677,6 +677,63 @@
     }));
   }
 
+  // Number destinations in play order, including captures and return visits.
+  // Keep the paths behind pieces and put the labels on a separate layer.
+  function renderMoveNumbers(session, pieceIds, moves) {
+    if (!moves.length && !session.numberLayer) return;
+    if (!session.numberLayer) {
+      session.numberLayer = createSvgElement("svg", { viewBox: "0 0 100 100", "aria-hidden": "true" });
+      session.numberLayer.classList.add("lfs-move-preview-numbers");
+      session.overlay.append(session.numberLayer);
+      session.numbers = [];
+    }
+    const { numberLayer, numbers } = session;
+    const scale = (settings.previewNumberSizePercent ?? 100) / 100;
+    // Keep earlier labels connected during each drag or replay step. Only
+    // new visits, changed occupancy and a board flip can alter their layout.
+    while (numbers.length > moves.length) {
+      const { disc, label } = numbers.pop();
+      disc.remove();
+      label.remove();
+    }
+    const visits = new Uint32Array(64), seen = new Uint32Array(64);
+    for (const { to } of moves) visits[to.row * 8 + to.col]++;
+    for (const [i, move] of moves.entries()) {
+      const { to, color } = move;
+      const key = to.row * 8 + to.col;
+      const count = visits[key], slot = seen[key]++;
+      const occupied = !!pieceIds[to.row][to.col];
+      const prior = numbers[i];
+      if (prior?.move === move && prior.occupied === occupied && prior.count === count &&
+          prior.black === session.blackOrientation && prior.settings === settings) continue;
+      const { row, col } = screenSquare(to, session.blackOrientation);
+      const columns = Math.ceil(count / 2);
+      const corner = row === 0 && col === 7;
+      const radius = Math.min((corner ? 1.55 : 1.85) * scale, 5.7 / columns);
+      const inset = corner ? 3.35 + Math.max(0, scale - 1) * 1.2 : Math.max(2, radius + .15);
+      // A single intermediate stop sits on the path. On occupied squares
+      // use the corners, distributing repeated visits along the edges.
+      const horizontal = columns === 1 ? Number(occupied) : 1 - 2 * (slot % columns) / (columns - 1);
+      const x = col * 12.5 + 6.25 + horizontal * (6.25 - inset);
+      const y = row * 12.5 + 6.25 + (count === 1 && !occupied ? 0 : (slot < columns ? -1 : 1) * (6.25 - inset));
+      const tone = !settings.monochromeBoard && (row + col) % 2 ? "dark" : "light";
+      const disc = createSvgElement("circle", { cx: x, cy: y, r: radius, fill: `var(--lfs-board-${tone}-active)` });
+      const value = String(i + 1);
+      const label = createSvgElement("text", {
+        x, y, "text-anchor": "middle", dy: "0.35em",
+        fill: color === "w" ? settings.whitePieceColor : settings.blackPieceColor,
+        "font-size": radius * Math.min(1.64, 2.64 / value.length),
+        "data-square": boardLogic.squareKey(to), "data-move-step": value
+      });
+      label.textContent = value;
+      if (prior) {
+        prior.disc.replaceWith(disc);
+        prior.label.replaceWith(label);
+      } else numberLayer.append(disc, label);
+      numbers[i] = { move, occupied, count, black: session.blackOrientation, settings, disc, label };
+    }
+  }
+
   function renderMoves(session, overlay, pieceIds, state, moves) {
     const lastMove = session.dragPreview ?? moves.at(-1) ?? session.baseState.lastMove;
     if (analysisMode) {
@@ -730,19 +787,21 @@
           "data-route-piece": b.pieceId, "data-route-step": b.number
         }));
       }
+      const scale = (settings.previewNumberSizePercent ?? 100) / 100;
       for (const stop of stops) {
         const { key, pieceId, number, square, color, tint } = stop;
         const value = Number.isFinite(number) ? String(number) : "\u221e";
         const isTarget = pieceIds[square.row][square.col] === pieceId;
         let { x, y, radius } = stop;
+        radius *= scale;
         if (isTarget) {
           // Offset only the label, leaving the route aimed at the piece.
           const { row, col } = screenSquare(square, blackOrientation);
           const corner = row === 0 && col === 7;
-          const inset = corner ? 3.45 : 1.95;
+          radius = (corner ? 1.65 : 1.9) * scale;
+          const inset = corner ? 3.45 + Math.max(0, scale - 1) * 1.2 : Math.max(1.95, radius + .05);
           x = (col + 1) * 12.5 - inset;
           y = row * 12.5 + inset;
-          radius = corner ? 1.65 : 1.9;
         }
         const tone = !settings.monochromeBoard && (square.row + square.col) % 2 ? "dark" : "light";
         svg.append(createSvgElement("circle", {
@@ -752,7 +811,6 @@
           x, y, "text-anchor": "middle", dy: "0.35em",
           fill: shade(color, tint),
           "font-size": radius * (value.length > 1 ? 1.26 : 1.64),
-          "font-weight": 800, "font-family": "Arial, sans-serif",
           "data-route-piece": pieceId, "data-square": key, "data-route-step": value
         });
         if (isTarget) label.dataset.routeEnd = "";
@@ -762,6 +820,12 @@
       svg.style.setProperty("z-index", "4", "important");
       return;
     }
+    renderMoveNumbers(session, pieceIds, moves);
+    if (lastMove && !session.replay?.closing) {
+      addSquare(overlay, lastMove.from, "last-move", session.blackOrientation);
+      addSquare(overlay, lastMove.to, "last-move", session.blackOrientation);
+    }
+    if (!settings.movePreviewLinesEnabled) return;
     const pathsByPiece = new Map();
     for (const move of moves) {
       let path = pathsByPiece.get(move.pieceId);
@@ -775,10 +839,6 @@
       element.dataset.pieceColor = path.color;
       updateArrowPath(element, path.points, session.blackOrientation);
       session.svg.append(element);
-    }
-    if (lastMove && !session.rewinding) {
-      addSquare(overlay, lastMove.from, "last-move", session.blackOrientation);
-      addSquare(overlay, lastMove.to, "last-move", session.blackOrientation);
     }
   }
 
@@ -844,14 +904,30 @@
     session.material = [top, bottom].map(element => ({ element, original: [...element.childNodes] }));
     session.materialKey = materialKey;
     boardLogic.renderMaterial(top, bottom, placement, session.blackOrientation);
+    // Pick up the site's actual material typeface once, including a score
+    // override on the first capture. Avoid style reads on replay frames.
+    if (!session.scoreFont) {
+      const score = bottom.querySelector("score") ?? top.querySelector("score");
+      if (score || !session.materialFont) {
+        const style = getComputedStyle(score ?? bottom);
+        session.overlay.style.setProperty("--lfs-score-font", style.fontFamily);
+        session.overlay.style.setProperty("--lfs-score-weight", style.fontWeight);
+        session.materialFont = true;
+        session.scoreFont = !!score;
+      }
+    }
     for (const entry of session.material) entry.preview = [...entry.element.childNodes];
+  }
+
+  function visibleLine(session) {
+    return session.replay?.current ?? session.hoverSnapshot ?? session;
   }
 
   function render(session) {
     if (active !== session || !session.board.isConnected || !session.wrapper.isConnected) return;
     // Hover changes only the rendered line. The working variation and its
     // wheel position stay intact, even when it has no snapshot of its own.
-    const { states, index, pieceIdStates, moves } = session.hoverSnapshot ?? session;
+    const { states, index, pieceIdStates, moves } = visibleLine(session);
     const state = session.dragPreview?.state ?? states[index];
     const overlay = ensureOverlay(session);
     session.blackOrientation = getWrapper(session.board)?.classList.contains("orientation-black") ?? false;
@@ -861,7 +937,7 @@
     const pieces = new Map([...overlay.querySelectorAll(":scope > piece")]
       .map(piece => [piece.dataset.previewPieceId, piece]));
     for (const child of [...overlay.children]) {
-      if (!child.matches("piece, [data-lfs-board-overlay]")) child.remove();
+      if (child !== session.numberLayer && !child.matches("piece, [data-lfs-board-overlay]")) child.remove();
     }
     const pieceIds = session.dragPreview?.pieceIds ?? pieceIdStates[index];
     session.svg = createSvgElement("svg", { viewBox: "0 0 100 100", "aria-hidden": "true" });
@@ -897,7 +973,7 @@
         element.classList.toggle("lfs-move-preview-candidate-piece", dragSquare?.row === row && dragSquare.col === col);
         const key = boardLogic.squareKey({ row, col });
         if (element.dataset.key !== key) element.dataset.key = key;
-        if (session.rewinding && element.style.left) {
+        if (session.replay && element.style.left) {
           // Keep the original layout box fixed. CSS interpolates the offset,
           // including a second move of the same piece during an overlap.
           const dx = screen.col * 100 - parseFloat(element.style.left) * 8;
@@ -970,8 +1046,11 @@
       session.mixOverlay.setAttribute("aria-hidden", "true");
     }
     showTint(session.mixOverlay, locked || session === active);
-    session.mixOverlay.style.backgroundColor = settings.movePreviewMixColor;
-    session.mixOverlay.style.opacity = String(settings.movePreviewMixPercent / 100);
+    const background = settings.movePreviewTintBackground;
+    session.mixOverlay.toggleAttribute("data-background", background);
+    session.mixOverlay.style.color = settings.movePreviewBackgroundColor;
+    session.mixOverlay.style.backgroundColor = background ? "transparent" : settings.movePreviewMixColor;
+    session.mixOverlay.style.opacity = String((background ? settings.movePreviewBackgroundPercent : settings.movePreviewMixPercent) / 100);
     alignPreviewLayer(session.mixOverlay, session.bounds);
     if (session.wrapper.lastElementChild !== session.mixOverlay) session.wrapper.append(session.mixOverlay);
   }
@@ -995,7 +1074,7 @@
     cancelPromotion();
     if (!session) return;
     closeLockPrompt(session);
-    cancelAnimationFrame(session.rewindFrame);
+    stopReplay(session);
     stopObservers();
     restoreMaterial(session);
     session.overlay?.remove();
@@ -1255,7 +1334,7 @@
       session.dragPreview = null;
       session.dragPreviewKey = null;
     }
-    setSnapshotHover(session, null);
+    resetSnapshotHover(session);
     session.index = nextIndex;
     render(session);
   }
@@ -1272,7 +1351,7 @@
   // A digit can save the displayed position before a second click confirms
   // the move. Keep the candidate and its turn together, leaving the working line intact.
   function copyVisibleLine(session) {
-    const line = copyPreviewLine(session.hoverSnapshot ?? session);
+    const line = copyPreviewLine(visibleLine(session));
     if (session.dragPreview) {
       const { state, pieceIds, ...move } = session.dragPreview;
       line.moves.push(move);
@@ -1283,15 +1362,22 @@
     return line;
   }
 
-  function setSnapshotHover(session, snapshot) {
-    session.hoverSnapshot?.tile.removeAttribute("data-previewing");
-    session.hoverSnapshot = snapshot;
+  function markSnapshot(session, snapshot) {
+    if (session.highlightedSnapshot === snapshot) return;
+    session.highlightedSnapshot?.tile.removeAttribute("data-previewing");
+    session.highlightedSnapshot = snapshot;
     snapshot?.tile.setAttribute("data-previewing", "");
+  }
+
+  function resetSnapshotHover(session) {
+    stopReplay(session);
+    session.hoverSnapshot = null;
+    markSnapshot(session, null);
   }
 
   function clearSnapshotHover(session) {
     if (!session?.hoverSnapshot || active !== session) return;
-    setSnapshotHover(session, null);
+    resetSnapshotHover(session);
     render(session);
   }
 
@@ -1305,7 +1391,9 @@
     return session.snapshotBase;
   }
 
-  function layoutSnapshotTree(root) {
+  function layoutSnapshotTree(session) {
+    const root = session.snapshotBase;
+    let columns = 0;
     // The first continuation shares its parent's row. Each sibling starts
     // below the entire previous subtree, leaving room for nested forks.
     let row = 1;
@@ -1315,22 +1403,65 @@
         const tile = child.tile;
         tile.style.gridColumn = column;
         tile.style.gridRow = row;
-        if (column > 1 && previousRow) {
-          tile.style.setProperty("--lfs-fork-rows", row - previousRow);
-          tile.classList.add("lfs-snapshot-fork");
-        }
+        columns = Math.max(columns, column);
+        if (parent === root) delete tile.dataset.parent;
+        else tile.dataset.parent = parent.tile.dataset.slot;
+        const fork = column > 1 && previousRow !== undefined;
+        tile.classList.toggle("lfs-snapshot-fork", fork);
+        if (fork) tile.style.setProperty("--lfs-fork-rows", row - previousRow);
         previousRow = row;
         if (child.children.length) place(child, column + 1);
         else row++;
       }
     }
     place(root, 1);
+    session.snapshotGrid = { columns, rows: row - 1 };
+    fitSnapshots(session);
+  }
+
+  function deleteSnapshot(session, key, snapshot) {
+    if (session !== active || session.replay?.closing || session.snapshots.get(key) !== snapshot) return;
+    const { parent, children, tile, states, index } = snapshot;
+    const fade = !settings.disableAnimations && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const rect = fade && tile.getBoundingClientRect();
+    session.snapshots.delete(key);
+    if (session.snapshotByState.get(states[index]) === snapshot) {
+      // Multiple slots can point to the exact same ply.
+      const other = [...session.snapshots.values()].findLast(line => line.states[line.index] === states[index]);
+      if (other) session.snapshotByState.set(states[index], other);
+      else session.snapshotByState.delete(states[index]);
+    }
+    parent.children.splice(parent.children.indexOf(snapshot), 1, ...children);
+    for (const child of children) child.parent = parent;
+    tile.remove();
+    layoutSnapshotTree(session);
+    if (session.hoverSnapshot) clearSnapshotHover(session);
+    else syncSnapshotPanel(session);
+    if (fade) {
+      // Take the old tile out of the grid and hit testing immediately.
+      const panel = session.snapshotPanel, bounds = panel.getBoundingClientRect();
+      delete tile.dataset.slot;
+      delete tile.dataset.parent;
+      tile.removeAttribute("aria-current");
+      tile.setAttribute("aria-hidden", "true");
+      tile.inert = true;
+      Object.assign(tile.style, { position: "absolute", pointerEvents: "none", zIndex: "2",
+        left: rect.left - bounds.left + "px", top: rect.top - bounds.top + "px", width: rect.width + "px" });
+      panel.insertBefore(tile, panel.lastElementChild);
+      const effect = tile.animate({ opacity: [1, 0], scale: [1, .84] }, { duration: 150, easing: "ease-out" });
+      effect.oncancel = effect.onfinish = () => tile.remove();
+    }
   }
 
   function useSnapshot(session, key) {
-    if (active !== session || session.rewinding) return;
+    if (active !== session || session.replay?.closing) return;
     if (key === "+") {
-      key = [..."1234567890"].find(digit => !session.snapshots.has(digit)) ?? String(session.snapshots.size + 1);
+      key = [..."1234567890"].find(digit => !session.snapshots.has(digit));
+      if (!key) {
+        let next = 11;
+        while (session.snapshots.has(String(next))) next++;
+        key = String(next);
+      }
     }
     const snapshot = session.snapshots.get(key);
     if (key !== "s" && !snapshot) {
@@ -1341,17 +1472,17 @@
       session.snapshots.set(key, line);
       session.snapshotByState.set(line.states[line.index], line);
       line.tile = createSnapshotTile(session, key, line);
-      if (parent !== session.snapshotBase) line.tile.dataset.parent = parent.tile.dataset.slot;
+      line.parent = parent;
       parent.children.push(line);
       session.snapshotList.append(line.tile);
-      layoutSnapshotTree(session.snapshotBase);
+      layoutSnapshotTree(session);
       syncSnapshotPanel(session);
       globalThis.LichessSoundCatalog?.emit("snapshotsave");
       return;
     }
 
     // Drop a selection or an unfinished move before changing the underlying line.
-    setSnapshotHover(session, null);
+    resetSnapshotHover(session);
     clearDragVisual(pending);
     pending = null;
     clearPromotionChoice(pendingPromotion);
@@ -1376,16 +1507,44 @@
     alignPreviewLayer(panel, session.bounds);
     const width = settings.previewSnapshotWidthPx;
     const gap = 32;
-    const side = rect.left >= width + gap ? "left" : innerWidth - rect.right >= width + gap ? "right"
-      : rect.top > innerHeight - rect.bottom ? "above" : "below";
-    const availableWidth = side === "left" ? rect.left - gap : innerWidth - rect.right - gap;
-    const availableHeight = (side === "above" ? rect.top : innerHeight - rect.bottom) - gap;
+    const left = rect.left, right = innerWidth - rect.right, bottom = innerHeight - rect.bottom;
+    const side = left >= width + gap ? "left" : right >= width + gap ? "right"
+      : Math.max(left, right) > Math.max(rect.top, bottom) ? (left >= right ? "left" : "right")
+      : rect.top > bottom ? "above" : "below";
+    const horizontal = side === "above" || side === "below";
+    const room = (side === "left" ? left : right) - gap;
+    const height = (side === "above" ? rect.top : bottom) - gap;
     if (panel.dataset.side !== side) panel.dataset.side = side;
-    panel.style.setProperty("--lfs-snapshot-width", width + "px");
+    // The start and add controls take 28 + 32 px plus two 6 px gaps.
+    session.snapshotRoom = {
+      width: Math.max(28, Math.floor(horizontal ? rect.width - 72 : room)),
+      height: Math.max(28, Math.floor(horizontal ? height : rect.height - 72))
+    };
+    session.snapshotMaxWidth = width;
+    session.snapshotZoom = settings.previewSnapshotHoverScale;
     panel.style.setProperty("--lfs-snapshot-gap", gap + "px");
-    panel.style.setProperty("--lfs-snapshot-room", Math.floor(availableWidth) + "px");
-    panel.style.setProperty("--lfs-snapshot-height", Math.max(width + 12, Math.floor(availableHeight)) + "px");
+    panel.style.setProperty("--lfs-snapshot-room", session.snapshotRoom.width + "px");
+    panel.style.setProperty("--lfs-snapshot-height", session.snapshotRoom.height + "px");
+    fitSnapshots(session);
     if (session.snapshotOrigin?.tile.dataset.slot) revealSnapshotTile(session.snapshotOrigin.tile);
+  }
+
+  // Fit the whole grid from its row and column counts. Keep scrolling as a
+  // fallback once another reduction would make the targets hard to hit.
+  function fitSnapshots(session) {
+    const { width, height } = session.snapshotRoom;
+    const { columns, rows } = session.snapshotGrid ?? { columns: 0, rows: 0 };
+    const panel = session.snapshotPanel;
+    const fit = (space, count, gap) => count ? Math.floor((space - (count - 1) * gap) / count) : Infinity;
+    const branchGap = fit(width, columns, 16) < 48 ? 8 : 16;
+    const rowGap = fit(height, rows, 6) < 48 ? 4 : 6;
+    const size = Math.min(session.snapshotMaxWidth, fit(width, columns || 1, branchGap), fit(height, rows || 1, rowGap));
+    panel.style.setProperty("--lfs-snapshot-width", Math.max(28, size) + "px");
+    panel.style.setProperty("--lfs-branch-gap", branchGap + "px");
+    panel.style.setProperty("--lfs-row-gap", rowGap + "px");
+    session.snapshotList.toggleAttribute("data-overflow", size < 28);
+    const hovered = session.snapshotList.querySelector("button[data-slot]:hover");
+    if (hovered) positionSnapshotZoom(hovered);
   }
 
   // Only scroll the snapshot list, leaving the page and board in place.
@@ -1419,6 +1578,25 @@
     return diagram;
   }
 
+  // Only the hovered tile needs a viewport correction. The button and the
+  // grid never move, so growing the diagram cannot trigger another hover.
+  function positionSnapshotZoom(button) {
+    const rect = button.getBoundingClientRect();
+    if (!rect.width) return;
+    const list = button.parentElement;
+    const clip = list.hasAttribute("data-overflow") ? list.getBoundingClientRect() : null;
+    const zen = document.documentElement.hasAttribute("data-lfs-zen-mode");
+    const right = clip?.right ?? innerWidth - (zen ? 48 : 0);
+    const scale = Math.max(1, Math.min(settings.previewSnapshotHoverScale,
+      (clip?.width ?? right) / rect.width, (clip?.height ?? innerHeight) / rect.height));
+    const extra = rect.width * (scale - 1) / 2;
+    const top = clip?.top ?? (!zen && rect.right + extra > innerWidth - 96 ? 50 : 0);
+    const dx = Math.max(-extra, (clip?.left ?? 0) + extra - rect.left, Math.min(0, right - rect.right - extra));
+    const dy = Math.min(extra, Math.max(top + extra - rect.top, Math.min(0, (clip?.bottom ?? innerHeight) - rect.bottom - extra)));
+    button.style.setProperty("--lfs-snapshot-zoom", scale);
+    button.style.setProperty("--lfs-zoom-offset", scale === 1 ? "0 0" : dx + "px " + dy + "px");
+  }
+
   function createSnapshotTile(session, key, snapshot) {
     const button = document.createElement("button");
     button.type = "button";
@@ -1427,8 +1605,17 @@
     if (key === "s") button.dataset.base = "";
     else button.dataset.slot = key;
     if (key.length === 1) button.setAttribute("aria-keyshortcuts", key.toUpperCase());
-    button.setAttribute("aria-label", key === "s" ? "Zur Ausgangsstellung der Vorschau" : "Snapshot wiederherstellen");
-    button.append(snapshotDiagram(state));
+    button.setAttribute("aria-label", key === "s" ? "Zur Ausgangsstellung der Vorschau" : "Snapshot " + key + " wiederherstellen");
+    if (key === "s") button.append(LichessIcons.create("snapshotStart", 16));
+    else {
+      button.setAttribute("aria-description", "Rechtsklick löscht diesen Snapshot und behält seine Fortsetzungen.");
+      button.append(snapshotDiagram(state));
+      button.addEventListener("pointerenter", () => positionSnapshotZoom(button));
+      button.addEventListener("contextmenu", event => {
+        stopEvent(event);
+        deleteSnapshot(session, key, snapshot);
+      });
+    }
     button.addEventListener("click", event => {
       // Otherwise the next arrow key revives :focus-visible on the last
       // mouse selection, even after the working line has moved on.
@@ -1438,10 +1625,9 @@
     // Adding a branch can move another tile under a stationary pointer.
     // Only a pointer movement should switch the displayed variation.
     button.addEventListener("pointermove", event => {
-      if (event.pointerType === "touch" || session !== active || session.rewinding || pending || pendingPromotion) return;
+      if (event.pointerType === "touch" || session !== active || session.replay?.closing || pending || pendingPromotion) return;
       if (session.hoverSnapshot === snapshot) return;
-      setSnapshotHover(session, snapshot);
-      render(session);
+      playPreview(session, snapshot);
     });
     return button;
   }
@@ -1478,10 +1664,12 @@
   function syncSnapshotPanel(session) {
     if (!session.snapshotPanel) createSnapshotPanel(session);
     const panel = session.snapshotPanel;
-    if (panel.hidden !== Boolean(session.rewinding)) panel.hidden = Boolean(session.rewinding);
+    if (panel.hidden !== Boolean(session.replay?.closing)) panel.hidden = Boolean(session.replay?.closing);
     if (panel.hidden) return;
-    panel.style.setProperty("--lfs-snapshot-tint", `color-mix(in srgb, ${settings.movePreviewMixColor} ${settings.movePreviewMixPercent}%, transparent)`);
-    if (panel.style.getPropertyValue("--lfs-snapshot-width") !== settings.previewSnapshotWidthPx + "px") {
+    panel.style.setProperty("--lfs-snapshot-tint", settings.movePreviewTintBackground ? "transparent" :
+      `color-mix(in srgb, ${settings.movePreviewMixColor} ${settings.movePreviewMixPercent}%, transparent)`);
+    if (session.snapshotMaxWidth !== settings.previewSnapshotWidthPx ||
+        session.snapshotZoom !== settings.previewSnapshotHoverScale) {
       alignSnapshotPanel(session, session.board.getBoundingClientRect());
     }
     panel.lastElementChild.disabled = !session.index;
@@ -1521,7 +1709,7 @@
   function requestLockToggle(board) {
     const session = active;
     if (!session?.snapshots.size) return toggleLock(board);
-    if (session.lockPrompt || session.rewinding) return;
+    if (session.lockPrompt || session.replay?.closing) return;
     const dialog = session.lockPrompt = document.createElement("dialog");
     dialog.id = "lfs-preview-lock-prompt";
     const title = document.createElement("strong");
@@ -1566,11 +1754,8 @@
     locked = !locked;
     globalThis.LichessSoundCatalog?.emit(locked ? "previewon" : "previewoff");
     sessionStorage.setItem(lockKey, locked ? "1" : "0");
-    if (locked && active?.rewinding) {
-      cancelAnimationFrame(active.rewindFrame);
-      active.index = active.rewinding.index;
-      active.rewinding = null;
-      active.overlay.style.removeProperty("--lfs-rewind-time");
+    if (locked && active?.replay?.closing) {
+      stopReplay(active);
       render(active);
     } else if (!locked) {
       cancelPromotion();
@@ -1633,39 +1818,100 @@
     syncModeButton();
   }
 
-  async function rewind(session) {
-    if (analysisMode || !session.index || session.rewinding || pending || settings.disableAnimations ||
-      document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return restore();
-    const rewindToken = session.rewinding = { index: session.index };
-    setSnapshotHover(session, null);
-    session.snapshotPanel.hidden = true;
+  let replayModule;
+
+  function stopReplay(session, completed = false, retarget = false) {
+    const replay = session.replay;
+    if (!replay) return;
+    session.replay = null;
+    cancelAnimationFrame(replay.frame);
+    if (!completed) replay.stopSound?.();
+    if (!retarget) {
+      session.snapshotPanel?.removeAttribute("aria-busy");
+      session.overlay.style.removeProperty("--lfs-replay-time");
+    }
+  }
+
+  function rewind(session) {
+    if (analysisMode || !session.index || session.replay?.closing || pending) return restore();
+    playPreview(session, null);
+  }
+
+  // The target follows the pointer, while the cursor follows the plies.
+  // A new hover starts at that cursor without changing the editable line.
+  async function playPreview(session, snapshot) {
+    const from = visibleLine(session);
+    const to = snapshot ?? session.snapshotBase;
+    const requested = performance.now();
+    const interval = snapshot && session.hoverSnapshot && (session.replay || session.fastHover)
+      ? requested - session.hoverTime : Infinity;
+    session.hoverTime = requested;
+    session.fastHover = interval < 180;
+    stopReplay(session, false, true);
+    session.hoverSnapshot = snapshot;
+    function finish() {
+      stopReplay(session, true);
+      if (!snapshot) return restore();
+      markSnapshot(session, snapshot);
+      render(session);
+    }
+    const replay = session.replay = { current: from, closing: !snapshot };
+    if (!to || settings.disableAnimations || document.hidden ||
+      matchMedia("(prefers-reduced-motion: reduce)").matches) return finish();
+    if (snapshot && !session.snapshotPanel.hasAttribute("aria-busy")) session.snapshotPanel.setAttribute("aria-busy", "true");
+    // Only the latest target gets a frame. Skip even the path calculation
+    // while sweeping across tiles faster than a short ply can be seen.
+    if (interval < 75 || from.states[from.index] === to.states[to.index]) {
+      replay.frame = requestAnimationFrame(() => { if (session.replay === replay) finish(); });
+      return;
+    }
+    if (!snapshot) session.snapshotPanel.hidden = true;
+    function showStep({ line, index }, ms) {
+      const { states, moves, pieceIdStates } = line;
+      replay.current = { states, moves, pieceIdStates, index };
+      if (snapshot) markSnapshot(session, states[index] === to.states[to.index] ? to : snapshotAncestor(session, index, states));
+      if (ms > 0) session.overlay.style.setProperty("--lfs-replay-time", ms + "ms");
+      else session.overlay.style.removeProperty("--lfs-replay-time");
+      render(session);
+    }
     try {
-      const { replaySchedule, rewindSettings } = await import(chrome.runtime.getURL("board-flip.mjs"));
-      if (active !== session || session.rewinding !== rewindToken) return;
-      const count = session.index;
-      const distances = session.moves.slice(0, count).reverse().map(({ from, to }) =>
-        Math.hypot(to.col - from.col, to.row - from.row));
-      const moves = replaySchedule(rewindSettings(settings), count, distances);
-      const duration = moves.at(-1).end;
-      let start, index = 0;
+      replayModule ??= await import(chrome.runtime.getURL("board-flip.mjs"));
+      if (session.replay !== replay) return;
+      let start, steps, duration, index = 0;
       function tick(now) {
-        if (active !== session || session.rewinding !== rewindToken) return;
-        start ??= now;
-        const elapsed = now - start;
-        if (elapsed >= duration) return restore();
-        if (index < count && elapsed >= moves[index].start) {
-          while (index + 1 < count && elapsed >= moves[index + 1].start) index++;
-          const ms = Math.max(1, moves[index++].end - elapsed);
-          session.index = count - index;
-          session.overlay.style.setProperty("--lfs-rewind-time", ms + "ms");
-          render(session);
+        if (session.replay !== replay) return;
+        if (!steps) {
+          const timing = snapshot ? replayModule.snapshotTiming(settings) : settings;
+          const fast = session.fastHover;
+          if (fast) timing.boardFlipReplayMaxMs = Math.min(150, timing.boardFlipReplayMaxMs || Infinity);
+          steps = replayModule.previewReplaySchedule(timing, from, to, fast ? 8 : Infinity);
+          duration = steps.at(-1)?.end;
+          if (!duration) return finish();
+          // Establish an instantaneous rewind before the first forward frame.
+          while (steps[index].end === 0) index++;
+          if (index) {
+            showStep(steps[index - 1], 0);
+            replay.frame = requestAnimationFrame(tick);
+            return;
+          }
         }
-        session.rewindFrame = requestAnimationFrame(tick);
+        if (start == null) {
+          start = now;
+          replay.stopSound = globalThis.LichessSoundCatalog?.playReplay?.(duration, start);
+        }
+        const elapsed = now - start;
+        if (elapsed >= duration) return finish();
+        if (index < steps.length && elapsed >= steps[index].start) {
+          while (index + 1 < steps.length && elapsed >= steps[index + 1].start) index++;
+          const step = steps[index++];
+          showStep(step, Math.max(1, step.end - elapsed));
+        }
+        replay.frame = requestAnimationFrame(tick);
       }
-      session.rewindFrame = requestAnimationFrame(tick);
+      replay.frame = requestAnimationFrame(tick);
     } catch (error) {
-      if (active === session && session.rewinding === rewindToken) restore();
-      console.warn("Preview rewind unavailable", error);
+      if (session.replay === replay) finish();
+      console.warn("Preview replay unavailable", error);
     }
   }
 
@@ -1709,7 +1955,7 @@
     if ((event.button !== 2 && !previewClick) || !isPreviewEnabled()) return;
     const board = getBoardFromEvent(event);
     if (!board || !getWrapper(board) || board.id === "lfs-pv-preview" || board.id === previewBoardId) return;
-    if (active?.rewinding) restore();
+    if (active?.replay?.closing) restore();
     requestMainFen();
     stopEvent(event);
     if (active && active.board !== board) restore();
@@ -1844,13 +2090,13 @@
     if (plain && active && (key === "arrowleft" || key === "arrowright") &&
         !event.target?.closest?.("select, input[type=range], input[type=radio]")) {
       // Consume both ends of the line too, so Self Play and Lichess stay put.
-      if (!active.rewinding && !active.provisional && !pendingPromotion && (!pending || pending.waiting)) {
+      if (!active.replay?.closing && !active.provisional && !pendingPromotion && (!pending || pending.waiting)) {
         active.wheelDelta = 0;
         stepBy(active, key === "arrowleft" ? -1 : 1);
       }
       return true;
     }
-    if (plain && active?.snapshotPanel && !active.rewinding && /^[s0-9]$/.test(key) && !event.target?.closest?.("select")) {
+    if (plain && active?.snapshotPanel && !active.replay?.closing && /^[s0-9]$/.test(key) && !event.target?.closest?.("select")) {
       if (!event.repeat) useSnapshot(active, key);
       return true;
     }
@@ -1910,7 +2156,7 @@
     }
     if (!active || !isPreviewEnabled() || getBoardFromEvent(event) !== active.board || (!event.altKey && !locked)) return;
     stopEvent(event);
-    if (active.rewinding) return;
+    if (active.replay?.closing) return;
     active.wheelDelta += event.deltaY;
     while (active.wheelDelta >= 90) {
       stepBy(active, 1);
@@ -1940,7 +2186,13 @@
       restore();
       return;
     }
-    if (pending) renderDragMoveOutline(pending);
+    if (pending) {
+      renderDragMoveOutline(pending);
+      if (!analysisMode && pending.path) {
+        if (settings.movePreviewLinesEnabled) pending.layer.querySelector(".lfs-move-preview-drag-paths").append(pending.path);
+        else pending.path.remove();
+      }
+    }
     if (active) render(active);
   }
 

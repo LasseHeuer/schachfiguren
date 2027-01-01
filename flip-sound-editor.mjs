@@ -8,7 +8,7 @@ export function createSoundEditor(panel, save, prefix = "") {
   let patch, variants, linkedDuration, cursor, drag;
   let key = "level", selected = 0;
   const points = () => patch.points[key];
-  const duration = () => patch.sync ? linkedDuration : patch.duration;
+  const duration = () => patch.sync && !patch.loop ? linkedDuration : patch.duration;
   const svg = tag => document.createElementNS(graph.namespaceURI, tag);
   const x = t => 8 + 304 * t;
   const y = v => 92 - 84 * toUnit(lanes[key], v);
@@ -53,7 +53,7 @@ export function createSoundEditor(panel, save, prefix = "") {
       dot.setAttribute("cx", x(t));
       dot.setAttribute("cy", y(v));
       dot.setAttribute("r", i === selected ? 4.2 : 3.5);
-      dot.classList.toggle("active", i === selected);
+      dot.classList.toggle("active", i === selected || (patch.loop && edge && (i === 0 || i === list.length - 1)));
       return dot;
     }));
     for (const [id, { button, path }] of miniatures) {
@@ -76,17 +76,20 @@ export function createSoundEditor(panel, save, prefix = "") {
   }
 
   function render() {
-    for (const name of ["enabled", "sync"]) get(name).checked = patch[name];
+    for (const name of ["enabled", "loop"]) get(name).checked = patch[name];
+    get("sync").checked = patch.loop || patch.sync;
+    get("sync").disabled = patch.loop;
     for (const name of ["preset", "noise", "tone", "volume"]) get(name).value = patch[name];
     get("percent").textContent = patch.volume + " %";
     get("duration").value = duration();
-    get("duration").disabled = patch.sync;
+    get("duration").disabled = patch.sync && !patch.loop;
+    get("duration").setAttribute("aria-label", patch.loop ? "Länge einer Schleife in Millisekunden" : "Klangdauer in Millisekunden");
     draw();
   }
   function loadPreset(id, reset = false) {
     if (!reset) variants[patch.preset] = patch;
     patch = normalize({ ...(reset ? {} : variants[id]), preset: id, enabled: patch.enabled,
-      volume: patch.volume, sync: patch.sync, duration: patch.duration });
+      volume: patch.volume, sync: patch.sync, duration: patch.duration, loop: patch.loop });
     delete variants[id];
     selected = 0;
     render();
@@ -95,11 +98,12 @@ export function createSoundEditor(panel, save, prefix = "") {
   get("preset").onchange = () => loadPreset(get("preset").value);
   get("reset").prepend(LichessIcons.create("undo", 11));
   get("reset").onclick = () => loadPreset(patch.preset, true);
-  for (const name of ["enabled", "sync", "noise", "tone", "volume", "duration"]) {
+  for (const name of ["enabled", "sync", "loop", "noise", "tone", "volume", "duration"]) {
     const control = get(name);
     control.oninput = () => {
       patch[name] = control.type === "checkbox" ? control.checked :
         control.type === "range" ? control.valueAsNumber : control.value;
+      if (name === "loop" && patch.loop) patch = normalize(patch);
       render();
     };
     control.onchange = () => commit();
@@ -115,6 +119,7 @@ export function createSoundEditor(panel, save, prefix = "") {
     const t = !selected ? 0 : selected === list.length - 1 ? 1 :
       clamp(time, list[selected - 1][0] + .004, list[selected + 1][0] - .004);
     list[selected] = [t, clamp(value, lane.min, lane.max)];
+    if (patch.loop && (t === 0 || t === 1)) list[t === 0 ? list.length - 1 : 0][1] = list[selected][1];
     draw();
   }
   function add(t, v) {
@@ -204,9 +209,10 @@ export function createSoundEditor(panel, save, prefix = "") {
   };
 
   return {
-    show(value, durationMs, syncLabel = "Mit Drehung") {
+    show(value, durationMs, syncLabel = "Mit Drehung", replay = false) {
       linkedDuration = durationMs;
-      patch = normalize(value);
+      get("loop").parentElement.hidden = !replay;
+      patch = normalize({ ...value, loop: replay && value?.loop });
       if (!durationMs) patch.sync = false;
       const link = get("sync").parentElement;
       link.hidden = !durationMs;
@@ -219,11 +225,12 @@ export function createSoundEditor(panel, save, prefix = "") {
       selected = Math.min(selected, points().length - 1);
       render();
     },
-    play(start) {
+    play(start, runDuration) {
       cursor?.cancel();
       if (!panel.hidden && patch?.enabled) {
         cursor = graph.querySelector(".synth-head").animate(
-          { transform: ["translateX(0)", "translateX(304px)"], opacity: [1, 1] }, duration());
+          { transform: ["translateX(0)", "translateX(304px)"], opacity: [1, 1] },
+          { duration: duration(), iterations: patch.loop ? runDuration / duration() : 1 });
         cursor.startTime = start ?? document.timeline.currentTime;
       }
     },

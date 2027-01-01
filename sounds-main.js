@@ -17,7 +17,7 @@
 
   function prepareEvents(sound) {
     if (!enabled() || !soundSettingsReady || !sound) return;
-    for (const key of ["hover", "move", "capture", "select", "check", "target"]) {
+    for (const key of ["hover", "move", "capture", "select", "check", "target", "movereplay"]) {
       const event = soundSettings[key];
       if (event?.source === "synth") {
         synth?.prepare(event.patch, sound, durationFor(event), false, key);
@@ -41,13 +41,55 @@
       { channel: key, volume, background: event.kind === "site" })?.finished;
   }
 
+  let activeReplay;
+  function cancelReplay() {
+    activeReplay?.stop?.();
+    activeReplay = null;
+  }
+
+  // A run has one clock even if it changes direction. Samples may still
+  // be decoding when the pointer leaves or switches to another branch.
+  async function playReplay({ id, start, duration, cancel }) {
+    if (!Number.isSafeInteger(id)) return;
+    if (cancel) {
+      if (activeReplay?.id === id) cancelReplay();
+      return;
+    }
+    const now = performance.now();
+    if (!Number.isFinite(start) || start > now + 15000 || !Number.isFinite(duration) || duration <= 0) return;
+    cancelReplay();
+    const sound = window.site?.sound, event = soundSettings.movereplay;
+    if (sound?.theme === "silent" || !event || !synth) return;
+    const run = activeReplay = { id };
+    const channel = "movereplay";
+    if (event.source === "synth" && event.patch) {
+      const ms = event.patch.sync || event.patch.loop ? duration : event.patch.duration;
+      run.stop = synth.play(event.patch, start, ms, false, sound, { channel, volume: 1, envelope: event.envelope });
+    } else if (event.source?.startsWith("custom:") && sound) {
+      const sample = await assignedSample(sound, channel, channel, event.source);
+      if (!sample?.buffer || activeReplay !== run || !enabled() || document.hidden) return;
+      const remaining = duration - Math.max(0, performance.now() - start);
+      if (remaining <= 0) return;
+      run.stop = synth.play(undefined, start, 0, false, sound, { channel, buffer: sample.buffer,
+        volume: (event.volume ?? 100) / 100, loopMs: event.sync ? remaining : undefined, envelope: event.envelope });
+    }
+  }
+
   // Only accept known interaction names from the isolated board scripts.
   // Patches and volume always come from the selected sound settings.
   document.addEventListener("lfs-board-sound", message => {
-    if (!enabled() || document.hidden || puzzleIntro() || typeof message.detail !== "string" || message.detail.length > 200) return;
+    if (!enabled() || document.hidden || typeof message.detail !== "string" || message.detail.length > 200) return;
     try {
-      const { key, duration } = JSON.parse(message.detail);
+      const data = JSON.parse(message.detail);
+      const { key, duration } = data;
       if (typeof key !== "string" || soundSettings[key]?.kind !== "board") return;
+      // The replay itself is audible during a puzzle intro, incidental
+      // board events underneath the incoming face are still suppressed.
+      if (key === "movereplay" && data.id != null) {
+        playReplay(data).catch(error => console.warn("Zugablauf konnte nicht abgespielt werden", error));
+        return;
+      }
+      if (puzzleIntro()) return;
       const sound = window.site?.sound;
       const source = soundSettings[key]?.source;
       if (source === "synth") playEvent(key, sound, 1, duration);
@@ -386,6 +428,8 @@
       globalThis.LichessReverb?.configure(pluginEnabled ? event.data.reverb : { enabled: false });
       const previous = soundSettings;
       soundSettings = event.data.settings && typeof event.data.settings === "object" ? event.data.settings : {};
+      if (!pluginEnabled || previous.movereplay?.source !== soundSettings.movereplay?.source ||
+          soundSettings.movereplay?.volume === 0 || soundSettings.movereplay?.patch?.enabled === false) cancelReplay();
       if (!pluginEnabled) synth?.cancelAll?.();
       else {
         for (const [key, setting] of Object.entries(previous)) {

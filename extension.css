@@ -1552,7 +1552,7 @@ html:not([data-lfs-disabled]) #lfs-move-preview > piece.lfs-move-preview-piece {
   pointer-events: none !important;
 }
 
-html:not([data-lfs-disabled]) #lfs-move-preview > svg.lfs-move-preview-paths {
+html:not([data-lfs-disabled]) #lfs-move-preview > svg:is(.lfs-move-preview-paths, .lfs-move-preview-numbers) {
   position: absolute !important;
   inset: 0 !important;
   z-index: 2 !important;
@@ -1560,6 +1560,16 @@ html:not([data-lfs-disabled]) #lfs-move-preview > svg.lfs-move-preview-paths {
   height: 100% !important;
   overflow: visible !important;
   pointer-events: none !important;
+}
+
+html:not([data-lfs-disabled]) #lfs-move-preview > svg.lfs-move-preview-numbers {
+  z-index: 4 !important;
+}
+
+html:not([data-lfs-disabled]) #lfs-move-preview text:is([data-move-step], [data-route-step]) {
+  font-family: var(--lfs-score-font, var(--site-font-family, system-ui, sans-serif));
+  font-weight: var(--lfs-score-weight, 400);
+  text-rendering: optimizeLegibility;
 }
 
 html:not([data-lfs-disabled]) #lfs-pv-preview > svg.lfs-move-preview-paths {
@@ -1594,6 +1604,16 @@ html:not([data-lfs-disabled]) .lfs-preview-tint {
   z-index: 2147483647 !important;
   pointer-events: none !important;
   clip-path: var(--lfs-board-outer-clip, none) !important;
+}
+
+/* The existing layer tracks the board through zoom, scroll and Zen mode.
+   Its outer shadow leaves the board clear and sits below the snapshot tiles. */
+html:not([data-lfs-disabled]) #lfs-move-preview-mix[data-background] {
+  clip-path: none !important;
+  box-shadow: 0 0 0 150vmax currentColor !important;
+  z-index: 2147483645 !important;
+  border-radius: var(--lfs-board-outer-radius, 0) !important;
+  corner-shape: var(--lfs-board-corner-shape);
 }
 
 .lfs-preview-tint:not(#lfs-move-preview-mix) {
@@ -4097,8 +4117,8 @@ html[data-lfs-zen-mode] body .lfs-maia-game-page .lfs-drop-layer * {
 .lfs-deployment-review h2 { margin: 0 0 .4rem; font-size: 1.1em; }
 .lfs-deployment-review .follow-up { display: grid; gap: .35rem; margin-top: .5rem; }
 
-html:not([data-lfs-disabled]) #lfs-move-preview[style*="--lfs-rewind-time"] > piece.lfs-move-preview-piece {
-  transition: translate var(--lfs-rewind-time) ease-in-out !important;
+html:not([data-lfs-disabled]) #lfs-move-preview[style*="--lfs-replay-time"] > piece.lfs-move-preview-piece {
+  transition: translate var(--lfs-replay-time) ease-in-out !important;
 }
 
 html:not([data-lfs-disabled]) body :is(#lfs-preview-mode, #lfs-preview-lock),
@@ -4232,7 +4252,7 @@ html:not([data-lfs-disabled]) body #lfs-preview-snapshots:not([hidden]) * {
   align-items: flex-start;
   --lfs-row-gap: 6px;
   --lfs-branch-gap: 16px;
-  gap: var(--lfs-row-gap);
+  gap: 6px;
   width: max-content;
   max-width: var(--lfs-snapshot-room);
   max-height: var(--lfs-preview-height, 100%);
@@ -4258,12 +4278,13 @@ html:not([data-lfs-disabled]) body #lfs-preview-snapshots:not([hidden]) * {
   max-width: 100%;
   min-width: 0;
   min-height: 0;
-  overflow: auto;
+  overflow: visible;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--c-font, #eee) 40%, transparent) transparent;
   pointer-events: auto;
 }
+#lfs-preview-snapshots .lfs-snapshot-list[data-overflow] { overflow: auto; }
 #lfs-preview-snapshots .lfs-snapshot-list:empty { display: none; }
 
 #lfs-preview-snapshots button:is([data-base], [data-slot]) { position: relative; }
@@ -4305,6 +4326,25 @@ html:not([data-lfs-disabled]) body #lfs-preview-snapshots:not([hidden]) * {
 }
 #lfs-preview-snapshots button > * { pointer-events: none; }
 #lfs-preview-snapshots .lfs-icon { color: inherit; }
+#lfs-preview-snapshots button[data-base] {
+  width: 28px;
+  height: 28px;
+  color: color-mix(in srgb, var(--c-font, #eee) 65%, transparent);
+}
+#lfs-preview-snapshots button[data-base][data-previewing] { color: var(--lfs-snapshot-turn); }
+/* Scale only the decoration, never the pointer target or the connectors. */
+#lfs-preview-snapshots button[data-slot]:hover { z-index: 1; }
+#lfs-preview-snapshots button[data-slot]:hover > .lfs-snapshot-board,
+#lfs-preview-snapshots button[data-slot]:hover::after {
+  scale: var(--lfs-snapshot-zoom, 1);
+  translate: var(--lfs-zoom-offset, 0 0);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-lfs-disable-animations]) #lfs-preview-snapshots button[data-slot] > .lfs-snapshot-board,
+  html:not([data-lfs-disable-animations]) #lfs-preview-snapshots button[data-slot]::after {
+    transition: scale 100ms ease-out, translate 100ms ease-out;
+  }
+}
 #lfs-preview-snapshots button:disabled { opacity: .45; cursor: default; }
 #lfs-preview-snapshots .lfs-snapshot-add {
   height: 32px;

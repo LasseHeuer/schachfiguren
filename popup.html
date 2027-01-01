@@ -134,16 +134,24 @@
           <label class="range-setting"><span>Deckkraft</span><output data-value-for="userArrowOpacity"></output><input type="range" min="0" max="100" step="1" data-setting="userArrowOpacity"></label>
           <label class="range-setting" data-depends-on="userArrowMode=rightClickPreview"><span>Rundung der Zugknicke</span><output data-value-for="userArrowCornerRadiusPercent"></output><input type="range" min="0" max="100" step="1" data-setting="userArrowCornerRadiusPercent"></label>
           <label class="range-setting" data-depends-on="userArrowMode=rightClickPreview"><span title="Farbton und Helligkeit je Weg. 0 % behält die Figurenfarbe.">Wegeanalyse · Farbabweichung</span><output data-value-for="routeColorVariationPercent"></output><input type="range" min="0" max="100" step="1" data-setting="routeColorVariationPercent"></label>
+          <label class="range-setting" data-depends-on="userArrowMode=rightClickPreview"><span>Größe der Zugnummern</span><output data-value-for="previewNumberSizePercent"></output><input type="range" min="60" max="150" step="5" data-setting="previewNumberSizePercent"></label>
           <label class="range-setting" data-depends-on="userArrowMode=rightClickPreview"><span>Breite der Snapshot-Bretter</span><output data-value-for="previewSnapshotWidthPx"></output><input type="range" min="64" max="192" step="8" data-setting="previewSnapshotWidthPx"></label>
+          <label class="range-setting" data-depends-on="userArrowMode=rightClickPreview"><span>Snapshot-Zoom bei Hover</span><output data-value-for="previewSnapshotHoverScale"></output><input type="range" min="1" max="3" step="0.05" data-setting="previewSnapshotHoverScale"></label>
+          <label class="switch-setting" data-depends-on="userArrowMode=rightClickPreview"><span>Zuglinien in der Vorschau<small>Die Zugnummern bleiben sichtbar.</small></span><input type="checkbox" data-setting="movePreviewLinesEnabled" role="switch"></label>
           <label class="switch-setting"><span>Gestrichelte Linie</span><input type="checkbox" data-setting="userArrowDashed" role="switch"></label>
           <div class="range-grid" data-depends-on="userArrowDashed">
             <label class="range-setting"><span>Strichlänge (% der Feldbreite)</span><output data-value-for="userArrowDashLengthPercent"></output><input type="range" min="1" max="100" step="1" data-setting="userArrowDashLengthPercent"></label>
             <label class="range-setting"><span>Abstand (% der Feldbreite)</span><output data-value-for="userArrowDashGapPercent"></output><input type="range" min="0" max="100" step="1" data-setting="userArrowDashGapPercent"></label>
           </div>
-          <div class="range-grid">
-            <label class="range-setting"><span>Vorschauzüge: Mischmenge</span><output data-value-for="movePreviewMixPercent"></output><input type="range" min="0" max="100" step="1" data-setting="movePreviewMixPercent"></label>
+          <label class="switch-setting"><span>Hintergrund der Vorschau färben<small>Ausgeschaltet wird das Brett eingefärbt.</small></span><input type="checkbox" data-setting="movePreviewTintBackground" role="switch"></label>
+          <div class="range-grid single-range" data-depends-on="!movePreviewTintBackground">
+            <label class="color-row"><span>Brettfarbe der Vorschau</span><input type="color" data-setting="movePreviewMixColor"></label>
+            <label class="range-setting"><span>Deckkraft auf dem Brett</span><output data-value-for="movePreviewMixPercent"></output><input type="range" min="0" max="100" step="1" data-setting="movePreviewMixPercent"></label>
           </div>
-          <label class="color-row"><span>Vorschauzüge: Mischfarbe</span><input type="color" data-setting="movePreviewMixColor"></label>
+          <div class="range-grid single-range" data-depends-on="movePreviewTintBackground">
+            <label class="color-row"><span>Hintergrundfarbe der Vorschau</span><input type="color" data-setting="movePreviewBackgroundColor"></label>
+            <label class="range-setting"><span>Deckkraft im Hintergrund</span><output data-value-for="movePreviewBackgroundPercent"></output><input type="range" min="0" max="100" step="1" data-setting="movePreviewBackgroundPercent"></label>
+          </div>
         </div>
       </section>
 
@@ -391,6 +399,7 @@
             <button type="button" id="synth-reset" title="Aktuelle Klangvorlage zurücksetzen">Vorlage</button>
           </div>
           <div class="synth-row">
+            <label hidden title="Alle Kurvenenden koppeln und den Klang bis zum letzten Zug wiederholen"><input id="synth-loop" type="checkbox">Loop</label>
             <label title="Klangdauer folgt der tatsächlichen Brettdrehung"><input id="synth-sync" type="checkbox" role="switch">Mit Drehung</label>
             <input id="synth-duration" type="range" min="80" max="3000" step="1" aria-label="Klangdauer in Millisekunden">
             <output id="synth-ms"></output>
@@ -461,6 +470,8 @@
         <div class="range-grid single-range">
           <label class="range-setting"><span>Halbzugzeit vorwärts</span><output data-value-for="boardFlipReplayPlyMs"></output><input type="range" min="0" max="500" step="1" data-setting="boardFlipReplayPlyMs"></label>
           <label class="range-setting"><span>Halbzugzeit rückwärts</span><output data-value-for="boardFlipRewindPlyMs"></output><input type="range" min="0" max="500" step="1" data-setting="boardFlipRewindPlyMs"></label>
+          <label class="range-setting"><span>Snapshot-Tempo</span><output data-value-for="previewSnapshotSpeed"></output><input type="range" min="0.25" max="4" step="0.05" data-setting="previewSnapshotSpeed"></label>
+          <small>Gilt beim Überfahren der Minibretter in beiden Richtungen. Bei 2× dauern die Züge halb so lang.</small>
           <label class="range-setting"><span>Verlangsamung</span><output data-value-for="boardFlipReplaySlowdownPercent"></output><input type="range" min="0" max="300" step="1" data-setting="boardFlipReplaySlowdownPercent"></label>
           <small>Bei 100 % ist die Grundzeit des letzten Halbzugs doppelt so lang wie die des ersten. Die Distanzautomatik der normalen Zuganimation verteilt Zeit von kurzen auf lange Wege. Die Gesamtdauer bleibt gleich.</small>
           <label class="range-setting"><span>Maximale Zeit</span><output data-value-for="boardFlipReplayMaxMs"></output><input type="range" min="0" max="10000" step="100" data-setting="boardFlipReplayMaxMs"></label>
@@ -583,6 +594,12 @@
             <select id="sound-event" aria-label="Ereignis" disabled></select>
             <button type="button" id="sound-next" title="Nächstes Ereignis" aria-label="Nächstes Ereignis"></button>
           </div>
+          <template id="replay-envelope">
+            <div class="replay-envelope" role="group" aria-label="Master-Hüllkurve für den Zugablauf">
+              <label>Einblenden · Attack<input type="range" min="0" max="1000" step="1" id="replay-attack" data-ramp="attackMs"><output></output></label>
+              <label>Ausblenden · Release<input type="range" min="0" max="1000" step="1" id="replay-release" data-ramp="releaseMs"><output></output></label>
+            </div>
+          </template>
           <div id="sound-settings" class="sound-settings"></div>
           <div id="sound-editor"></div>
           <div class="sound-utilities synth-row">

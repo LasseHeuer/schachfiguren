@@ -76,7 +76,7 @@
     const preset = typeof value?.preset === "string" && Object.hasOwn(presets, value.preset) ? value.preset : "air";
     const source = presets[preset];
     const patch = {
-      preset, enabled: value?.enabled !== false, sync: value?.sync !== false,
+      preset, enabled: value?.enabled !== false, sync: value?.sync !== false, loop: value?.loop === true,
       duration: Math.round(clamp(value?.duration, 80, 3000, 510)),
       volume: Math.round(clamp(value?.volume, 0, 100, 54)),
       noise: ["white", "pink", "brown"].includes(value?.noise) ? value.noise : source.noise,
@@ -91,6 +91,7 @@
         points.every((pair, i) => Array.isArray(pair) && Number.isFinite(pair[0]) && Number.isFinite(pair[1])
           && (!i || pair[0] - points[i - 1][0] >= .003));
       patch.points[key] = (valid ? points : source[key]).map(([t, v]) => [t, clamp(v, lane.min, lane.max)]);
+      if (patch.loop) patch.points[key].at(-1)[1] = patch.points[key][0][1];
     }
     return patch;
   }
@@ -145,7 +146,23 @@
       [2.53, .42, .34, .55], [1.26, .6, .43, .56], [3.77, .35, .59, .25], [2.01, .63, .67, .64]],
   };
 
-  function synthesize(ctx, patch, clock, duration, master = 1, reverse = false, onEnd, destination = ctx.destination) {
+  // One pair of ramps per run, even if a loop ends partway through a cycle.
+  // On short runs the two ramps meet at their proportional peak.
+  function shapeGain(param, level, start, duration, envelope) {
+    const attack = clamp(envelope?.attackMs, 0, 1000, 5) / 1000;
+    const release = clamp(envelope?.releaseMs, 0, 1000, 5) / 1000;
+    const scale = Math.min(1, duration / (attack + release));
+    const peak = start + attack * scale, end = start + duration;
+    param.setValueAtTime(attack ? 0 : level, start);
+    if (attack) param.linearRampToValueAtTime(level, peak);
+    if (release) {
+      if (scale === 1 && end - release > peak) param.setValueAtTime(level, end - release);
+      param.linearRampToValueAtTime(0, end);
+    }
+  }
+
+  function synthesize(ctx, patch, clock, duration, master = 1, reverse = false, onEnd, destination = ctx.destination,
+      { tail = 0, raw = false, envelope } = {}) {
     const sources = [];
     function gain(target) {
       const node = ctx.createGain();
@@ -206,10 +223,8 @@
     // On a fresh edit the clip may not exist yet. Take the live timestamp
     // only after creating the voices, noise samples and automation curves.
     const start = typeof clock === "function" ? clock() : clock;
-    const end = start + duration;
-    const ramp = Math.min(.005, duration / 4);
-    output.gain.setValueAtTime(0, start).linearRampToValueAtTime(1, start + ramp)
-      .setValueAtTime(1, end - ramp).linearRampToValueAtTime(0, end);
+    const end = start + duration + tail;
+    if (!raw) shapeGain(output.gain, 1, start, duration, envelope);
     for (const [param, values] of automation) param.setValueCurveAtTime(values, start, duration);
     let remaining = sources.length;
     for (const source of sources) {
@@ -250,10 +265,27 @@
   }
 
   async function renderClip(patch, length, reverse, clip) {
-    const offline = new OfflineAudioContext(2, Math.ceil(rate * length / 1000), rate);
-    synthesize(offline, patch, 0, length / 1000, 1, reverse);
+    // Matching the automation endpoints does not match oscillator phase or
+    // filter state. Blend a 6 ms continuation into the head of the cycle.
+    // The overlap lives outside loopEnd, so it never shortens the period.
+    const frames = Math.ceil(rate * length / 1000);
+    const tail = patch.loop ? Math.round(rate * .006) : 0;
+    const offline = new OfflineAudioContext(2, frames + tail, rate);
+    // The master envelope can change independently of the cached audio.
+    clip.raw = patch.loop || clip.channel === "movereplay" || clip.channel === "preview";
+    synthesize(offline, patch, 0, length / 1000, 1, reverse, undefined, offline.destination,
+      { tail: tail / rate, raw: clip.raw });
     const buffer = await offline.startRendering();
-    clip.lead = quietLead(buffer);
+    if (tail) {
+      for (let channel = 0; channel < 2; channel++) {
+        const data = buffer.getChannelData(channel);
+        for (let i = 0; i < tail; i++) {
+          const t = i / tail, mix = t * t * (3 - 2 * t);
+          data[i] = data[frames + i] * (1 - mix) + data[i] * mix;
+        }
+      }
+      clip.lead = 0;
+    } else clip.lead = quietLead(buffer);
     clip.buffer = buffer;
     fillPlayers(clip);
   }
@@ -262,7 +294,7 @@
   // and the rendered buffer are found by identity, with no serialization.
   function findClip(value, duration, reverse, channel) {
     const clip = clips.get(channel);
-    if (!clip || clip.reverse !== reverse || (clip.patch.sync && Math.abs(clip.length - duration) > .001)) return;
+    if (!clip || clip.reverse !== reverse || (clip.patch.sync && !clip.patch.loop && Math.abs(clip.length - duration) > .001)) return;
     if (clip.value !== value) {
       // The flip arrives as a new object through a cross-world DOM event.
       if (clip.key !== JSON.stringify(value)) return;
@@ -282,7 +314,7 @@
 
   function cacheClip(value, duration, reverse, channel) {
     if (!globalThis.OfflineAudioContext || findClip(value, duration, reverse, channel)) return;
-    const patch = normalize(value), length = patch.sync ? duration : patch.duration;
+    const patch = normalize(value), length = patch.sync && !patch.loop ? duration : patch.duration;
     const clip = { channel, value, patch, length, reverse, key: JSON.stringify(value), players: [] };
     if (clips.has(channel)) {
       discardPlayers(clips.get(channel));
@@ -297,7 +329,7 @@
       }
     }
     clips.set(channel, clip);
-    renderClip(patch, length, reverse, clip).catch(() => {
+    clip.ready = renderClip(patch, length, reverse, clip).catch(() => {
       if (clips.get(channel) === clip) clips.delete(channel);
     });
   }
@@ -389,7 +421,7 @@
     for (const clip of clips.values()) fillPlayers(clip);
   }
 
-  function playClip(ctx, clip, plan, master, onEnd) {
+  function playClip(ctx, clip, plan, master, onEnd, loopMs, envelope) {
     const ready = clip.context === ctx && clip.players?.pop();
     // Usually the end of one voice replenishes the pool. Refill earlier
     // only during a sustained burst that could exhaust it before then.
@@ -402,12 +434,22 @@
     player.onEnd = onEnd;
     if (ready) player.clip = clip;
     if (master !== player.level) gain.gain.value = master;
+    const duration = loopMs ? loopMs / 1000 : clip.length / 1000 - plan.offset;
+    if (loopMs) {
+      source.loop = true;
+      if (clip.patch?.loop) source.loopEnd = clip.length / 1000;
+    }
+    if (clip.raw || loopMs || envelope) shapeGain(gain.gain, master, plan.when, duration, envelope);
     source.start(plan.when, plan.offset);
+    if (loopMs) source.stop(plan.when + duration);
     return () => {
       const now = ctx.currentTime;
-      gain.gain.setValueAtTime(master, now);
-      gain.gain.linearRampToValueAtTime(0, now + .004);
-      source.stop(now + .004);
+      if (now < plan.when && (clip.raw || loopMs)) return source.stop(now);
+      const end = Math.min(plan.when + duration, now + .004);
+      if (now >= end) return;
+      gain.gain.cancelAndHoldAtTime(now);
+      gain.gain.linearRampToValueAtTime(0, end);
+      source.stop(end);
     };
   }
 
@@ -468,15 +510,21 @@
   }
 
   function play(value, startMs, durationMs, reverse = false, siteSound,
-      { channel = flip, volume = 1, background = false, buffer } = {}) {
+      { channel = flip, volume = 1, background = false, buffer, loopMs, envelope } = {}) {
     // Preview edits replace each other. Real game events, including two
     // captures on the same channel, get independent lifetimes and gains.
     if (channel === "preview") cancel(channel);
     const master = clamp(siteSound?.getVolume?.() ?? 1, 0, 1) * clamp(volume, 0, 1);
     if (!master || siteSound?.theme === "silent" || value?.enabled === false || value?.volume === 0) return;
+    if (!buffer && value?.loop === true) {
+      if (!(durationMs > 0) || !Number.isFinite(durationMs)) return;
+      // Prime on the first audition too. Live replays normally hit prepare's cache.
+      cacheClip(value, durationMs, reverse, channel);
+      loopMs = durationMs;
+    }
     const clip = buffer ? { buffer, length: buffer.duration * 1000 } : findClip(value, durationMs, reverse, channel);
     const patch = clip ? clip.patch : normalize(value);
-    const length = clip ? clip.length : patch.sync ? durationMs : patch.duration;
+    const length = loopMs || clip?.length || (patch.sync ? durationMs : patch.duration);
     if (voices.size >= 32) {
       const oldest = voices.values().next().value;
       oldest();
@@ -509,6 +557,11 @@
         return;
       }
       if (ctx.state !== "running") return finish();
+      if (patch?.loop && clip && !cached) {
+        // A superseded edit or hover must not start when rendering completes.
+        clip.ready.then(() => clip.buffer ? schedule(ctx, false) : finish()).catch(finish);
+        return;
+      }
       const plan = cached || !synchronous ? planStart() : null;
       if (!synchronous && channel === flip) {
         // A late unlock cannot move an already visible board. Seek into a
@@ -520,10 +573,17 @@
       } else if (!synchronous && performance.now() - target > 150) {
         return finish();
       }
-      if (cached) halt = playClip(ctx, cached, plan, master, finish);
-      else {
-        halt = synthesize(ctx, patch, () => planStart().when, length / 1000, master, reverse, finish, destination(ctx));
-        if (!clip) globalThis.requestIdleCallback?.(() => {
+      if (cached) {
+        if (patch?.loop && channel === "movereplay") {
+          loopMs -= Math.max(0, plan.start - startMs);
+          if (loopMs <= 0) return finish();
+        }
+        halt = playClip(ctx, cached, plan, master, finish, loopMs, envelope);
+      } else {
+        halt = synthesize(ctx, patch, () => planStart().when, length / 1000, master, reverse, finish, destination(ctx), { envelope });
+        // A synchronized replay can have a different, unbounded length
+        // on every hover. Its live synth has constant memory cost.
+        if (!clip && !(channel === "movereplay" && patch.sync)) globalThis.requestIdleCallback?.(() => {
           if (voices.has(stop)) cacheClip(value, durationMs, reverse, channel);
         });
       }
