@@ -1115,7 +1115,7 @@ test("solved blunder exercises show the same easy-to-again rating slider", () =>
   assert.equal(ratings.children[1].style["--lfs-review-thumb-image"], 'url("system_rund_4/bq.svg")');
 });
 
-test("zen playlist toolbar follows the scaled board viewport", () => {
+test("zen playlist toolbar follows the scaled live board and ignores the rotating buffer", () => {
   const document = listDocument();
   const values = new Map([["--lfs-board-ui-scale", "0.75"]]);
   document.documentElement = {
@@ -1123,7 +1123,7 @@ test("zen playlist toolbar follows the scaled board viewport", () => {
     style: { getPropertyValue: name => values.get(name) ?? "" },
   };
   const board = { getBoundingClientRect: () => ({ left: 100, top: 100, right: 300, bottom: 300, width: 200, height: 200 }) };
-  document.querySelector = selector => selector === ".puzzle__board cg-board" ? board : null;
+  document.querySelector = selector => selector === ".puzzle__board cg-board:not([data-lfs-puzzle-buffer])" ? board : null;
   const toolbar = document.createElement("div");
   toolbar.dataset.solved = "true";
   toolbar.getBoundingClientRect = () => ({ height: 40 });

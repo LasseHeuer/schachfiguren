@@ -51,12 +51,16 @@
     if (!entry || (entry.isMiniGame && !entry.isVisible)) return;
     // A board change must supersede a hover queued in the same frame.
     if (!hoverOnly) entry.hoverPosition = null;
+    if (!entry.hoverPosition && entry.radiusFrame) {
+      cancelAnimationFrame(entry.radiusFrame);
+      entry.radiusFrame = 0;
+    }
     if (entry.frame) return;
     entry.frame = requestAnimationFrame(() => {
       entry.frame = 0;
       if (entry.isMiniGame && !entry.isVisible) return;
       if (entry.hoverPosition) {
-        updateDefenseHighlight(board, entry, entry.hoverPosition, null);
+        updateDefenseHighlight(board, entry, entry.hoverPosition.parsed, entry.hoverPosition.preview);
         return;
       }
       renderBoard(board, entry);
@@ -219,7 +223,7 @@
               entry.previewDestinations);
           }
         }
-      } else if (preview || entry.previewPieceSvg) {
+      } else if (entry.previewPieceSvg || (preview && !globalThis.LichessThreatCoding?.isDragging?.(board))) {
         entry.previewPointerMotion = null;
         scheduleRender(board);
       }
@@ -284,7 +288,18 @@
   document.addEventListener("scroll", updatePointerPositionAfterScroll, true);
 
 
+  // Share geometry across markings, pins and outlines only during one
+  // synchronous render. A later render always sees fresh Chessground positions.
+  const boardFrames = new WeakMap();
   function getScreenSquare(element, board, boardRect) {
+    const frame = boardFrames.get(board);
+    if (frame?.squares.has(element)) return frame.squares.get(element);
+    const square = measureScreenSquare(element, board, boardRect ?? frame?.rect);
+    frame?.squares.set(element, square);
+    return square;
+  }
+
+  function measureScreenSquare(element, board, boardRect) {
     const style = getComputedStyle(element);
     if (style.display === "none" || style.visibility === "hidden") return null;
     const rectForBoard = boardRect ?? board.getBoundingClientRect();
@@ -1702,39 +1717,6 @@
     svg.setAttribute("aria-hidden", "true");
     return svg;
   }
-
-  // Directional outline radii prevent pointed figures from using their maximum radius in every direction.
-  function measureOutlineRadii(svgText) {
-    const parsed = new DOMParser().parseFromString(svgText, "image/svg+xml").documentElement;
-    const svg = document.importNode(parsed, true);
-    const { x, y, width, height } = svg.viewBox.baseVal;
-    svg.style.cssText = "position:fixed;left:-10000px;top:0;visibility:hidden;pointer-events:none";
-    document.documentElement.append(svg);
-    const svgMatrix = svg.getScreenCTM().inverse();
-    const center = { x: x + width / 2, y: y + height / 2 };
-    const angularSteps = 720;
-    const radii = Array(angularSteps).fill(0);
-    for (const path of svg.querySelectorAll("path")) {
-      const toViewBox = svgMatrix.multiply(path.getScreenCTM());
-      const length = path.getTotalLength();
-      const steps = 2000;
-      for (let step = 0; step <= steps; step++) {
-        const point = path.getPointAtLength(length * step / steps).matrixTransform(toViewBox);
-        const dx = point.x - center.x;
-        const dy = point.y - center.y;
-        const angle = (Math.atan2(dy, dx) + Math.PI * 2) % (Math.PI * 2);
-        const bucket = Math.round(angle / (Math.PI * 2) * angularSteps) % angularSteps;
-        const radius = Math.hypot(dx, dy);
-        for (const offset of [-1, 0, 1]) {
-          const index = (bucket + offset + angularSteps) % angularSteps;
-          radii[index] = Math.max(radii[index], radius);
-        }
-      }
-    }
-    svg.remove();
-    return radii.map(radius => radius / Math.max(width, height));
-  }
-
   const figureAssetLetters = { pawn: "p", knight: "n", bishop: "b", rook: "r", queen: "q", king: "k" };
   const roundKingInnerRadius = 5 / 14;
   // Normalized visible-content bounds from each cage SVG after its nested transforms.
@@ -1747,27 +1729,26 @@
   };
   const figureRadiiCache = new Map();
 
-  // Directional radii per figure type, merged across the white and black SVGs the extension ships.
+  // The shipped outlines are sampled once by scripts/build-figure-radii.cjs.
+  // No hidden SVG, layout pass or path walking is needed on the page.
   function getFigureRadii(pieceSet) {
-    if (!figureRadiiCache.has(pieceSet)) {
-      const radii = new Map();
-      figureRadiiCache.set(pieceSet, radii);
-      const figures = Object.entries(figureAssetLetters).filter(([type]) => pieceSet !== "cage" || type !== "king");
-      const colors = pieceSet === "cage" || roundPieceSets.has(pieceSet) ? ["w"] : ["w", "b"];
-      Promise.all(figures.flatMap(([type, letter]) => colors.map(async color => {
-        if (roundPieceSets.has(pieceSet) && type !== "pawn") {
-          radii.set(type, Array(720).fill(roundKingInnerRadius));
-          return;
-        }
-        const response = await fetch(chrome.runtime.getURL(globalThis.LichessSettings.getPieceAsset({ pieceSet }, color, letter)));
-        const measured = measureOutlineRadii(await response.text());
-        const previous = radii.get(type);
-        radii.set(type, previous ? measured.map((radius, index) => Math.max(radius, previous[index])) : measured);
-      }))).then(() => {
-        for (const board of observedBoards.keys()) scheduleRender(board);
-      });
+    if (figureRadiiCache.has(pieceSet)) return figureRadiiCache.get(pieceSet);
+    const radii = new Map();
+    figureRadiiCache.set(pieceSet, radii);
+    if (roundPieceSets.has(pieceSet)) {
+      const circle = Array(720).fill(roundKingInnerRadius);
+      for (const type of Object.keys(figureAssetLetters)) if (type !== "pawn") radii.set(type, circle);
     }
-    return figureRadiiCache.get(pieceSet);
+    fetch(chrome.runtime.getURL("dist/figure-radii/" + pieceSet + ".json"))
+      .then(response => response.json())
+      .then(table => {
+        for (const [type, values] of Object.entries(table.radii)) radii.set(type, values);
+        if (settings?.pieceSet === pieceSet) {
+          for (const board of observedBoards.keys()) scheduleRender(board);
+        }
+      })
+      .catch(error => console.warn("Lichess Figurensets: Konturdaten fehlen", pieceSet, error));
+    return radii;
   }
 
   function getMaximumFigureRadius(figureRadii, type) {
@@ -1888,7 +1869,38 @@
     return halfAngles;
   }
 
-  function renderSegmentSet(svg, segments, figureRadii, highlightEndpoints) {
+  // Keep the SVG in paint order. Each shape has a fixed attribute set, so a
+  // different kind of path (arc, square or knight) gets a fresh element.
+  const segmentKinds = new WeakMap();
+  function segmentWriter(svg) {
+    let next = svg.firstElementChild;
+    function draw(tag, attributes, kind = tag) {
+      const current = next;
+      next = current?.nextElementSibling;
+      const reuse = segmentKinds.get(current) === kind;
+      const node = reuse ? current : document.createElementNS(svgNamespace, tag);
+      for (const [name, value] of Object.entries(attributes)) {
+        const text = String(value);
+        if (!reuse || node.getAttribute(name) !== text) node.setAttribute(name, text);
+      }
+      if (!reuse) {
+        segmentKinds.set(node, kind);
+        node.setAttribute("pointer-events", "none");
+        if (current) current.replaceWith(node);
+        else svg.append(node);
+      }
+    }
+    draw.finish = () => {
+      while (next) {
+        const stale = next;
+        next = stale.nextElementSibling;
+        stale.remove();
+      }
+    };
+    return draw;
+  }
+
+  function renderSegmentSet(draw, segments, figureRadii, highlightEndpoints) {
     const layeredSegments = assignSegmentLanes(segments);
     const minimumGapAngles = new Map();
     for (const segment of layeredSegments) {
@@ -1917,17 +1929,13 @@
       const categorySpacing = radius * settings.threatArcAngleDeg * Math.PI / 180 * settings.threatArcGapPercent / 100;
       const innerRadius = radius + segment.lane * laneSpacing + segment.categoryGapCount * categorySpacing;
       const outerRadius = innerRadius + settings.threatArcThickness;
-      const path = document.createElementNS(svgNamespace, "path");
-      path.setAttribute("d", createArcGeometry(
+      draw("path", { d: createArcGeometry(
         center,
         innerRadius,
         outerRadius,
         segment.angle - halfAngles[index].before,
         segment.angle + halfAngles[index].after
-      ));
-      path.setAttribute("fill", segment.color);
-      path.setAttribute("pointer-events", "none");
-      svg.append(path);
+      ), fill: segment.color }, "arc");
       if (segment.source) highlightEndpoints?.set(`${segment.target.row},${segment.target.col}:${segment.source.row},${segment.source.col}`, {
         x: center.x + Math.cos(segment.angle) * outerRadius,
         y: center.y + Math.sin(segment.angle) * outerRadius
@@ -2033,15 +2041,23 @@
   }
 
   // Find where a line clears the directional outline or a supplied bounding square.
+  const clearanceCache = new WeakMap();
   function getLineFigureClearance(radii, angle, offset, figureMargin, strokeWidth, boundingSquareHalfSize) {
     if (!radii) return 0;
     const clearance = figureMargin + strokeWidth / 2;
+    // Piece outlines are immutable. Reuse the exact sampled result across
+    // positions, but bound the number of offsets stored for each outline.
+    let cache = clearanceCache.get(radii);
+    if (!cache) clearanceCache.set(radii, cache = new Map());
+    const key = `${angle}:${offset}:${clearance}:${boundingSquareHalfSize}`;
+    if (cache.has(key)) return cache.get(key);
+    const cos = Math.cos(angle), sin = Math.sin(angle);
     const step = 0.005;
     let clearDistance = 0;
     for (let distance = 0; distance <= 1; distance += step) {
-      const pointX = distance * Math.cos(angle) - offset * Math.sin(angle);
-      const pointY = distance * Math.sin(angle) + offset * Math.cos(angle);
       if (boundingSquareHalfSize !== undefined) {
+        const pointX = distance * cos - offset * sin;
+        const pointY = distance * sin + offset * cos;
         if (Math.abs(pointX) < boundingSquareHalfSize + clearance && Math.abs(pointY) < boundingSquareHalfSize + clearance) {
           clearDistance = distance + step;
         }
@@ -2051,6 +2067,8 @@
         if (pointRadius < getSquareRadiusFactorAt(radii, pointAngle) + clearance) clearDistance = distance + step;
       }
     }
+    if (cache.size >= 128) cache.delete(cache.keys().next().value);
+    cache.set(key, clearDistance);
     return clearDistance;
   }
 
@@ -2099,7 +2117,7 @@
     return points.map((point, index) => `${index ? "L" : "M"} ${point.x} ${point.y}`).join(" ");
   }
 
-  function renderSquareSegmentSet(svg, segments, figureRadii, highlightEndpoints) {
+  function renderSquareSegmentSet(draw, segments, figureRadii, highlightEndpoints) {
     const layeredSegments = assignSegmentLanes(segments);
     const radiusFactors = getSquareRadiusFactors(settings.threatSquareCornerRadiusPercent);
     const squareSizesByTarget = new Map();
@@ -2149,22 +2167,15 @@
       const baseStart = getSquarePerimeterIntersection(basePerimeter, startAngle).distance;
       const baseEnd = getSquarePerimeterIntersection(basePerimeter, endAngle).distance;
       const segmentLength = (baseEnd - baseStart + basePerimeter.length) % basePerimeter.length;
-      const outerStart = getSquarePerimeterIntersection(perimeter, startAngle).distance;
-      const outerEnd = getSquarePerimeterIntersection(perimeter, endAngle).distance;
+      const outerStart = perimeter === basePerimeter ? baseStart : getSquarePerimeterIntersection(perimeter, startAngle).distance;
+      const outerEnd = perimeter === basePerimeter ? baseEnd : getSquarePerimeterIntersection(perimeter, endAngle).distance;
       const outerCenter = outerStart + (outerEnd - outerStart + perimeter.length) % perimeter.length / 2;
       const start = outerCenter - segmentLength / 2;
       const end = outerCenter + segmentLength / 2;
       const center = { x: segment.target.col + 0.5, y: segment.target.row + 0.5 };
-      const path = document.createElementNS(svgNamespace, "path");
-      path.setAttribute("d", createSquareSegmentPath(perimeter, start, end));
-      path.setAttribute("transform", `translate(${center.x} ${center.y})`);
-      path.setAttribute("fill", "none");
-      path.setAttribute("stroke", segment.color);
-      path.setAttribute("stroke-width", String(settings.threatSquareThickness));
-      path.setAttribute("stroke-linecap", "butt");
-      path.setAttribute("stroke-linejoin", "round");
-      path.setAttribute("pointer-events", "none");
-      svg.append(path);
+      draw("path", { d: createSquareSegmentPath(perimeter, start, end),
+        transform: `translate(${center.x} ${center.y})`, fill: "none", stroke: segment.color,
+        "stroke-width": settings.threatSquareThickness, "stroke-linecap": "butt", "stroke-linejoin": "round" }, "square");
       if (segment.source && highlightEndpoints) {
         const intersection = getSquarePerimeterIntersection(perimeter, segment.angle);
         const distance = intersection.distance + Math.round((outerCenter - intersection.distance) / perimeter.length) * perimeter.length;
@@ -2254,15 +2265,15 @@
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const t = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / (dx * dx + dy * dy)));
-      const candidate = { x: a.x + dx * t, y: a.y + dy * t };
-      const distance = Math.hypot(point.x - candidate.x, point.y - candidate.y);
+      const x = a.x + dx * t, y = a.y + dy * t;
+      const distance = (point.x - x) ** 2 + (point.y - y) ** 2;
       if (distance < nearest) {
         nearest = distance;
-        closest = candidate;
+        closest = { x, y };
       }
     }
     const inside = Math.hypot(point.x, point.y) < getSquareRadiusFactorAt(radii, Math.atan2(point.y, point.x));
-    return { point: closest, distance: inside ? -nearest : nearest };
+    return { point: closest, distance: (inside ? -1 : 1) * Math.sqrt(nearest) };
   }
 
   // Moves the curve away from the target figure outline until its samples keep the clearance.
@@ -2293,24 +2304,18 @@
   }
 
   // Knight lines keep the straight line's end points and only bend between them.
-  function createKnightCurvePath(line, innerRadius, outerRadius) {
+  function drawKnightCurve(draw, line, innerRadius, outerRadius) {
     const { center, direction, normal, offset } = line;
     const start = { x: center.x + direction.x * outerRadius + normal.x * offset, y: center.y + direction.y * outerRadius + normal.y * offset };
     const end = { x: center.x + direction.x * innerRadius + normal.x * offset, y: center.y + direction.y * innerRadius + normal.y * offset };
     const control = getKnightCurveControlPoint(start, end, center, line.outline, line.angle, innerRadius);
-    const path = document.createElementNS(svgNamespace, "path");
     const [curveStart, curveControl, curveEnd] = pushCurveFromFigure([start, control, end], center, line.outline, settings.threatLineFigureMargin + settings.threatLineThickness / 2);
     line.outerPoint = curveStart;
-    path.setAttribute("d", `M ${curveStart.x} ${curveStart.y} Q ${curveControl.x} ${curveControl.y} ${curveEnd.x} ${curveEnd.y}`);
-    path.setAttribute("fill", "none");
-    path.setAttribute("stroke", line.color);
-    path.setAttribute("stroke-width", String(settings.threatLineThickness));
-    path.setAttribute("stroke-linecap", "butt");
-    path.setAttribute("pointer-events", "none");
-    return path;
+    draw("path", { d: `M ${curveStart.x} ${curveStart.y} Q ${curveControl.x} ${curveControl.y} ${curveEnd.x} ${curveEnd.y}`,
+      fill: "none", stroke: line.color, "stroke-width": settings.threatLineThickness, "stroke-linecap": "butt" }, "knight");
   }
 
-  function renderLineSet(svg, segments, figureRadii, highlightEndpoints) {
+  function renderLineSet(draw, segments, figureRadii, highlightEndpoints) {
     const linesByDirection = new Map();
     const boundingSquareHalfSizes = new Map();
     for (const segment of segments) {
@@ -2635,7 +2640,7 @@
         y: center.y + direction.y * outerRadius + normal.y * offset
       };
       if (line.curved && !line.wedge && !line.dot) {
-        svg.append(createKnightCurvePath(line, innerRadius, outerRadius));
+        drawKnightCurve(draw, line, innerRadius, outerRadius);
       }
       if (line.sourceKey) highlightEndpoints?.set(`${line.targetKey}:${line.sourceKey}`, line.dot ? line.dotPoint : line.outerPoint);
       if (line.curved && !line.wedge && !line.dot) continue;
@@ -2645,33 +2650,21 @@
         const baseX = center.x + direction.x * outerRadius + normal.x * offset;
         const baseY = center.y + direction.y * outerRadius + normal.y * offset;
         const halfWidth = settings.threatWedgeWidthPercent / 200;
-        const triangle = document.createElementNS(svgNamespace, "polygon");
-        triangle.setAttribute("points", `${tipX},${tipY} ${baseX + normal.x * halfWidth},${baseY + normal.y * halfWidth} ${baseX - normal.x * halfWidth},${baseY - normal.y * halfWidth}`);
-        triangle.setAttribute("fill", line.color);
-        triangle.setAttribute("pointer-events", "none");
-        svg.append(triangle);
+        draw("polygon", { fill: line.color,
+          points: `${tipX},${tipY} ${baseX + normal.x * halfWidth},${baseY + normal.y * halfWidth} ${baseX - normal.x * halfWidth},${baseY - normal.y * halfWidth}` });
         continue;
       }
       if (line.dot) {
-        const dot = document.createElementNS(svgNamespace, "circle");
-        dot.setAttribute("cx", String(line.dotPoint.x));
-        dot.setAttribute("cy", String(line.dotPoint.y));
-        dot.setAttribute("r", String(settings.threatDotSizePercent / 200));
-        dot.setAttribute("fill", line.color);
-        dot.setAttribute("pointer-events", "none");
-        svg.append(dot);
+        draw("circle", { cx: line.dotPoint.x, cy: line.dotPoint.y, r: settings.threatDotSizePercent / 200, fill: line.color });
         continue;
       }
-      const element = document.createElementNS(svgNamespace, "line");
-      element.setAttribute("x1", String(center.x + direction.x * outerRadius + normal.x * offset));
-      element.setAttribute("y1", String(center.y + direction.y * outerRadius + normal.y * offset));
-      element.setAttribute("x2", String(center.x + direction.x * innerRadius + normal.x * offset));
-      element.setAttribute("y2", String(center.y + direction.y * innerRadius + normal.y * offset));
-      element.setAttribute("stroke", line.color);
-      element.setAttribute("stroke-width", String(settings.threatLineThickness));
-      element.setAttribute("stroke-linecap", "butt");
-      element.setAttribute("pointer-events", "none");
-      svg.append(element);
+      draw("line", {
+        x1: center.x + direction.x * outerRadius + normal.x * offset,
+        y1: center.y + direction.y * outerRadius + normal.y * offset,
+        x2: center.x + direction.x * innerRadius + normal.x * offset,
+        y2: center.y + direction.y * innerRadius + normal.y * offset,
+        stroke: line.color, "stroke-width": settings.threatLineThickness, "stroke-linecap": "butt"
+      });
     }
   }
 
@@ -3136,7 +3129,7 @@
         entry.highlightLineDefs = document.createElementNS(svgNamespace, "defs");
         entry.highlightLineSvg.append(entry.highlightLineDefs);
       }
-      globalThis.LichessBoardOverlay.place(board, entry.highlightLineSvg, "between-pieces");
+      globalThis.LichessBoardOverlay.place(board, entry.highlightLineSvg, "between-pieces", boardFrames.get(board));
       lineMask = createHighlightLineMask(entry, board, position, blackOrientation);
       lineGroup = document.createElementNS(svgNamespace, "g");
       entry.highlightLineSvg.append(lineGroup);
@@ -3278,16 +3271,21 @@
     }
     for (const piece of entry.defenseHighlightedPieces) {
       if (mixByPiece.has(piece)) continue;
+      entry.defenseHighlightedPieces.delete(piece);
       piece.removeAttribute("data-lfs-defense-highlight");
       piece.style.removeProperty("--lfs-defense-highlight-mix");
     }
     for (const [piece, mix] of mixByPiece) {
-      piece.setAttribute("data-lfs-defense-highlight", "");
+      if (!entry.defenseHighlightedPieces.has(piece)) {
+        entry.defenseHighlightedPieces.add(piece);
+        piece.setAttribute("data-lfs-defense-highlight", "");
+      }
       piece.style.setProperty("--lfs-defense-highlight-mix", `${(mix * 100).toFixed(2)}%`);
     }
-    entry.defenseHighlightedPieces = new Set(mixByPiece.keys());
-    entry.defensePreviewMix = previewMix;
-    syncPreviewDefenseFilter(entry);
+    if (entry.defensePreviewMix !== previewMix) {
+      entry.defensePreviewMix = previewMix;
+      syncPreviewDefenseFilter(entry);
+    }
     releaseRemovedDefenseLineRuns(entry, previousRuns, runs);
     entry.defenseHighlightRuns = runs;
     if (!runs.some(run => run.lines.length)) {
@@ -3465,7 +3463,7 @@
       if (!entry.defensePreviewTimer) {
         entry.defensePreviewTimer = setTimeout(() => {
           entry.defensePreviewTimer = 0;
-          scheduleRender(board);
+          scheduleRender(board, true);
         }, remaining);
       }
       return;
@@ -3696,7 +3694,7 @@
       entry.previewPieceGroup.append(group);
     }
     setMovePreviewTarget(entry, preview, sourceSquare, targetSquare, destinations);
-    globalThis.LichessBoardOverlay.place(board, entry.previewPieceSvg, "above-pieces");
+    globalThis.LichessBoardOverlay.place(board, entry.previewPieceSvg, "above-pieces", boardFrames.get(board));
     const lineOverlay = [...board.children].find(child => child === entry.arcSvg || child === entry.centerSvg);
     if (lineOverlay) board.insertBefore(entry.previewPieceSvg, lineOverlay);
   }
@@ -3726,14 +3724,14 @@
         .concat(selectedSquares, sourceSquare ? [sourceSquare] : [])
       : [];
     entry.moveOutlineSvg = drawMoveOutline(board, entry.moveOutlineSvg, cells, selectedColor, "move", sourceSquare);
-    if (entry.moveOutlineSvg) globalThis.LichessBoardOverlay.place(board, entry.moveOutlineSvg, "between-pieces");
+    if (entry.moveOutlineSvg) globalThis.LichessBoardOverlay.place(board, entry.moveOutlineSvg, "between-pieces", boardFrames.get(board));
     const premoveSquares = settings?.enabled && board.closest(".is2d")
       ? [...board.querySelectorAll(":scope > square.current-premove")].map(square => getScreenSquare(square, board)).filter(Boolean)
       : [];
     const premoveCells = premoveSquares.length === 2
       ? getLastMoveOutlineCells(premoveSquares[0], premoveSquares[1]) : premoveSquares;
     entry.premoveOutlineSvg = drawMoveOutline(board, entry.premoveOutlineSvg, premoveCells, selectedColor, "premove");
-    if (entry.premoveOutlineSvg) globalThis.LichessBoardOverlay.place(board, entry.premoveOutlineSvg, "between-pieces");
+    if (entry.premoveOutlineSvg) globalThis.LichessBoardOverlay.place(board, entry.premoveOutlineSvg, "between-pieces", boardFrames.get(board));
   }
 
   function renderLastMoveOutline(board, entry) {
@@ -3956,6 +3954,7 @@
     return paths.join("");
   }
 
+  const outlineMarkup = new WeakMap();
   function drawMoveOutline(board, svg, cells, selectedColor, idSuffix, sourceSquare = null) {
     if (!cells.length) {
       svg?.remove();
@@ -4159,8 +4158,12 @@
     const glow = showGlow
       ? `<g clip-path="url(#${id})" opacity="${settings.moveGlowOpacity / 100}"><g filter="url(#${id}-glow)">${outline}</g></g>`
       : "";
-    svg.innerHTML = `<defs>${glowDefinitions}</defs>`
+    const markup = `<defs>${glowDefinitions}</defs>`
       + (lastMove ? `<g opacity="${settings.lastMoveLineOpacityPercent / 100}">${outline}</g>` : glow + outline);
+    if (outlineMarkup.get(svg) !== markup) {
+      svg.innerHTML = markup;
+      outlineMarkup.set(svg, markup);
+    }
     if (lastMove) svg.classList?.add("lfs-last-move-outline");
     return svg;
   }
@@ -4195,11 +4198,22 @@
   }
 
   function renderBoard(board, entry) {
+    if (entry.radiusFrame) cancelAnimationFrame(entry.radiusFrame);
+    entry.radiusFrame = 0;
+    boardFrames.set(board, { squares: new Map(), rect: board.getBoundingClientRect() });
+    try {
+      renderBoardLayers(board, entry);
+    } finally {
+      boardFrames.delete(board);
+    }
+  }
+
+  function renderBoardLayers(board, entry) {
     const movePreview = globalThis.LichessThreatCoding?.getInteractionPreview(board);
     const dragPreview = movePreview;
     const parsed = movePreview ? readDragPreview(movePreview) : readPosition(board);
-    entry.hoverPosition = !movePreview && !parsed?.selected && settings?.enabled
-      && !board.querySelector(":scope > piece.dragging, :scope > piece.anim") ? parsed : null;
+    entry.hoverPosition = parsed && settings?.enabled && (movePreview || !parsed.selected)
+      && !board.querySelector(":scope > piece.anim") ? { parsed, preview: movePreview } : null;
     if (shouldSkipCandidateAnimationRender(board, entry, parsed)) return;
     clearMoveDestinationMarkers(board);
     // A selected piece keeps its identity while the preview target moves.
@@ -4338,7 +4352,6 @@
       ? getExpandedMoveFieldKey(movePreview, idleParsed.position, idleParsed.blackOrientation)
       : null;
     const blendsAnimating = advanceFigureBlends(entry, hoverFieldKey);
-    if (blendsAnimating) scheduleRender(board);
     const blendOf = key => entry.figureBlends.get(key) ?? 0;
     const moveDestinationLines = {
       targetKeys: rawMoveDestinationLines.targetKeys,
@@ -4390,6 +4403,7 @@
       settings.threatAttackDisplayMode,
       settings.threatDefenseDisplayMode
     );
+    if (blendsAnimating) animateFieldRadii(entry, hoverFieldKey, displayThreats, displayDefenseSegments);
     renderMovePreviewPiece(board, entry, movePreview);
     updateMovePreviewPieceAnalysis(board, entry, movePreview, parsed.position, threatenedSquares,
       pinnedPiecesEnabled ? positionAnalysis.pinnedPieces : new Map());
@@ -4402,7 +4416,7 @@
     const boardRect = board.getBoundingClientRect();
     if (!boardRect.width || !boardRect.height) return;
     if (!entry.svg) entry.svg = createOverlay();
-    globalThis.LichessBoardOverlay.place(board, entry.svg, "between-pieces");
+    globalThis.LichessBoardOverlay.place(board, entry.svg, "between-pieces", boardFrames.get(board));
 
     const baseWidth = settings.wedgeBaseWidthPercent / 100;
     const tipWidth = settings.wedgeTipWidthPercent / 100;
@@ -4505,15 +4519,15 @@
 
   }
 
-  function renderThreatDisplaySet(svg, segments, figureRadii, displayMode, highlightEndpoints) {
+  function renderThreatDisplaySet(draw, segments, figureRadii, displayMode, highlightEndpoints) {
     if (!segments.length) return;
     if (displayMode === "lines" || displayMode === "wedge" || displayMode === "dots") {
-      renderLineSet(svg, segments.map(segment => ({
+      renderLineSet(draw, segments.map(segment => ({
         ...segment, wedge: displayMode === "wedge", dot: displayMode === "dots"
       })), figureRadii, highlightEndpoints);
     }
-    else if (displayMode === "square") renderSquareSegmentSet(svg, segments, figureRadii, highlightEndpoints);
-    else renderSegmentSet(svg, segments, figureRadii, highlightEndpoints);
+    else if (displayMode === "square") renderSquareSegmentSet(draw, segments, figureRadii, highlightEndpoints);
+    else renderSegmentSet(draw, segments, figureRadii, highlightEndpoints);
   }
 
   function createHatchPattern(defs, patternId, color, scrollDistance) {
@@ -4572,23 +4586,52 @@
   }
 
   function renderThreatSegmentsInto(svg, attackSegments, defenseSegments, attackDisplayMode, defenseDisplayMode) {
+    const draw = segmentWriter(svg);
     const highlightEndpoints = new Map();
     const preparedDefenseSegments = defenseSegments.map(segment => ({ ...segment, category: "defense" }));
     const figureRadii = getFigureRadii(settings.pieceSet);
     if ([attackDisplayMode, defenseDisplayMode].every(mode => mode === "lines" || mode === "wedge" || mode === "dots")) {
-      renderLineSet(svg, [
+      renderLineSet(draw, [
         ...attackSegments.map(segment => ({ ...segment,
           wedge: attackDisplayMode === "wedge", dot: attackDisplayMode === "dots" })),
         ...preparedDefenseSegments.map(segment => ({ ...segment,
           wedge: defenseDisplayMode === "wedge", dot: defenseDisplayMode === "dots" }))
       ], figureRadii, highlightEndpoints);
     } else if (attackDisplayMode === defenseDisplayMode) {
-      renderThreatDisplaySet(svg, [...attackSegments, ...preparedDefenseSegments], figureRadii, attackDisplayMode, highlightEndpoints);
+      renderThreatDisplaySet(draw, [...attackSegments, ...preparedDefenseSegments], figureRadii, attackDisplayMode, highlightEndpoints);
     } else {
-      renderThreatDisplaySet(svg, attackSegments, figureRadii, attackDisplayMode, highlightEndpoints);
-      renderThreatDisplaySet(svg, preparedDefenseSegments, figureRadii, defenseDisplayMode, highlightEndpoints);
+      renderThreatDisplaySet(draw, attackSegments, figureRadii, attackDisplayMode, highlightEndpoints);
+      renderThreatDisplaySet(draw, preparedDefenseSegments, figureRadii, defenseDisplayMode, highlightEndpoints);
     }
+    draw.finish();
     return highlightEndpoints;
+  }
+
+  // Only segment geometry depends on the interpolated radius. A board change
+  // cancels this short run and continues from the current blend values.
+  function animateFieldRadii(entry, hoverFieldKey, threats, defenses) {
+    const attacks = buildAttackSegments(threats);
+    const changing = [...attacks, ...defenses].filter(segment => segment.figureBlend != null);
+    const tick = () => {
+      entry.radiusFrame = 0;
+      const more = advanceFigureBlends(entry, hoverFieldKey);
+      let dirty = false;
+      for (const segment of changing) {
+        const { row, col } = segment.target;
+        const blend = entry.figureBlends.get(`${row},${col}`) ?? 0;
+        if (segment.figureBlend !== blend) {
+          segment.figureBlend = blend;
+          dirty = true;
+        }
+      }
+      if (dirty && entry.arcSvg) {
+        entry.highlightLineEndpoints = renderThreatSegmentsInto(entry.arcSvg, attacks, defenses,
+          settings.threatAttackDisplayMode, settings.threatDefenseDisplayMode);
+        syncHighlightLineEndpoints(entry);
+      }
+      if (more) entry.radiusFrame = requestAnimationFrame(tick);
+    };
+    entry.radiusFrame = requestAnimationFrame(tick);
   }
 
   // Attack and defense segments share one top-layer SVG while retaining their selected display modes.
@@ -4623,10 +4666,9 @@
       entry.arcSvg.setAttribute("viewBox", "0 0 8 8");
       entry.arcSvg.setAttribute("aria-hidden", "true");
     }
-    if (entry.arcSvg) globalThis.LichessBoardOverlay.place(board, entry.arcSvg, "above-pieces");
+    if (entry.arcSvg) globalThis.LichessBoardOverlay.place(board, entry.arcSvg, "above-pieces", boardFrames.get(board));
 
     if (entry.arcSvg) {
-      entry.arcSvg.replaceChildren();
       entry.highlightLineEndpoints = renderThreatSegmentsInto(entry.arcSvg, attackSegments, defenseSegments, attackDisplayMode, defenseDisplayMode);
     }
     syncHighlightLineEndpoints(entry);
@@ -4644,7 +4686,7 @@
       entry.centerSvg.setAttribute("viewBox", "0 0 8 8");
       entry.centerSvg.setAttribute("aria-hidden", "true");
     }
-    globalThis.LichessBoardOverlay.place(board, entry.centerSvg, "above-pieces");
+    globalThis.LichessBoardOverlay.place(board, entry.centerSvg, "above-pieces", boardFrames.get(board));
     entry.centerSvg.toggleAttribute("data-lfs-hatching", settings.threatCenterOutlineStyle === "hatching");
 
     const defs = document.createElementNS(svgNamespace, "defs");
@@ -4790,8 +4832,8 @@
     const boardObserver = new MutationObserver(mutations => {
       // Chessground updates moving-piece transforms every frame; recalculating overlays on those writes is expensive and unnecessary.
       const relevantChange = mutations.some(mutation => !isOverlayOnlyChange(mutation)
-        && !(mutation.type === "attributes" && mutation.attributeName === "style" && mutation.target.matches?.("piece.anim"))
-        && !(mutation.type === "attributes" && mutation.attributeName === "style" && mutation.target.matches?.("piece[data-lfs-defense-highlight]"))
+        && !(mutation.attributeName === "style" && (mutation.target.matches?.("piece.anim, piece[data-lfs-defense-highlight]")
+          || (mutation.target.matches?.("piece.dragging") && globalThis.LichessThreatCoding?.isDragging?.(board))))
         && (mutation.target === board ? mutation.attributeName !== "style" : mutation.target.matches?.("piece, square")));
       if (!relevantChange) return;
       scheduleRender(board);
@@ -4851,6 +4893,7 @@
       entry.resizeObserver?.disconnect();
       hatchVisibilityObserver?.unobserve(board);
       if (entry.frame) cancelAnimationFrame(entry.frame);
+      if (entry.radiusFrame) cancelAnimationFrame(entry.radiusFrame);
 
       for (const piece of board.querySelectorAll(":scope > piece")) {
         clearThreatenedPieceOutline(piece);

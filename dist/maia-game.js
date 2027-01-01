@@ -214,7 +214,7 @@
   function canFlipBoard(face, settings) {
     return Boolean(face?.animate && settings.boardFlipEnabled && !settings.disableAnimations && !document.hidden && !matchMedia("(prefers-reduced-motion: reduce)").matches);
   }
-  function playPart(face, part, timing, effects) {
+  function playPart(face, part, effects, timing = part.timing) {
     let animation;
     if (part.idle) {
       const effect = part.idle;
@@ -257,9 +257,8 @@
     layer.style.cssText = "position:absolute;pointer-events:none;top:0;left:0;z-index:21;width:" + width + ";height:" + height;
     const line = face.querySelector?.(".lfs-self-play-turn-outline");
     layer.style.color = line?.style.color || face.style.color || color?.[0] || "currentColor";
-    const timing = { duration: part.duration, fill: schedule ? "none" : "both" };
+    const timing = part.edge.timing ?? { duration: part.duration, fill: schedule ? "none" : "both" };
     const style = `position:absolute;top:0;height:100%;background-color:currentColor;transform:scaleX(0);width:${stripWidth * 100}%;left:${(1 - stripWidth) * 50}%`;
-    face.parentElement.append(layer);
     cleanup.push(() => {
       layer.remove();
       layer.replaceChildren();
@@ -269,12 +268,13 @@
       strip.className = track === part.edge ? "lfs-board-edge" : "lfs-board-edge-cap";
       strip.style.cssText = style;
       layer.append(strip);
-      if (schedule) schedule(playPart(strip, track, timing, cleanup));
+      if (schedule) schedule(playPart(strip, track, cleanup, timing));
       else {
         const motion = strip.animate(track.frames, timing);
         cleanup.push(() => motion.cancel());
       }
     }
+    face.parentElement.append(layer);
     if (color && color[0] !== color.at(-1)) {
       const frames = { color };
       if (part.cut) frames.offset = [0, part.cut, 1];

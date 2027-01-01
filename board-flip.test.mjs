@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import "./colors.js";
 import "./settings.js";
-import { boardFlipFrames, animateBoardFlip, animateBufferedBoardFlip, rewindSettings, replayDistance, replaySchedule, replayTiming } from "./board-flip.mjs";
+import { boardFlipFrames, animateBoardFlip, animateBufferedBoardFlip, prepareBufferedFlip,
+  rewindSettings, replayDistance, replaySchedule, replayTiming } from "./board-flip.mjs";
 
 const { defaults, normalize } = globalThis.LichessSettings;
 
@@ -329,4 +330,52 @@ test("buffered flip schedules both faces at once and switches on the same timeli
   second.effect.onfinish();
   assert.ok(finished);
   assert.equal(second.style.opacity, "");
+});
+
+test("idle preparation reuses detached effects only for matching, available tracks", t => {
+  const parsed = [];
+  globalThis.document = { timeline: { currentTime: 50 } };
+  globalThis.getComputedStyle = face => ({ width: face.offsetWidth + "px" });
+  globalThis.KeyframeEffect = class {
+    constructor(target, frames, timing) {
+      Object.assign(this, { target, frames, timing });
+      parsed.push(this);
+    }
+  };
+  globalThis.Animation = class {
+    constructor(effect) { this.effect = effect; }
+    cancel() {}
+  };
+  t.after(() => {
+    for (const key of ["document", "getComputedStyle", "KeyframeEffect", "Animation"]) delete globalThis[key];
+  });
+  const face = () => ({
+    offsetWidth: 536, style: { opacity: "" },
+    animate(frames, timing) { return new Animation(new KeyframeEffect(this, frames, timing)); },
+  });
+  const settings = { ...defaults, boardFlipThicknessPercent: 0 };
+  const front = face(), back = face();
+  prepareBufferedFlip(front, settings);
+  prepareBufferedFlip(front, settings);
+  assert.deepEqual(parsed.map(effect => effect.target), [null, null]);
+  const start = () => animateBufferedBoardFlip(front, back, settings, () => {});
+  const first = start();
+  assert.deepEqual(parsed.map(effect => effect.target), [front, back]);
+  assert.equal(parsed[0].frames[0].opacity, 1);
+  assert.equal(parsed[0].timing.duration, parsed[1].timing.delay);
+  const other = animateBufferedBoardFlip(face(), face(), settings, () => {});
+  assert.equal(parsed.length, 4);
+  other();
+  assert.equal(parsed[0].target, front);
+  first();
+  start()();
+  assert.equal(parsed.length, 4);
+  assert.ok(parsed.every(effect => effect.target === null));
+  back.offsetWidth += 8;
+  start()();
+  assert.equal(parsed.length, 6);
+  settings.boardFlipReverse = true;
+  start()();
+  assert.equal(parsed.length, 8);
+  assert.notEqual(parsed[4].frames.at(-1).transform, parsed[6].frames.at(-1).transform);
 });

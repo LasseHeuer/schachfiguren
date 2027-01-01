@@ -30,29 +30,39 @@
     };
   }
 
-  function place(board, svg, layer) {
-    const squares = [...board.children].filter(element => element.localName === "square");
-    const pieces = [...board.children].filter(element => element.localName === "piece");
-    const squareLayers = squares.map(getLayer).filter(value => value !== null);
-    const pieceLayers = pieces.map(getLayer).filter(value => value !== null);
-    const highestSquareLayer = squareLayers.length ? Math.max(...squareLayers) : null;
-    const lowestPieceLayer = pieceLayers.length ? Math.min(...pieceLayers) : null;
-    const highestPieceLayer = pieceLayers.length ? Math.max(...pieceLayers) : null;
+  function measureLayers(board) {
+    let highestSquareLayer = null, lowestPieceLayer = null, highestPieceLayer = null;
+    const pieces = [], squares = [];
+    for (const element of board.children) {
+      if (element.localName === "piece") {
+        pieces.push(element);
+        const z = getLayer(element);
+        if (z === null) continue;
+        if (lowestPieceLayer === null || z < lowestPieceLayer) lowestPieceLayer = z;
+        if (highestPieceLayer === null || z > highestPieceLayer) highestPieceLayer = z;
+      } else if (element.localName === "square") {
+        squares.push(element);
+        const z = getLayer(element);
+        if (z !== null && (highestSquareLayer === null || z > highestSquareLayer)) highestSquareLayer = z;
+      }
+    }
+    const between = highestSquareLayer === null
+      ? lowestPieceLayer === null ? null : lowestPieceLayer - 1
+      : lowestPieceLayer === null ? highestSquareLayer : Math.max(highestSquareLayer, lowestPieceLayer - 1);
+    return { squares, pieces, between, above: highestPieceLayer === null ? null : highestPieceLayer + 1 };
+  }
 
-    svg.dataset.lfsBoardOverlay = layer;
+  function place(board, svg, layer, frame = {}) {
+    const { pieces, squares, between, above } = frame.layers ??= measureLayers(board);
+    if (svg.dataset.lfsBoardOverlay !== layer) svg.dataset.lfsBoardOverlay = layer;
     if (layer === "above-pieces") {
-      setLayer(svg, highestPieceLayer === null ? null : highestPieceLayer + 1);
+      setLayer(svg, above);
       if (svg.parentNode !== board || pieces.some(piece => !precedes(piece, svg))
         || squares.some(square => !precedes(square, svg))) board.append(svg);
       return svg;
     }
 
-    const betweenLayer = highestSquareLayer === null
-      ? lowestPieceLayer === null ? null : lowestPieceLayer - 1
-      : lowestPieceLayer === null || lowestPieceLayer <= highestSquareLayer
-        ? highestSquareLayer
-        : Math.max(highestSquareLayer, lowestPieceLayer - 1);
-    setLayer(svg, betweenLayer);
+    setLayer(svg, between);
     const firstPiece = pieces[0];
     if (firstPiece && (svg.parentNode !== board || !precedes(svg, firstPiece))) board.insertBefore(svg, firstPiece);
     else if (!firstPiece && (svg.parentNode !== board || squares.some(square => !precedes(square, svg)))) board.append(svg);

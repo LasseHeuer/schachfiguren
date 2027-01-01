@@ -12,7 +12,7 @@ const hover = process.argv.includes("--hover");
 const fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const other = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
 
-function fixture(scripts, count, live, selfPlay) {
+function fixture(scripts, count, live, selfPlay, options = {}) {
   const history = Array.from({ length: count }, (_, i) => other.replace(/1$/, i + 1));
   return `<!doctype html><meta charset="utf-8">
   <style>
@@ -22,7 +22,7 @@ function fixture(scripts, count, live, selfPlay) {
   </style>
   <script id="page-init-data" type="application/json">${JSON.stringify({ game: { fen }, moves: history.map(fen => ({ fen })) })}</script>
   <script>
-    const stored = { userArrowMode: 'rightClickPreview' };
+    const stored = { userArrowMode: 'rightClickPreview', ...${JSON.stringify(options)} };
     const noop = () => {};
     window.chrome = {
       runtime: { getURL: path => location.origin + '/' + path, sendMessage: async () => ({}), onMessage: {addListener:noop} },
@@ -33,14 +33,14 @@ function fixture(scripts, count, live, selfPlay) {
   </script>
   ${scripts.flatMap(s => s.css || []).map(file => `<link rel="stylesheet" href="/${file}">`).join("")}
   ${scripts.flatMap(s => s.js).map(file => `<script src="/${file}"></script>`).join("")}
-  <body data-board class="is2d"><main ${selfPlay ? 'class="lfs-maia-game-page round" data-lfs-self-play' : 'class="analyse"'}>
+  <body data-board class="is2d"><main ${selfPlay ? 'class="lfs-maia-game-page round" data-lfs-self-play' : 'class="analyse is2d"'}>
     ${selfPlay ? '<div class="round__app" data-lfs-self-play-turn="white">' : ''}
     <div class="${selfPlay ? '' : 'analyse__board'} main-board"><div class="cg-wrap orientation-white"><cg-container>
       <cg-board class="turn-white"></cg-board>
     </cg-container></div></div>
     ${selfPlay ? '</div>' : '<div class="analyse__moves">' + history.map(f => `<move data-board="${f}|e2e4">e4</move>`).join("") + '</div>'}
   </main>
-  <script>
+  <script>{
     const board = document.querySelector("cg-board");
     const names = {p:"pawn",r:"rook",n:"knight",b:"bishop",q:"queen",k:"king"};
     for (const [row, rank] of '${fen}'.split(" ")[0].split("/").entries()) {
@@ -52,7 +52,7 @@ function fixture(scripts, count, live, selfPlay) {
         board.append(piece);
       }
     }
-  </script>`;
+  }</script>`;
 }
 
 // Sample the rendered center on the first frame after each synthetic pointer
@@ -183,7 +183,8 @@ async function measure(rounds) {
   }));
 }
 
-(async () => {
+module.exports = { fixture };
+if (require.main === module) (async () => {
   const browser = await chromium.launch({ channel: process.env.CHROME_PATH ? undefined : "chrome",
     executablePath: process.env.CHROME_PATH, headless: true });
   try {
@@ -202,6 +203,9 @@ async function measure(rounds) {
           const file = new URL(route.request().url()).pathname.slice(1);
           if (file === "analysis") return route.fulfill({ contentType: "text/html", body: fixture(scripts, count, live, selfPlay),
             headers: { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" } });
+          if (/^dist\/figure-radii\/\w+\.json$/.test(file)) {
+            return route.fulfill({ contentType: "application/json", body: readFileSync(join(root, file)) });
+          }
           if (!allowed.has(file) && !/^\w+\/\w+\.svg$/.test(file)) return route.abort();
           if (!files.has(file)) files.set(file, revision === "working" || file.endsWith(".svg")
             ? readFileSync(join(root, file)) : execFileSync("git", ["show", revision + ":" + file], { cwd: root }));

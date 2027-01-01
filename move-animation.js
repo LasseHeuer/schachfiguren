@@ -3,7 +3,15 @@
   // Lichess (chessground) moves pieces frame by frame in JavaScript, so CSS transitions cannot change the curve or duration.
   // Here the moving piece is animated with the Web Animations API from its start to its target square.
   const moves = new WeakMap();
-  const activeAnimations = new Set();
+  const activeAnimations = new Map();
+  // Chessground may replace the whole board without ever removing .anim.
+  // Observe removals only while we hold an animation, including fill: forwards.
+  const removalObserver = new MutationObserver(records => {
+    if (!records.some(record => record.removedNodes.length)) return;
+    for (const [piece, state] of activeAnimations) {
+      if (!piece.isConnected || piece.parentElement !== state.board) cancelMove(piece, state);
+    }
+  });
   const confirmedPreviews = new WeakMap();
   let settings = null;
   let lichessDuration = 250;
@@ -100,7 +108,7 @@
         && piece.classList.contains(code[0] === "w" ? "white" : "black")
         && piece.classList.contains(names[code[1]]));
     if (instant && confirmed) confirmed.targets.delete(destination.key);
-    const state = { start: performance.now(), animation: null, destination: destination.transform, key: destination.key, ended: false, instant };
+    const state = { board, start: performance.now(), animation: null, destination: destination.transform, key: destination.key, ended: false, instant };
     moves.set(piece, state);
 
     const pieceRect = piece.getBoundingClientRect();
@@ -124,17 +132,17 @@
           fill: "forwards"
         });
         state.animation = animation;
-        activeAnimations.add(animation);
+        if (!activeAnimations.size) removalObserver.observe(document, { childList: true, subtree: true });
+        activeAnimations.set(piece, state);
         animation.finished.then(() => {
           if (moves.get(piece) !== state || !state.ended) return;
-          activeAnimations.delete(animation);
-          animation.cancel();
-          moves.delete(piece);
+          cancelMove(piece, state);
           notifyMoveChange(piece);
         }, error => {
-          activeAnimations.delete(animation);
-          if (moves.get(piece) === state) moves.delete(piece);
-          notifyMoveChange(piece);
+          if (moves.get(piece) === state) {
+            releaseMove(piece, state);
+            notifyMoveChange(piece);
+          }
           if (error?.name !== "AbortError") console.error(error);
         });
       }
@@ -146,7 +154,7 @@
 
   function notifyMoveChange(piece) {
     const board = piece.closest("cg-board");
-    if (board) document.dispatchEvent(new CustomEvent("lfs-hover-preview-change", { detail: board }));
+    if (board?.isConnected) document.dispatchEvent(new CustomEvent("lfs-hover-preview-change", { detail: board }));
   }
 
   function endMove(piece) {
@@ -156,18 +164,21 @@
     lichessDuration = Math.min(1500, Math.max(100, Math.round(performance.now() - state.start)));
 
     const animation = state.animation;
-    if (!animation || animation.playState === "finished") {
-      animation?.cancel();
-      if (animation) activeAnimations.delete(animation);
-      moves.delete(piece);
-    }
+    if (!animation || animation.playState === "finished") cancelMove(piece, state);
     notifyMoveChange(piece);
   }
 
-  function cancelMove(piece, state) {
-    state.animation?.cancel();
-    if (state.animation) activeAnimations.delete(state.animation);
+  function releaseMove(piece, state) {
+    if (activeAnimations.get(piece) === state) {
+      activeAnimations.delete(piece);
+      if (!activeAnimations.size) removalObserver.disconnect();
+    }
     if (moves.get(piece) === state) moves.delete(piece);
+  }
+
+  function cancelMove(piece, state) {
+    releaseMove(piece, state);
+    state.animation?.cancel();
   }
 
   function hasAnimationClass(value) {
@@ -175,14 +186,16 @@
   }
 
   new MutationObserver(records => {
-    const changes = new Map();
+    let changes;
     for (const record of records) {
       const piece = record.target;
-      if (piece.localName !== "piece" || !piece.parentElement || piece.parentElement.localName !== "cg-board") continue;
+      if (piece.localName !== "piece" || !piece.isConnected || piece.parentElement?.localName !== "cg-board") continue;
+      changes ??= new Map();
       if (!changes.has(piece)) changes.set(piece, []);
       changes.get(piece).push(record);
     }
 
+    if (!changes) return;
     for (const [piece, pieceRecords] of changes) {
       if (piece.closest?.("[data-lfs-replaying], [data-lfs-puzzle-intro]")) {
         const previous = moves.get(piece);
@@ -215,14 +228,10 @@
   function update(nextSettings) {
     settings = nextSettings;
     if (!settings.enabled || settings.disableAnimations) {
-      for (const animation of activeAnimations) {
-        const piece = animation.effect?.target;
-        const state = piece && moves.get(piece);
-        if (state?.animation === animation) moves.delete(piece);
-        animation.cancel();
-        if (piece) notifyMoveChange(piece);
+      for (const [piece, state] of activeAnimations) {
+        cancelMove(piece, state);
+        notifyMoveChange(piece);
       }
-      activeAnimations.clear();
     }
   }
 
@@ -230,11 +239,8 @@
     update,
     clearBoard(board) {
       confirmedPreviews.delete(board);
-      for (const animation of activeAnimations) {
-        const piece = animation.effect?.target;
-        if (!piece || !board.contains(piece)) continue;
-        const state = moves.get(piece);
-        if (state?.animation === animation) cancelMove(piece, state);
+      for (const [piece, state] of activeAnimations) {
+        if (state.board === board) cancelMove(piece, state);
       }
     },
     getDestinationKey: piece => moves.get(piece)?.key ?? null,

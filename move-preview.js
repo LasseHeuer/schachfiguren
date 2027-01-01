@@ -943,6 +943,10 @@
     if (!idleMix) {
       const observer = new ResizeObserver(() => {
         if (idleMix?.board !== board) return;
+        if (!board.isConnected || getWrapper(board) !== wrapper) {
+          syncModeButton();
+          return;
+        }
         idleMix.bounds = measureLayers(board, wrapper);
         alignPreviewLayer(idleMix.mixOverlay, idleMix.bounds);
       });
@@ -1942,6 +1946,11 @@
 
   globalThis.LichessMovePreview = {
     handlePreviewShortcut,
+    syncBoard() {
+      if (!active && isPreviewEnabled() && (!idleMix?.board.isConnected || getWrapper(idleMix.board) !== idleMix.wrapper)) {
+        syncModeButton();
+      }
+    },
     update,
     restore,
     isActive: () => Boolean(active),

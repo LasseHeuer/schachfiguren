@@ -38,6 +38,8 @@
   const threatMapCache = new Map();
   const parsedColorCache = new Map();
   let threatCanvas = null;
+  let threatImageData = null;
+  let blendStrips = null;
   const displayedThreatKeys = new WeakMap();
   const pendingThreatKeys = new WeakMap();
   const lastRenderedThreatKeys = new WeakMap();
@@ -53,7 +55,7 @@
   }
   const knightHoverGaps = new WeakMap();
   const dirtyBoards = new Set();
-  const waitingBoards = new Set();
+  const waitingBoards = new WeakSet();
   let renderFrame = 0;
   let renderAllBoards = true;
   let boardListDirty = true;
@@ -389,8 +391,9 @@
 
   function getAllowedDestinations(board, blackOrientation) {
     const destinations = new Set();
+    const boardRect = board.getBoundingClientRect();
     for (const square of board.querySelectorAll(":scope > square.move-dest, :scope > square.premove-dest")) {
-      const destination = getLogicalSquare(square, board, blackOrientation);
+      const destination = getLogicalSquare(square, board, blackOrientation, boardRect);
       if (destination) destinations.add(`${destination.row},${destination.col}`);
     }
     return destinations;
@@ -490,7 +493,9 @@
 
     threatCanvas ??= Object.assign(document.createElement("canvas"), { width: 256, height: 256 });
     const context = threatCanvas.getContext("2d");
-    context.putImageData(new ImageData(getThreatPixels(colors, transitionPercent), 256, 256), 0, 0);
+    threatImageData ??= context.createImageData(256, 256);
+    getThreatPixels(colors, transitionPercent, threatImageData.data);
+    context.putImageData(threatImageData, 0, 0);
 
     const url = threatCanvas.toDataURL("image/png");
     const image = document.createElement("img");
@@ -505,9 +510,9 @@
         image.src = url;
       });
     }
-    const entry = { url, image, ready };
+    const entry = { url, ready };
     threatImageCache.set(cacheKey, entry);
-    if (threatImageCache.size > 64) threatImageCache.delete(threatImageCache.keys().next().value);
+    if (threatImageCache.size > 24) threatImageCache.delete(threatImageCache.keys().next().value);
     return entry;
   }
 
@@ -530,17 +535,19 @@
   }
 
   function waitForPieceMoves(board) {
-    const animations = [...board.querySelectorAll(":scope > piece")]
-      .flatMap(piece => piece.getAnimations())
-      .filter(animation => animation.transitionProperty === "transform" && animation.playState === "running");
-    if (!animations.length) return false;
     if (waitingBoards.has(board)) return true;
+    const animations = (board.getAnimations?.({ subtree: true }) ?? []).filter(animation => {
+      if (animation.transitionProperty !== "transform" || animation.playState !== "running") return false;
+      const target = animation.effect?.target;
+      return target?.localName === "piece" && target.parentElement === board && !animation.effect.pseudoElement;
+    });
+    if (!animations.length) return false;
 
     waitingBoards.add(board);
     Promise.all(animations.map(animation => animation.finished.catch(() => undefined)))
       .then(() => {
         waitingBoards.delete(board);
-        scheduleRender(board);
+        if (board.isConnected) scheduleRender(board);
       });
     return true;
   }
@@ -563,13 +570,13 @@
     return [cell, cell, 0];
   }
 
-  function getThreatPixels(colors, transitionPercent) {
+  function getThreatPixels(colors, transitionPercent, pixels) {
     const size = 256;
     const axisBlends = Array.from({ length: size }, (_, pixel) =>
       getAxisBlend((pixel + 0.5) / size, transitionPercent)
     );
     // Blend each board row across the columns once; the pixel loop then only mixes two rows vertically.
-    const strips = new Float64Array(8 * size * 3);
+    const strips = blendStrips ??= new Float64Array(8 * size * 3);
     for (let row = 0; row < 8; row++) {
       for (let x = 0; x < size; x++) {
         const [fromCol, toCol, colBlend] = axisBlends[x];
@@ -582,7 +589,7 @@
       }
     }
 
-    const pixels = new Uint8ClampedArray(size * size * 4);
+    pixels ??= new Uint8ClampedArray(size * size * 4);
     const rowLength = size * 4;
     let previousSolidRow = -1;
     for (let y = 0; y < size; y++) {
@@ -618,6 +625,10 @@
     return [0, 1, 2].map(channel => neighbors.reduce((sum, color) => sum + color[channel], 0) / neighbors.length);
   }
 
+  const fieldPositions = Array.from({ length: 64 }, (_, index) =>
+    `${((index % 8) / 7 * 100).toFixed(6)}% ${(Math.floor(index / 8) / 7 * 100).toFixed(6)}%`
+  ).join(", ");
+
   function renderPosition(board, position, blackOrientation) {
     refreshMouseMask(board);
     const renderKey = `${position.flat().join(",")}|${blackOrientation}|${settings.threatMoveDepth}|${settings.threatDepthFactor}|${settings.threatOwnSeeThrough}|${settings.threatOpponentSeeThrough}|${settings.threatPieceValueInfluencePercent}|${settings.threatMaxMixPercent}|${settings.threatBlendMode}|${settings.whitePieceColor}|${settings.blackPieceColor}|${settings.monochromeBoard}|${settings.boardLightLight}|${settings.boardLightDark}|${settings.boardDarkLight}|${settings.boardDarkDark}|${settings.boardGapLight}|${settings.boardGapDark}|${settings.boardFieldShape}|${settings.boardRoundPercent}|${settings.boardBevelPercent}|${settings.boardBevelEnabled}|${settings.threatGradientPercent}|${document.documentElement.classList.contains("light")}`;
@@ -651,27 +662,25 @@
     } else {
       board.style.removeProperty("--lfs-threat-gap-background");
     }
-    const cacheKey = `${settings.threatGradientPercent}:${JSON.stringify(colors)}`;
     if (settings.threatGradientPercent === 0) {
       const layers = [];
-      const positions = [];
       for (let row = 0; row < 8; row++) {
         for (let col = 0; col < 8; col++) {
-          const x = ((col / 7) * 100).toFixed(6);
-          const y = ((row / 7) * 100).toFixed(6);
           const color = toRgbString(colors[row][col]);
           layers.push(`linear-gradient(in srgb, ${color}, ${color})`);
-          positions.push(`${x}% ${y}%`);
         }
       }
       pendingThreatKeys.delete(board);
       board.style.setProperty("--lfs-threat-background", layers.join(", "));
-      board.style.setProperty("--lfs-threat-background-position", positions.join(", "));
-      board.style.setProperty("--lfs-threat-background-size", "12.5% 12.5%");
-      board.setAttribute("data-lfs-threat-board", "");
-      displayedThreatKeys.set(board, cacheKey);
+      if (displayedThreatKeys.get(board) !== "fields") {
+        board.style.setProperty("--lfs-threat-background-position", fieldPositions);
+        board.style.setProperty("--lfs-threat-background-size", "12.5% 12.5%");
+        board.setAttribute("data-lfs-threat-board", "");
+        displayedThreatKeys.set(board, "fields");
+      }
       return;
     }
+    const cacheKey = `${settings.threatGradientPercent}:${JSON.stringify(colors)}`;
     showThreatImage(board, cacheKey, getThreatImage(cacheKey, colors, settings.threatGradientPercent));
   }
 
@@ -679,6 +688,10 @@
     if (!pieceInteractionActive || !activePieceDrag || activePieceDrag.board !== board) return null;
     const blackOrientation = isBlackOrientation(board);
     const target = getLogicalSquareAtPoint(board, activePieceDrag.clientX, activePieceDrag.clientY, blackOrientation);
+    const key = target ? target.row * 8 + target.col : -1;
+    if (activePieceDrag.preview?.blackOrientation === blackOrientation && activePieceDrag.targetKey === key) {
+      return activePieceDrag.preview;
+    }
     // The board editor (Stellung aufbauen) has no legal destinations, so every field is a valid target there.
     const isEditor = Boolean(board.closest(".board-editor"));
     const legalDestinations = getAllowedDestinations(board, blackOrientation);
@@ -686,7 +699,8 @@
     const position = allowed
       ? createPreviewPosition(activePieceDrag.position, activePieceDrag.source, target)
       : null;
-    return {
+    activePieceDrag.targetKey = key;
+    activePieceDrag.preview = {
       position: position || activePieceDrag.position,
       source: activePieceDrag.source,
       target: position ? target : activePieceDrag.source,
@@ -702,6 +716,7 @@
       isHoverPreview: false,
       isDragging: true
     };
+    return activePieceDrag.preview;
   }
 
   function distanceToSegment(point, start, end) {
@@ -909,8 +924,8 @@
       }
       if (waitForPieceMoves(board)) continue;
 
-      const current = readPosition();
-      if (current) renderPosition(board, preview?.position ?? current.position, preview?.blackOrientation ?? current.blackOrientation);
+      const current = preview ?? readPosition();
+      if (current) renderPosition(board, current.position, current.blackOrientation);
     }
   }
 
@@ -948,7 +963,8 @@
       const target = mutation.target;
       if (target.matches("cg-board, .cg-wrap")) return mutation.attributeName === "class";
       // Moving-piece transforms are rewritten on every Chessground animation frame.
-      if (mutation.attributeName === "style" && target.matches("piece.anim, piece[data-lfs-defense-highlight]")) return false;
+      if (mutation.attributeName === "style" && (target.matches("piece.anim, piece[data-lfs-defense-highlight]")
+        || (activePieceDrag?.board === target.parentElement && target.matches("piece.dragging")))) return false;
       return target.matches("piece, square");
     }
     return [...mutation.addedNodes, ...mutation.removedNodes].some(node =>
@@ -964,6 +980,10 @@
     for (const [board, observers] of observedBoards) {
       if (currentBoards.has(board)) continue;
       observers.board.disconnect();
+      if (activePieceDrag?.board === board) {
+        activePieceDrag = null;
+        pieceInteractionActive = false;
+      }
       directPreviews.delete(board);
       observers.orientation?.disconnect();
       clearKnightHoverGap(board);
@@ -978,6 +998,7 @@
           mutation.target === board && [...mutation.removedNodes].some(node => node.localName === "lfs-threat-lens")
         )) scheduleMouseMask();
         if (!mutations.some(isRelevantBoardMutation)) return;
+        if (activePieceDrag?.board === board) activePieceDrag.preview = null;
         directPreviews.delete(board);
         scheduleRender(board);
       });
@@ -1092,6 +1113,10 @@
   }
 
   function update(nextSettings) {
+    if (!nextSettings.enabled || !nextSettings.threatColoringEnabled || !nextSettings.threatGradientPercent) {
+      threatImageCache.clear();
+      threatCanvas = threatImageData = blendStrips = null;
+    }
     for (const board of observedBoards.keys()) directPreviews.delete(board);
     settings = nextSettings;
     initialize();
@@ -1099,6 +1124,7 @@
 
   globalThis.LichessThreatCoding = {
     update,
+    isDragging: board => activePieceDrag?.board === board,
     prepareSnapshot(diagram, position) {
       snapshotPositions.set(diagram, position);
       renderSnapshot(diagram, position);

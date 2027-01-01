@@ -102,6 +102,11 @@ test("right-click move preview stays visual and restores the live board", {
       return;
     }
     const file = path.slice(1);
+    if (/^dist\/figure-radii\/\w+\.json$/.test(file)) {
+      response.setHeader("Content-Type", "application/json");
+      response.end(readFileSync(join(root, file)));
+      return;
+    }
     if (path.endsWith(".svg")) {
       response.setHeader("Content-Type", "image/svg+xml; charset=utf-8");
       if (/^\/(system_rund(?:_[234])?|system_eckig|system_pixel|rund|rund_comic)\/[a-z0-9_]+\.svg$/.test(path) && existsSync(join(root, path.slice(1)))) {

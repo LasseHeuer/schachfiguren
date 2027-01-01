@@ -187,15 +187,7 @@
     return target instanceof Element ? target.closest(pieceSelector) : null;
   }
 
-  function findPieceAtPoint(event) {
-    const eventTarget = event.type === "pointerout"
-      ? event.relatedTarget || document.elementFromPoint(event.clientX, event.clientY)
-      : event.target;
-    const eventPiece = getPiece(eventTarget);
-    if (eventPiece) return eventPiece;
-    const target = event.type === "pointerout"
-      ? eventTarget
-      : document.elementFromPoint(event.clientX, event.clientY) || event.target;
+  function findPieceAtPoint(target, clientX, clientY) {
     const directPiece = getPiece(target);
     if (directPiece) return directPiece;
 
@@ -210,7 +202,7 @@
         const rect = piece.getBoundingClientRect();
         const centerX = rect.left + rect.width / 2;
         const centerY = rect.top + rect.height / 2;
-        if (Math.abs(event.clientX - centerX) <= halfWidth && Math.abs(event.clientY - centerY) <= halfHeight) {
+        if (Math.abs(clientX - centerX) <= halfWidth && Math.abs(clientY - centerY) <= halfHeight) {
           return piece;
         }
       }
@@ -220,7 +212,7 @@
     if (pieceTray) {
       for (const piece of pieceTray.querySelectorAll("piece.white:not(.ghost), piece.black:not(.ghost)")) {
         const rect = piece.getBoundingClientRect();
-        if (event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom) {
+        if (clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom) {
           return piece;
         }
       }
@@ -228,8 +220,7 @@
     return null;
   }
 
-  function updateHoveredPieceAtPointer(event) {
-    const nextPiece = findPieceAtPoint(event);
+  function setHoveredPiece(nextPiece) {
     for (const piece of suppressedPieces) {
       if (piece !== nextPiece && !piece.matches(".anim")) suppressedPieces.delete(piece);
     }
@@ -249,34 +240,29 @@
     if (event.pointerType !== "mouse" || !isEnabled()) return;
     if (event.type !== "pointermove") {
       clearPendingPointerMove();
-      updateHoveredPieceAtPointer(event);
+      const target = event.type === "pointerout" ? event.relatedTarget : event.target;
+      setHoveredPiece(findPieceAtPoint(target ?? document.elementFromPoint(event.clientX, event.clientY),
+        event.clientX, event.clientY));
       return;
     }
-    const directPiece = getPiece(event.target)
-      ?? getPiece(document.elementFromPoint(event.clientX, event.clientY));
+    const directPiece = getPiece(event.target);
     if (directPiece) {
       clearPendingPointerMove();
-      updateHoveredPieceAtPointer({
-        type: event.type,
-        target: directPiece,
-        clientX: event.clientX,
-        clientY: event.clientY
-      });
+      setHoveredPiece(directPiece);
       return;
     }
-    latestPointerPosition = { x: event.clientX, y: event.clientY };
+    // The browser has already hit-tested this event. Only pointer capture or
+    // detached targets require a new hit test, which can force layout.
+    latestPointerPosition = { x: event.clientX, y: event.clientY,
+      target: event.target?.hasPointerCapture?.(event.pointerId) ? null : event.target };
     if (pointerMoveFrame) return;
     pointerMoveFrame = requestAnimationFrame(() => {
       pointerMoveFrame = 0;
       const latest = latestPointerPosition;
       latestPointerPosition = null;
       if (!latest || !isEnabled()) return;
-      updateHoveredPieceAtPointer({
-        type: "pointermove",
-        target: document.elementFromPoint(latest.x, latest.y),
-        clientX: latest.x,
-        clientY: latest.y
-      });
+      const target = latest.target?.isConnected ? latest.target : document.elementFromPoint(latest.x, latest.y);
+      setHoveredPiece(findPieceAtPoint(target, latest.x, latest.y));
     });
   }
 

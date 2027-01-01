@@ -1159,15 +1159,14 @@ test("preview filters respect custom colors and both System Rund sets use circul
     document: { addEventListener() {}, createElementNS: element },
     chrome: { runtime: { getURL: asset => asset } },
     LichessSettings: settings,
-    fetch: async asset => { assets.push(asset); return { text: async () => "pawn" }; }
+    fetch: async asset => { assets.push(asset); return { json: async () => ({ radii: { pawn: Array(720).fill(0.2) } }) }; }
   });
   const source = readFileSync(join(__dirname, "selected-piece-wedge.js"), "utf8");
   vm.runInContext(source.replace("  documentObserver = new MutationObserver", `
-    measureOutlineRadii = () => Array(720).fill(0.2);
     globalThis.cageBounds = [];
     const originalClearance = getLineFigureClearance;
     getLineFigureClearance = (...args) => { cageBounds.push(args[5]); return originalClearance(...args); };
-    globalThis.testing = { getFigureRadii, getLineFigureClearance, renderLineSet, syncPreviewDefenseFilter,
+    globalThis.testing = { getFigureRadii, getLineFigureClearance, renderLineSet, segmentWriter, syncPreviewDefenseFilter,
       configure(value) { settings = value; } };
     return;
     documentObserver = new MutationObserver`), context);
@@ -1210,7 +1209,7 @@ test("preview filters respect custom colors and both System Rund sets use circul
     radiiBySet.push([pieceSet, api.getFigureRadii(pieceSet)]);
     await new Promise(resolve => setImmediate(resolve));
   }
-  assert.deepEqual(assets, roundSets.map(pieceSet => `${pieceSet}/bp_2.svg`));
+  assert.deepEqual(assets, roundSets.map(pieceSet => `dist/figure-radii/${pieceSet}.json`));
   for (const [pieceSet, radii] of radiiBySet) {
     for (const type of ["knight", "bishop", "rook", "queen", "king"]) {
       assert.equal(radii.get(type).length, 720);
@@ -1221,7 +1220,7 @@ test("preview filters respect custom colors and both System Rund sets use circul
     assert.ok(radii.get("pawn").every(radius => radius === 0.2));
     api.configure(settings.normalize({ pieceSet }));
     context.cageBounds.length = 0;
-    api.renderLineSet(element(), ["queen", "knight"].map((type, index) => ({
+    api.renderLineSet(api.segmentWriter(element()), ["queen", "knight"].map((type, index) => ({
       type, target: { row: index * 3, col: index * 3 }, angle: Math.PI / 4, color: "#20cc60"
     })), radii);
     assert.ok(context.cageBounds.length > 0);
@@ -4561,6 +4560,12 @@ ${marker}`);
       response.end(testSource);
       return;
     }
+    if (/^\/dist\/figure-radii\/\w+\.json$/.test(path)) {
+      requestedAssets.add(path);
+      response.setHeader("Content-Type", "application/json");
+      response.end(readFileSync(join(root, path.slice(1))));
+      return;
+    }
     if (/^\/cage\/cage_[pnbrq]\.svg$/.test(path) || /^\/system_rund(?:_[234])?\/b[kqrbn]\.svg$/.test(path)
       || /^\/system_rund(?:_[234])?\/bp_2\.svg$/.test(path) || /^\/system_eckig\/[bw][kqrbnp](?:_2)?\.svg$/.test(path)) {
       requestedAssets.add(path);
@@ -5905,6 +5910,56 @@ ${marker}`));
       })()`);
       assert.deepEqual(result, { synced:true, immediate:true, held:true, released:true, flat:true });
     });
+    await t.test("Self Play keeps the live board and replay mounted through successive reversals", async () => {
+      const result = await evaluate(`(async () => {
+        const { createBoard } = await import('/dist/maia-board.js');
+        const host = document.createElement('div');
+        host.className = 'lfs-maia-game-page is2d';
+        host.dataset.lfsSelfPlay = '';
+        host.innerHTML = '<div class="round__app"><div class="main-board"><div style="width:400px;height:400px"></div></div></div>'
+          + '<style>.main-board :is(cg-board,cg-container){display:block;position:absolute;inset:0;width:100%;height:100%}</style>';
+        document.body.prepend(host);
+        const wrap = host.querySelector('.main-board').firstChild;
+        const api = createBoard(wrap);
+        const config = { ...LichessSettings.defaults, selfPlayTurnOutline:true, boardFlipDurationMs:220, boardFlipSound:null };
+        const state = { orientation:'white', turn:'white', dests:[], instant:true, fen:'4k3/8/8/8/8/8/4P3/4K3' };
+        const sync = () => document.dispatchEvent(new Event('lfs-self-play-turn-change'));
+        const removed = new Set();
+        const observer = new MutationObserver(records => {
+          for (const record of records) for (const node of record.removedNodes) removed.add(node);
+        });
+        try {
+          api.update(state, sync, config);
+          await new Promise(resolve => requestIdleCallback(resolve, { timeout: 200 }));
+          const live = wrap.querySelector('cg-container');
+          const pawn = live.querySelector('piece.pawn');
+          const line = live.querySelector('.lfs-self-play-turn-outline');
+          const path = line.firstElementChild.getAttribute('d');
+          const turns = [];
+          observer.observe(wrap, { childList:true });
+          for (const orientation of ['black','white']) {
+            const done = new Promise(resolve => wrap.addEventListener('lfs-self-play-flip-end', resolve, { once:true }));
+            let continuous = false;
+            api.update({ ...state, turn:orientation, orientation, flip:true }, () => {
+              sync();
+              continuous = live.isConnected && layer.isConnected && !removed.has(live) && !removed.has(layer);
+            }, config);
+            const layer = wrap.querySelector('[data-lfs-puzzle-intro]');
+            const incoming = layer.querySelector('cg-container');
+            const copy = incoming.querySelector('.lfs-self-play-turn-outline');
+            const aligned = copy.firstElementChild.getAttribute('d') === path && copy.lfsFlipRim.width === line.lfsFlipRim.width;
+            const visible = getComputedStyle(live).opacity === '1' && getComputedStyle(incoming).opacity === '0';
+            await Promise.race([done, new Promise(resolve => setTimeout(resolve, 2000))]);
+            const pos = new DOMMatrix(pawn.style.transform);
+            turns.push([continuous && !removed.has(live) && line.isConnected && pawn.isConnected,
+              aligned, visible, pos.e, pos.f, wrap.inert, wrap.querySelectorAll('cg-board').length]);
+          }
+          return turns;
+        } finally { observer.disconnect(); api.destroy(); host.remove(); }
+      })()`);
+      assert.deepEqual(result, [[true,true,true,150,50,false,1], [true,true,true,200,300,false,1]]);
+    });
+
     await t.test("resignation keeps the entire hit area under the pointer in the table and in Zen", async () => {
       const source = readFileSync(join(root, "puzzle-playlist.js"), "utf8");
       const buttons = source.slice(source.indexOf("      const button = (label, action, index)"), source.indexOf("      function createRemoveButton()"));
@@ -6042,6 +6097,17 @@ ${marker}`));
           const visible = style.opacity === "1" && style.transitionDuration === "0s" &&
             previous?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
             getComputedStyle(board.parentElement).opacity === "0";
+          // A puzzle redraw can remove the entire wrapper a frame before its
+          // replacement is available. The same cover must bridge the gap.
+          const beforeGap = previous.getBoundingClientRect();
+          wrap.remove();
+          await new Promise(requestAnimationFrame);
+          const duringGap = previous.getBoundingClientRect();
+          const covered = previous.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+            ["left", "top", "width", "height"].every(key => Math.abs(beforeGap[key] - duringGap[key]) < .1);
+          fixture.prepend(wrap);
+          await new Promise(requestAnimationFrame);
+          const retained = wrap.contains(previous) && wrap.querySelectorAll("[data-lfs-playlist-previous]").length === 1;
           wrap.removeAttribute("data-lfs-zen-board");
           root.toggleAttribute("data-lfs-zen-mode", zen);
           await playlistFixture.startPuzzleIntro("AbC12", board, fixture);
@@ -6107,7 +6173,7 @@ ${marker}`));
             if (i % 2 === 0) document.dispatchEvent(new Event("keydown"));
             else playlistFixture.stop();
           }
-          return { visible, immediate, waiting, clocks, oldPosition, outlines, edgeColor, replayReady, after, landed, observed, active: active.size,
+          return { visible, covered, retained, immediate, waiting, clocks, oldPosition, outlines, edgeColor, replayReady, after, landed, observed, active: active.size,
             overlays: fixture.querySelectorAll("[data-lfs-puzzle-intro]").length, animations: fixture.getAnimations({ subtree: true }).length, rendered: board.parentElement.style.opacity };
         } finally {
           playlistFixture?.stop();
@@ -6117,7 +6183,7 @@ ${marker}`));
           delete window.playlistFixture;
         }
       })()`);
-      assert.deepEqual(result, { visible: true, immediate: true, waiting: true, clocks: true, oldPosition: true, outlines: true,
+      assert.deepEqual(result, { visible: true, covered: true, retained: true, immediate: true, waiting: true, clocks: true, oldPosition: true, outlines: true,
         edgeColor: true, replayReady: true, after: true, landed: true, observed: 0, active: 0, overlays: 0, animations: 0, rendered: "" });
     });
 
@@ -7376,6 +7442,7 @@ ${marker}`));
     await evaluate("new Promise(resolve => setTimeout(resolve, 300))");
     assert.ok(requestedAssets.has("/cage/cage_p.svg"));
     assert.ok(requestedAssets.has("/cage/cage_n.svg"));
+    assert.ok(requestedAssets.has("/dist/figure-radii/cage.json"));
     assert.equal(setup.originalStacking.svgBeforePiece, true, "the board SVG is placed beneath the actual Cage pieces");
 
     const captureSamples = async () => {

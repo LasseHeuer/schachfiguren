@@ -80,7 +80,7 @@
     let complete = true;
     const preview = globalThis.LichessThreatCoding?.getInteractionPreview(board);
 
-    for (const element of board.querySelectorAll(":scope > piece")) {
+    for (const element of board.querySelectorAll(preview ? ":scope > piece.king" : ":scope > piece")) {
       if (element.classList.contains("ghost") || element.classList.contains("fading")) continue;
       if (!preview && element.classList.contains("dragging")) {
         complete = false;
@@ -405,7 +405,7 @@
       } else if (overlay.group.parentNode !== king.element) {
         king.element.append(overlay.group);
       }
-      king.element.setAttribute("data-lfs-king-movement-fields", "");
+      if (!king.element.hasAttribute?.("data-lfs-king-movement-fields")) king.element.setAttribute("data-lfs-king-movement-fields", "");
       fillOverlay(overlay.svg, parsed.position, king, parsed.blackOrientation);
     }
   }
@@ -424,7 +424,7 @@
       if (mutation.target.matches("cg-board, .cg-wrap")) return mutation.attributeName === "class";
       if (mutation.target.matches("square")) return true;
       if (!mutation.target.matches("piece")) return false;
-      return !(mutation.attributeName === "style" && mutation.target.matches(".anim, .dragging"));
+      return !(mutation.attributeName === "style" && mutation.target.matches(".anim, .dragging, [data-lfs-defense-highlight]"));
     }
     return [...mutation.addedNodes, ...mutation.removedNodes].some(node =>
       node.nodeType === Node.ELEMENT_NODE && (node.matches("piece, square") || node.querySelector("piece, square"))

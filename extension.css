@@ -1327,6 +1327,16 @@ html:not([data-lfs-disabled]):not([data-lfs-zen-mode]) .cg-wrap > :is(#lfs-zen-c
   pointer-events: none;
 }
 
+/* During a puzzle remount the cover briefly has no Zen board ancestor. */
+body > [data-lfs-playlist-previous] {
+  z-index: 2147483647;
+}
+
+html:not([data-lfs-disabled])[data-lfs-zen-mode] body > [data-lfs-playlist-previous] .cg-wrap,
+html:not([data-lfs-disabled])[data-lfs-zen-mode] body > [data-lfs-playlist-previous] .cg-wrap * {
+  visibility: visible !important;
+}
+
 .cg-wrap:has(> [data-lfs-puzzle-intro]:not([data-lfs-live-outgoing])) > cg-container {
   opacity: 0 !important;
 }

@@ -46,12 +46,12 @@
     holdPage(true);
     document.documentElement.setAttribute("data-lfs-playlist-flip", "");
   }
-  let waitingBoard;
-  let waitingObserver, waitingTimeout;
-  function removeWaitingBoard() {
-    clearTimeout(waitingTimeout);
-    waitingObserver?.disconnect();
-    waitingBoard?.remove();
+  const livePuzzleSelector = ".puzzle__board cg-board:not([data-lfs-puzzle-buffer])";
+  let waitingBoard, stopWaiting;
+  function removeWaitingBoard(keep) {
+    stopWaiting?.();
+    stopWaiting = null;
+    if (waitingBoard !== keep) waitingBoard?.remove();
     waitingBoard = null;
     document.documentElement.removeAttribute("data-lfs-playlist-flip");
     document.documentElement.removeAttribute("data-lfs-playlist-waiting");
@@ -88,23 +88,53 @@
 
   function holdPreviousBoard(frame) {
     if (!frame?.pieces?.length) return;
-    waitingObserver?.disconnect();
+    stopWaiting?.();
+    waitingBoard?.remove();
+    const layer = waitingBoard = createPuzzleLayer();
+    layer.dataset.lfsPlaylistPrevious = "";
+    appendPreviousFace(layer, frame);
+    let live, bounds = frame.bounds;
+    // Chessground can clear the wrapper, or the whole puzzle can be absent
+    // for a paint. Keep one cover, including the outline and any warm replay.
     const showPreviousBoard = () => {
-      if (waitingBoard?.isConnected && waitingBoard.parentElement.querySelector("cg-board:not([data-lfs-puzzle-buffer])")) return;
-      waitingBoard?.remove();
-      const wrap = document.querySelector(".puzzle__board cg-board:not([data-lfs-puzzle-buffer])")?.closest(".cg-wrap");
-      if (!wrap) return;
-      waitingBoard = createPuzzleLayer();
-      waitingBoard.dataset.lfsPlaylistPrevious = "";
-      appendPreviousFace(waitingBoard, frame);
-      wrap.append(waitingBoard);
+      if (waitingBoard !== layer) return;
+      const board = document.querySelector(livePuzzleSelector);
+      if (live !== board) {
+        resize.disconnect();
+        live = board;
+        if (live) resize.observe(live);
+      }
+      const wrap = live?.closest(".cg-wrap");
+      const rect = live?.getBoundingClientRect();
+      const attached = Boolean(wrap && rect.width && rect.height);
+      if (attached) {
+        const container = live.closest("cg-container")?.getBoundingClientRect();
+        bounds = container?.width && container.height ? container : rect;
+      } else if (!bounds || !document.body || layer.parentElement === document.body) return;
+      const parent = attached ? wrap : document.body;
+      const origin = attached && wrap.getBoundingClientRect();
+      layer.classList.toggle("is2d", !attached);
+      layer.style.position = attached ? "" : "fixed";
+      layer.style.left = bounds.left - (origin?.left ?? 0) + "px";
+      layer.style.top = bounds.top - (origin?.top ?? 0) + "px";
+      layer.style.width = bounds.width + "px";
+      layer.style.height = bounds.height + "px";
+      if (layer.parentElement !== parent) parent.append(layer);
       document.documentElement.setAttribute("data-lfs-playlist-waiting", "");
       document.dispatchEvent(new Event("lfs-self-play-turn-change"));
     };
-    clearTimeout(waitingTimeout);
-    waitingTimeout = setTimeout(removeWaitingBoard, 3000);
-    waitingObserver = new MutationObserver(showPreviousBoard);
-    waitingObserver.observe(document.documentElement, { childList: true, subtree: true });
+    const resize = new globalThis.ResizeObserver(showPreviousBoard);
+    const observer = new MutationObserver(() => {
+      if (live?.isConnected && layer.isConnected && layer.parentElement === live.closest(".cg-wrap")) return;
+      showPreviousBoard();
+    });
+    const timeout = setTimeout(removeWaitingBoard, 3000);
+    stopWaiting = () => {
+      clearTimeout(timeout);
+      resize.disconnect();
+      observer.disconnect();
+    };
+    observer.observe(document.documentElement, { childList: true, subtree: true });
     showPreviousBoard();
   }
   if (document.documentElement?.hasAttribute?.("data-lfs-playlist-flip")) holdPreviousBoard(savedFlip?.state);
@@ -2053,7 +2083,7 @@
 
   let completedPuzzle;
   function capturePuzzleEnd(id) {
-    const board = document.querySelector(".puzzle__board cg-board:not([data-lfs-puzzle-buffer])");
+    const board = document.querySelector(livePuzzleSelector);
     const state = readPuzzleBoard(board);
     if (state) completedPuzzle = { id, state };
     return completedPuzzle?.id === id ? completedPuzzle?.state : undefined;
@@ -2109,7 +2139,8 @@
         angle: puzzlePieceAngle(piece, black !== isBlack) });
     }
     const orientation = black ? "black" : "white";
-    return { fen: validPlacement ? preview.getPlacement({ board: squares }) : undefined,
+    const { left, top, width, height } = rect;
+    return { fen: validPlacement ? preview.getPlacement({ board: squares }) : undefined, bounds: { left, top, width, height },
       pieces, orientation, turn: wrap.dataset.lfsPuzzleTurn ?? orientation };
   }
 
@@ -2145,13 +2176,15 @@
     const stop = stopIntro = () => {
       if (signal.aborted) return;
       releasePage();
-      if (stopIntro === stop) stopIntro = null;
-      document.documentElement.removeAttribute("data-lfs-puzzle-intro-active");
       history.controller.abort();
       if (preparedHistory === history) preparedHistory = null;
       removeWaitingBoard();
       controller.abort();
     };
+    signal.addEventListener("abort", () => {
+      if (stopIntro === stop) stopIntro = null;
+      document.documentElement.removeAttribute("data-lfs-puzzle-intro-active");
+    }, { once: true });
     document.addEventListener("keydown", stop, { capture: true, signal });
     document.addEventListener("pointerdown", stop, { capture: true, signal });
     document.addEventListener("visibilitychange", stop, { signal });
@@ -2161,10 +2194,19 @@
       const { matchBoardLayer, prepareIncomingFace, playBoardTransition, canFlipBoard } = await loadPuzzleBoard();
       if (signal.aborted || !canFlipBoard(board, config)) return stop();
       const position = await history.position;
-      if (signal.aborted || !board.isConnected || puzzleId() !== id || !pluginEnabled) return stop();
+      if (signal.aborted || puzzleId() !== id || !pluginEnabled) return stop();
+      // Loading history can outlive the board that requested it.
+      if (!board.isConnected) board = document.querySelector(livePuzzleSelector);
+      if (!board?.offsetWidth) {
+        // Keep the cover and history until the mount/size observer retries.
+        controller.abort();
+        lastIntroId = null;
+        scheduleRender();
+        return;
+      }
       const wrap = board.closest(".cg-wrap");
       const face = board.closest("cg-container");
-      if (!wrap || !face || !board.offsetWidth) return stop();
+      if (!wrap || !face) return stop();
       const related = savedFlip?.id === id ? savedFlip.state : previousPuzzle ??
         (completedPuzzle?.id !== id ? completedPuzzle?.state : undefined);
       savedFlip = null;
@@ -2180,8 +2222,10 @@
       const ready = reuse && warm?.overlay === waitingBoard && warm.board === board &&
         warm.config === config && warm.orientation === orientation && warm.width === board.offsetWidth;
       if (!ready) warm?.incoming.face.parentElement?.remove();
-      const previousFace = reuse ? waitingBoard.lastElementChild.querySelector("cg-container") : null;
       const overlay = reuse ? waitingBoard : createPuzzleLayer();
+      let outgoing = reuse ? overlay.lastElementChild.querySelector("cg-container") : null;
+      removeWaitingBoard(overlay);
+      delete overlay.dataset.lfsPlaylistPrevious;
       if (position) wrap.dataset.lfsPuzzleTurn = position.turn;
       if (!reuse) wrap.append(overlay);
       const detachLayer = matchBoardLayer(overlay, face);
@@ -2195,29 +2239,26 @@
 
       const incoming = ready ? warm.incoming : prepareIncomingFace(overlay, state, config, board);
       face.style.opacity = "0";
-      let outgoing = previousFace;
-      if (reuse) {
-        delete waitingBoard.dataset.lfsPlaylistPrevious;
-        waitingBoard = null;
-      } else if (previous?.pieces?.length) {
+      if (!reuse && previous?.pieces?.length) {
         outgoing = appendPreviousFace(overlay, previous);
-      } else {
+      } else if (!reuse) {
         const fallback = previous ?? position?.replay[0] ?? state;
         outgoing = prepareIncomingFace(overlay, { orientation, ...fallback }, { boardFlipReplayMoves: 0 }, board).face;
         outgoing.style.opacity = "";
       }
-      removeWaitingBoard();
       document.dispatchEvent(new Event("lfs-self-play-turn-change"));
       // Prepare the paused animations during the existing pre-paint. Keep the
       // previous page visible until both layers have had their paint pass.
       const waitForPaint = (ready ? warm.painted : paintedFaces(signal)).then(() => {
         if (signal.aborted || !face.isConnected || puzzleId() !== id) return stop();
-        overlay.dataset.lfsPuzzlePlaying = "";
-        releasePage();
       });
       const cancel = playBoardTransition(outgoing, incoming, config, stop, { waitForPaint });
       signal.addEventListener("abort", cancel, { once: true });
       await cancel.ready;
+      if (!signal.aborted) {
+        overlay.dataset.lfsPuzzlePlaying = "";
+        releasePage();
+      }
     } catch (error) {
       stop();
       if (error.name !== "AbortError" && error.name !== "TimeoutError") console.warn("Puzzle intro", error);
@@ -2226,7 +2267,7 @@
 
   function renderPuzzleToolbar() {
     const id = puzzleId();
-    const board = document.querySelector(".puzzle__board cg-board:not([data-lfs-puzzle-buffer])");
+    const board = document.querySelector(livePuzzleSelector);
     const puzzleRoot = document.querySelector("main.puzzle") ?? board?.closest?.(".puzzle, main");
     if (id && board && puzzleRoot) {
       void startPuzzleIntro(id, board, puzzleRoot);
@@ -2467,7 +2508,7 @@
       puzzleToolbar.removeAttribute("data-lfs-zen-toolbar-positioned");
       return;
     }
-    const board = document.querySelector(".puzzle__board cg-board");
+    const board = document.querySelector(livePuzzleSelector);
     const rect = board?.getBoundingClientRect?.();
     if (!rect?.width || !rect?.height) {
       puzzleToolbar.removeAttribute("data-lfs-zen-toolbar-positioned");
@@ -2500,7 +2541,7 @@
       puzzleObserver = new MutationObserver(records => {
         if (records.some(record => {
           const target = record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement;
-          if (target?.closest("[data-lfs-puzzle-intro]")) return false;
+          if (target?.closest("cg-board, [data-lfs-puzzle-intro]")) return false;
           const changed = [...record.addedNodes, ...record.removedNodes];
           return !changed.length || changed.some(node => !node.matches?.("[data-lfs-puzzle-intro]"));
         })) scheduleRender();

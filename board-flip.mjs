@@ -215,7 +215,7 @@ export function canFlipBoard(face, settings) {
 
 // Parsing the 3D transform list for every flip is much costlier than retargeting
 // an idle effect. Never keep a board alive or steal a concurrently playing effect.
-function playPart(face, part, timing, effects) {
+function playPart(face, part, effects, timing = part.timing) {
   let animation;
   if (part.idle) {
     const effect = part.idle;
@@ -239,11 +239,11 @@ function bufferedFrames(geometry) {
   if (geometry.buffer) return geometry.buffer;
   const { outgoing, incoming } = geometry;
   const closing = outgoing.frames.at(-1), opening = incoming.frames[0];
-  // One continuous edge on the incoming mount survives even when
-  // Chessground replaces the outgoing container at the halfway point.
+  // Both halves of the edge share one uninterrupted transform track.
   const duration = outgoing.duration + incoming.duration;
   const cut = outgoing.duration / duration;
-  const join = (first, second) => ({ frames: [
+  const timing = { duration, fill: "none" };
+  const join = (first, second) => ({ timing, frames: [
     ...first.frames.map(frame => ({ ...frame, offset: frame.offset * cut })),
     ...second.frames.slice(1).map(frame => ({ ...frame, offset: cut + frame.offset * (1 - cut) })),
   ] });
@@ -251,10 +251,28 @@ function bufferedFrames(geometry) {
   if (edge) edge.caps = outgoing.edge.caps.map((cap, i) => join(cap, incoming.edge.caps[i]));
   return geometry.buffer = {
     edge, duration, cut,
-    outgoing: { frames: [...outgoing.frames.slice(0, -1), { ...closing, opacity: 1 }, { ...closing, opacity: 0 }] },
-    incoming: { frames: [{ ...opening, opacity: 1 }, ...incoming.frames.slice(1, -1),
+    outgoing: { timing: { duration: outgoing.duration, fill: "both" },
+      frames: [{ ...outgoing.frames[0], opacity: 1 }, ...outgoing.frames.slice(1, -1),
+        { ...closing, opacity: 1 }, { ...closing, opacity: 0 }] },
+    incoming: { timing: { delay: outgoing.duration, duration: incoming.duration, fill: "forwards" },
+      frames: [{ ...opening, opacity: 1 }, ...incoming.frames.slice(1, -1),
       { ...incoming.frames.at(-1), opacity: 1 }] },
   };
+}
+
+// Parse the transform lists during idle time on the resting board. The
+// geometry key is checked again at play time, including the actual outline.
+export function prepareBufferedFlip(face, settings) {
+  const width = parseFloat(getComputedStyle(face).width);
+  if (!width) return;
+  const parts = bufferedFrames(rotationFrames(settings, width, face));
+  const prepare = track => { track.idle ??= new KeyframeEffect(null, track.frames, track.timing); };
+  prepare(parts.outgoing);
+  prepare(parts.incoming);
+  if (parts.edge) {
+    prepare(parts.edge);
+    parts.edge.caps.forEach(prepare);
+  }
 }
 
 function outlineColors(colors, outgoing, incoming) {
@@ -285,22 +303,22 @@ function animateEdge(face, part, color, schedule, cleanup) {
   layer.style.cssText = "position:absolute;pointer-events:none;top:0;left:0;z-index:21;width:" + width + ";height:" + height;
   const line = face.querySelector?.(".lfs-self-play-turn-outline");
   layer.style.color = line?.style.color || face.style.color || color?.[0] || "currentColor";
-  const timing = { duration: part.duration, fill: schedule ? "none" : "both" };
+  const timing = part.edge.timing ?? { duration: part.duration, fill: schedule ? "none" : "both" };
   const style = "position:absolute;top:0;height:100%;background-color:currentColor;transform:scaleX(0);" +
     `width:${stripWidth * 100}%;left:${(1 - stripWidth) * 50}%`;
-  face.parentElement.append(layer);
   cleanup.push(() => { layer.remove(); layer.replaceChildren(); });
   for (const track of [part.edge, ...part.edge.caps]) {
     const strip = document.createElement("div");
     strip.className = track === part.edge ? "lfs-board-edge" : "lfs-board-edge-cap";
     strip.style.cssText = style;
     layer.append(strip);
-    if (schedule) schedule(playPart(strip, track, timing, cleanup));
+    if (schedule) schedule(playPart(strip, track, cleanup, timing));
     else {
       const motion = strip.animate(track.frames, timing);
       cleanup.push(() => motion.cancel());
     }
   }
+  face.parentElement.append(layer);
   if (color && color[0] !== color.at(-1)) {
     const frames = { color };
     if (part.cut) frames.offset = [0, part.cut, 1];
@@ -407,10 +425,11 @@ export function animateBufferedBoardFlip(first, second, settings, finish, replay
       highlighted.forEach(piece => piece.removeAttribute("data-lfs-finale"));
     });
   } else {
-    away = playPart(first, parts.outgoing, { duration: cut, fill: "both" }, cleanup);
+    away = playPart(first, parts.outgoing, cleanup);
   }
-  const back = playPart(second, fade ? { frames: parts.incoming.frames } : parts.incoming,
-    { delay: cut, duration: incoming.duration, fill: "forwards" }, cleanup);
+  const back = playPart(second, fade ? {
+    frames: parts.incoming.frames, timing: { ...parts.incoming.timing, delay: cut },
+  } : parts.incoming, cleanup);
   const tracks = [[away, 0], [back, 0]];
   const fromStart = animation => tracks.push([animation, 0]);
   const fromEdge = animation => tracks.push([animation, cut]);

@@ -1,10 +1,11 @@
 import { Chessground } from "chessground";
+import { toggleOrientation } from "chessground/board";
 import { configure } from "chessground/config";
 import { updateBounds, renderResized } from "chessground/render";
 import { memo } from "chessground/util";
 import { disconnectChessgroundResize } from "./chessground-resize.mjs";
 import { endgameShapes } from "./maia-endgame-glyphs.mjs";
-import { animateBoardFlip, canFlipBoard } from "./board-flip.mjs";
+import { animateBoardFlip, canFlipBoard, prepareBufferedFlip } from "./board-flip.mjs";
 import { matchBoardLayer, prepareIncomingFace, playBoardTransition } from "./board-replay.mjs";
 
 // A reserve piece starts outside the rotating board. Only these icons need
@@ -70,6 +71,21 @@ export function createBoard(element, onMove, onSelect) {
   let restoreBounds;
   let pendingUpdate;
   let releasePieces;
+  let prepareFrame;
+
+  function cancelPreparation() {
+    if (prepareFrame == null) return;
+    cancelIdleCallback(prepareFrame);
+    prepareFrame = null;
+  }
+
+  function prepareNextFlip(settings) {
+    if (!settings.selfPlayTurnOutline || !globalThis.requestIdleCallback || !canFlipBoard(element, settings)) return;
+    prepareFrame = requestIdleCallback(() => {
+      prepareFrame = null;
+      if (!stopFlip && element.isConnected) prepareBufferedFlip(board.state.dom.elements.container, settings);
+    });
+  }
 
   function freezeOutgoing() {
     const { dom, animation } = board.state;
@@ -136,21 +152,35 @@ export function createBoard(element, onMove, onSelect) {
     if (pending) apply(pending.state, pending.onPosition);
   }
 
-  function apply(state, onPosition) {
+  function apply(state, onPosition, buffered = false) {
     const update = { orientation: state.orientation, turnColor: state.turn,
       check: state.check, lastMove: state.lastMove,
       movable: { color: state.color, dests: new Map(state.dests), rookCastle: state.variant === "chess960" },
       drawable: { autoShapes: endgameShapes(state.fen, state.endgame) } };
     if (!state.pendingPromotion) update.fen = state.fen;
     if (state.flip || state.instant) {
-      // board.set would redraw the old pieces in the new orientation, then
-      // schedule a second render. Configure the position before rebuilding.
-      board.state.animation.current = undefined;
-      const reverse = state.orientation && state.orientation !== board.state.orientation;
+      const current = board.state;
+      current.animation.current = undefined;
+      const reverse = state.orientation && state.orientation !== current.orientation;
       delete update.orientation;
-      configure(board.state, update);
-      if (reverse) board.toggleOrientation();
-      else board.state.dom.redrawNow();
+      configure(current, update);
+      if (reverse && buffered) {
+        // The public toggle rebuilds the entire wrapper, removing the running
+        // replay with it. Our coordinate-free board only needs the new POV,
+        // the corresponding piece positions and a refresh of any SVG marks.
+        toggleOrientation(current);
+        element.classList.toggle("orientation-white", current.orientation === "white");
+        element.classList.toggle("orientation-black", current.orientation === "black");
+        current.dom.bounds.clear();
+        if (current.drawable.prevSvgHash) {
+          current.dom.elements.svg.querySelector("g").replaceChildren();
+          current.dom.elements.customSvg.querySelector("g").replaceChildren();
+          current.drawable.prevSvgHash = "";
+        }
+        current.dom.redrawNow();
+        renderResized(current);
+      } else if (reverse) board.toggleOrientation();
+      else current.dom.redrawNow();
     } else board.set(update);
     onPosition?.(state);
   }
@@ -162,32 +192,40 @@ export function createBoard(element, onMove, onSelect) {
     layer.dataset.lfsLiveOutgoing = "";
     layer.inert = true;
     layer.setAttribute("aria-hidden", "true");
-    const width = parseFloat(getComputedStyle(outgoing).width) || element.clientWidth;
-    let detachLayer = matchBoardLayer(layer, outgoing);
+    const detachLayer = matchBoardLayer(layer, outgoing);
+    const width = parseFloat(layer.style.width) || element.clientWidth;
     const hadReserve = !!stack.querySelector(".lfs-deployment-reserve");
     const incoming = prepareIncomingFace(layer, state, settings);
+    // Both sides use the same playing surface. Copy the already measured
+    // path before connecting the replay, avoiding a forced layout of every
+    // incoming piece. Clock/resize updates still refresh both outlines.
+    const outline = settings.selfPlayTurnOutline && outgoing.querySelector(".lfs-self-play-turn-outline");
+    const reuseOutline = outline?.lfsFlipRim && outline.lfsFlipRim.boardWidth === board.state.dom.elements.board.clientWidth;
+    if (reuseOutline) {
+      const copy = outline.cloneNode(true);
+      copy.lfsFlipRim = outline.lfsFlipRim;
+      copy.style.color = "var(--lfs-" + incoming.face.dataset.lfsPuzzleTurn + "-piece-color)";
+      incoming.face.append(copy);
+    }
     stack.inert = true;
     element.setAttribute("data-lfs-self-play-flipping", "");
     element.append(layer);
-    if (settings.selfPlayTurnOutline) document.dispatchEvent(new Event("lfs-self-play-turn-change"));
+    if (settings.selfPlayTurnOutline) {
+      document.dispatchEvent(new Event(reuseOutline ? "lfs-game-clock-change" : "lfs-self-play-turn-change"));
+    }
     let stopDrops, committed = false;
     function commit(startTime) {
       if (committed) return;
       committed = true;
       releasePieces(true);
       delete layer.dataset.lfsLiveOutgoing;
-      apply(state);
-      // Changing orientation replaces the children of .cg-wrap. Reattach the
-      // running Web Animations in this same task, before the next paint.
-      if (layer.parentElement !== element) element.append(layer);
+      apply(state, null, true);
       const showReserve = startTime !== undefined && incoming.drops.length && incoming.reserve;
       onPosition?.(showReserve ? { ...state, reserve: incoming.reserve, dropTargets: [] } : state);
       if (hadReserve || stack.querySelector(".lfs-deployment-reserve")) {
         updateBounds(board.state);
         renderResized(board.state);
       }
-      detachLayer();
-      detachLayer = matchBoardLayer(layer, board.state.dom.elements.container);
       board.state.dom.elements.board.dispatchEvent(new Event("lfs-self-play-reserve-layout", { bubbles: true }));
       syncLastMove();
       if (showReserve) stopDrops = replayDrops(stack, incoming.drops, startTime);
@@ -246,6 +284,7 @@ export function createBoard(element, onMove, onSelect) {
       stopFlip = cancel;
     },
     update(state, onPosition, settings = globalThis.LichessSettings.defaults) {
+      cancelPreparation();
       // State notifications can arrive while a transition is still playing.
       // Defer them until the board has landed instead of cancelling its rotation.
       if (stopFlip && !state.flip) {
@@ -269,11 +308,15 @@ export function createBoard(element, onMove, onSelect) {
         stack.inert = true;
         element.setAttribute("data-lfs-self-play-flipping", "");
         useFlatBounds();
-        stopFlip = animateBoardFlip(face, settings, () => face, finishFlip, null, false, true);
+        stopFlip = animateBoardFlip(face, settings, () => face, () => {
+          finishFlip();
+          prepareNextFlip(settings);
+        }, null, false, true);
         return;
       }
       if (!state.flip || !canFlipBoard(element, settings)) {
         apply(state, onPosition);
+        if (!state.beforeFlip) prepareNextFlip(settings);
         return;
       }
       // Chessground measures .cg-wrap on resize. Only rotate its contents.
@@ -285,6 +328,7 @@ export function createBoard(element, onMove, onSelect) {
     destroy() {
       pendingUpdate = null;
       cancelFlip();
+      cancelPreparation();
       disconnectChessgroundResize(element);
       board.destroy();
     },

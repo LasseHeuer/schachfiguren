@@ -2172,7 +2172,7 @@ function rotationFrames(settings, width, face) {
 function canFlipBoard(face, settings) {
   return Boolean(face?.animate && settings.boardFlipEnabled && !settings.disableAnimations && !document.hidden && !matchMedia("(prefers-reduced-motion: reduce)").matches);
 }
-function playPart(face, part, timing, effects) {
+function playPart(face, part, effects, timing = part.timing) {
   let animation;
   if (part.idle) {
     const effect = part.idle;
@@ -2197,7 +2197,8 @@ function bufferedFrames(geometry) {
   const closing = outgoing.frames.at(-1), opening = incoming.frames[0];
   const duration = outgoing.duration + incoming.duration;
   const cut = outgoing.duration / duration;
-  const join = (first, second) => ({ frames: [
+  const timing = { duration, fill: "none" };
+  const join = (first, second) => ({ timing, frames: [
     ...first.frames.map((frame) => ({ ...frame, offset: frame.offset * cut })),
     ...second.frames.slice(1).map((frame) => ({ ...frame, offset: cut + frame.offset * (1 - cut) }))
   ] });
@@ -2207,13 +2208,38 @@ function bufferedFrames(geometry) {
     edge,
     duration,
     cut,
-    outgoing: { frames: [...outgoing.frames.slice(0, -1), { ...closing, opacity: 1 }, { ...closing, opacity: 0 }] },
-    incoming: { frames: [
-      { ...opening, opacity: 1 },
-      ...incoming.frames.slice(1, -1),
-      { ...incoming.frames.at(-1), opacity: 1 }
-    ] }
+    outgoing: {
+      timing: { duration: outgoing.duration, fill: "both" },
+      frames: [
+        { ...outgoing.frames[0], opacity: 1 },
+        ...outgoing.frames.slice(1, -1),
+        { ...closing, opacity: 1 },
+        { ...closing, opacity: 0 }
+      ]
+    },
+    incoming: {
+      timing: { delay: outgoing.duration, duration: incoming.duration, fill: "forwards" },
+      frames: [
+        { ...opening, opacity: 1 },
+        ...incoming.frames.slice(1, -1),
+        { ...incoming.frames.at(-1), opacity: 1 }
+      ]
+    }
   };
+}
+function prepareBufferedFlip(face, settings) {
+  const width = parseFloat(getComputedStyle(face).width);
+  if (!width) return;
+  const parts = bufferedFrames(rotationFrames(settings, width, face));
+  const prepare = (track) => {
+    track.idle ??= new KeyframeEffect(null, track.frames, track.timing);
+  };
+  prepare(parts.outgoing);
+  prepare(parts.incoming);
+  if (parts.edge) {
+    prepare(parts.edge);
+    parts.edge.caps.forEach(prepare);
+  }
 }
 function outlineColors(colors2, outgoing, incoming) {
   if (!colors2 || colors2.from === colors2.to) return;
@@ -2239,9 +2265,8 @@ function animateEdge(face, part, color, schedule, cleanup) {
   layer.style.cssText = "position:absolute;pointer-events:none;top:0;left:0;z-index:21;width:" + width + ";height:" + height;
   const line = face.querySelector?.(".lfs-self-play-turn-outline");
   layer.style.color = line?.style.color || face.style.color || color?.[0] || "currentColor";
-  const timing = { duration: part.duration, fill: schedule ? "none" : "both" };
+  const timing = part.edge.timing ?? { duration: part.duration, fill: schedule ? "none" : "both" };
   const style = `position:absolute;top:0;height:100%;background-color:currentColor;transform:scaleX(0);width:${stripWidth * 100}%;left:${(1 - stripWidth) * 50}%`;
-  face.parentElement.append(layer);
   cleanup.push(() => {
     layer.remove();
     layer.replaceChildren();
@@ -2251,12 +2276,13 @@ function animateEdge(face, part, color, schedule, cleanup) {
     strip.className = track === part.edge ? "lfs-board-edge" : "lfs-board-edge-cap";
     strip.style.cssText = style;
     layer.append(strip);
-    if (schedule) schedule(playPart(strip, track, timing, cleanup));
+    if (schedule) schedule(playPart(strip, track, cleanup, timing));
     else {
       const motion = strip.animate(track.frames, timing);
       cleanup.push(() => motion.cancel());
     }
   }
+  face.parentElement.append(layer);
   if (color && color[0] !== color.at(-1)) {
     const frames = { color };
     if (part.cut) frames.offset = [0, part.cut, 1];
@@ -2359,14 +2385,12 @@ function animateBufferedBoardFlip(first, second, settings, finish, replay = [], 
       highlighted.forEach((piece) => piece.removeAttribute("data-lfs-finale"));
     });
   } else {
-    away = playPart(first, parts.outgoing, { duration: cut, fill: "both" }, cleanup);
+    away = playPart(first, parts.outgoing, cleanup);
   }
-  const back = playPart(
-    second,
-    fade ? { frames: parts.incoming.frames } : parts.incoming,
-    { delay: cut, duration: incoming.duration, fill: "forwards" },
-    cleanup
-  );
+  const back = playPart(second, fade ? {
+    frames: parts.incoming.frames,
+    timing: { ...parts.incoming.timing, delay: cut }
+  } : parts.incoming, cleanup);
   const tracks = [[away, 0], [back, 0]];
   const fromStart = (animation) => tracks.push([animation, 0]);
   const fromEdge = (animation) => tracks.push([animation, cut]);
@@ -4018,6 +4042,19 @@ function createBoard(element, onMove, onSelect) {
   let restoreBounds;
   let pendingUpdate;
   let releasePieces;
+  let prepareFrame;
+  function cancelPreparation() {
+    if (prepareFrame == null) return;
+    cancelIdleCallback(prepareFrame);
+    prepareFrame = null;
+  }
+  function prepareNextFlip(settings) {
+    if (!settings.selfPlayTurnOutline || !globalThis.requestIdleCallback || !canFlipBoard(element, settings)) return;
+    prepareFrame = requestIdleCallback(() => {
+      prepareFrame = null;
+      if (!stopFlip && element.isConnected) prepareBufferedFlip(board.state.dom.elements.container, settings);
+    });
+  }
   function freezeOutgoing() {
     const { dom, animation } = board.state;
     const surface = dom.elements.board;
@@ -4071,7 +4108,7 @@ function createBoard(element, onMove, onSelect) {
     pendingUpdate = null;
     if (pending) apply(pending.state, pending.onPosition);
   }
-  function apply(state, onPosition) {
+  function apply(state, onPosition, buffered = false) {
     const update = {
       orientation: state.orientation,
       turnColor: state.turn,
@@ -4082,12 +4119,25 @@ function createBoard(element, onMove, onSelect) {
     };
     if (!state.pendingPromotion) update.fen = state.fen;
     if (state.flip || state.instant) {
-      board.state.animation.current = void 0;
-      const reverse = state.orientation && state.orientation !== board.state.orientation;
+      const current = board.state;
+      current.animation.current = void 0;
+      const reverse = state.orientation && state.orientation !== current.orientation;
       delete update.orientation;
-      configure(board.state, update);
-      if (reverse) board.toggleOrientation();
-      else board.state.dom.redrawNow();
+      configure(current, update);
+      if (reverse && buffered) {
+        toggleOrientation(current);
+        element.classList.toggle("orientation-white", current.orientation === "white");
+        element.classList.toggle("orientation-black", current.orientation === "black");
+        current.dom.bounds.clear();
+        if (current.drawable.prevSvgHash) {
+          current.dom.elements.svg.querySelector("g").replaceChildren();
+          current.dom.elements.customSvg.querySelector("g").replaceChildren();
+          current.drawable.prevSvgHash = "";
+        }
+        current.dom.redrawNow();
+        renderResized(current);
+      } else if (reverse) board.toggleOrientation();
+      else current.dom.redrawNow();
     } else board.set(update);
     onPosition?.(state);
   }
@@ -4098,30 +4148,37 @@ function createBoard(element, onMove, onSelect) {
     layer.dataset.lfsLiveOutgoing = "";
     layer.inert = true;
     layer.setAttribute("aria-hidden", "true");
-    const width = parseFloat(getComputedStyle(outgoing).width) || element.clientWidth;
-    let detachLayer = matchBoardLayer(layer, outgoing);
+    const detachLayer = matchBoardLayer(layer, outgoing);
+    const width = parseFloat(layer.style.width) || element.clientWidth;
     const hadReserve = !!stack.querySelector(".lfs-deployment-reserve");
     const incoming = prepareIncomingFace(layer, state, settings);
+    const outline = settings.selfPlayTurnOutline && outgoing.querySelector(".lfs-self-play-turn-outline");
+    const reuseOutline = outline?.lfsFlipRim && outline.lfsFlipRim.boardWidth === board.state.dom.elements.board.clientWidth;
+    if (reuseOutline) {
+      const copy = outline.cloneNode(true);
+      copy.lfsFlipRim = outline.lfsFlipRim;
+      copy.style.color = "var(--lfs-" + incoming.face.dataset.lfsPuzzleTurn + "-piece-color)";
+      incoming.face.append(copy);
+    }
     stack.inert = true;
     element.setAttribute("data-lfs-self-play-flipping", "");
     element.append(layer);
-    if (settings.selfPlayTurnOutline) document.dispatchEvent(new Event("lfs-self-play-turn-change"));
+    if (settings.selfPlayTurnOutline) {
+      document.dispatchEvent(new Event(reuseOutline ? "lfs-game-clock-change" : "lfs-self-play-turn-change"));
+    }
     let stopDrops, committed = false;
     function commit(startTime) {
       if (committed) return;
       committed = true;
       releasePieces(true);
       delete layer.dataset.lfsLiveOutgoing;
-      apply(state);
-      if (layer.parentElement !== element) element.append(layer);
+      apply(state, null, true);
       const showReserve = startTime !== void 0 && incoming.drops.length && incoming.reserve;
       onPosition?.(showReserve ? { ...state, reserve: incoming.reserve, dropTargets: [] } : state);
       if (hadReserve || stack.querySelector(".lfs-deployment-reserve")) {
         updateBounds(board.state);
         renderResized(board.state);
       }
-      detachLayer();
-      detachLayer = matchBoardLayer(layer, board.state.dom.elements.container);
       board.state.dom.elements.board.dispatchEvent(new Event("lfs-self-play-reserve-layout", { bubbles: true }));
       syncLastMove();
       if (showReserve) stopDrops = replayDrops(stack, incoming.drops, startTime);
@@ -4178,6 +4235,7 @@ function createBoard(element, onMove, onSelect) {
       stopFlip = cancel3;
     },
     update(state, onPosition, settings = globalThis.LichessSettings.defaults) {
+      cancelPreparation();
       if (stopFlip && !state.flip) {
         pendingUpdate = { state, onPosition };
         return;
@@ -4196,11 +4254,15 @@ function createBoard(element, onMove, onSelect) {
         stack.inert = true;
         element.setAttribute("data-lfs-self-play-flipping", "");
         useFlatBounds();
-        stopFlip = animateBoardFlip(face, settings, () => face, finishFlip, null, false, true);
+        stopFlip = animateBoardFlip(face, settings, () => face, () => {
+          finishFlip();
+          prepareNextFlip(settings);
+        }, null, false, true);
         return;
       }
       if (!state.flip || !canFlipBoard(element, settings)) {
         apply(state, onPosition);
+        if (!state.beforeFlip) prepareNextFlip(settings);
         return;
       }
       useFlatBounds();
@@ -4211,6 +4273,7 @@ function createBoard(element, onMove, onSelect) {
     destroy() {
       pendingUpdate = null;
       cancelFlip();
+      cancelPreparation();
       disconnectChessgroundResize(element);
       board.destroy();
     }

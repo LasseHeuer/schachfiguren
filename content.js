@@ -669,7 +669,7 @@
     if (!newGamePage && zenBoardChanged && zenBoard && previousZenOffset && document.documentElement.hasAttribute("data-lfs-zen-mode")) {
       if (previousZenOffset[0]) zenBoard.style.setProperty("--lfs-zen-offset-x", previousZenOffset[0]);
       if (previousZenOffset[1]) zenBoard.style.setProperty("--lfs-zen-offset-y", previousZenOffset[1]);
-    } else if (restorePlaylistZenMode && zenBoard && restoredZenOffset && document.documentElement.hasAttribute("data-lfs-zen-mode")) {
+    } else if (restorePlaylistZenMode && zenBoardChanged && zenBoard && restoredZenOffset && document.documentElement.hasAttribute("data-lfs-zen-mode")) {
       zenBoard.style.setProperty("--lfs-zen-offset-x", `${restoredZenOffset.x}px`);
       zenBoard.style.setProperty("--lfs-zen-offset-y", `${restoredZenOffset.y}px`);
     }
@@ -1312,7 +1312,8 @@
     outline.style.top = `${barTop}px`;
     outline.style.width = `${width}px`;
     outline.style.height = `${height}px`;
-    outline.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    const viewBox = `0 0 ${width} ${height}`;
+    if (outline.getAttribute("viewBox") !== viewBox) outline.setAttribute("viewBox", viewBox);
     const shapePercent = settings.boardFieldShape === "round" ? settings.boardRoundPercent : settings.boardBevelPercent;
     const corner = settings.boardBevelEnabled ? boardRect.width * shapePercent / 1600 : 0;
     const rounded = corner > 0 && settings.boardFieldShape === "round";
@@ -1320,7 +1321,7 @@
     const radius = corner > 0 ? corner + distance * cornerFactor : 0;
     // Let the strip overlap the line by half a device pixel to avoid a hairline gap.
     if (outline !== zenPuzzleOutline) outline.lfsFlipRim = {
-      width: width - 2 * overlap, height, rounded,
+      width: width - 2 * overlap, height, rounded, boardWidth: boardRect.width,
       radius: radius ? radius + (thickness / 2 - overlap) * cornerFactor : 0,
     };
     const left = thickness / 2;
@@ -1346,6 +1347,9 @@
   function syncTurnOutline(face, turn) {
     const board = face?.querySelector("cg-board");
     if (!board || !settings.enabled) return;
+    // Read the flat dimensions before inserting or changing any SVG nodes.
+    const width = board.clientWidth, height = board.clientHeight;
+    const left = board.offsetLeft, top = board.offsetTop;
     let outline = face.querySelector(".lfs-self-play-turn-outline");
     if (!outline) {
       outline = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -1362,9 +1366,7 @@
     const thickness = Math.max(1, Math.round(settings.zenClockLineThicknessPx * ratio)) / ratio;
     zenClockOverlay.style.setProperty("--lfs-zen-clock-line-thickness", `${thickness}px`);
     outline.style.setProperty("--lfs-self-play-outline-thickness", `${thickness}px`);
-    // CSS dimensions are unaffected by the ongoing 3D transform.
-    const width = board.clientWidth, height = board.clientHeight;
-    if (width && height) positionZenPuzzleOutline({ left: board.offsetLeft, top: board.offsetTop, width, height }, outline, outline.firstElementChild);
+    if (width && height) positionZenPuzzleOutline({ left, top, width, height }, outline, outline.firstElementChild);
   }
 
   function syncZenClockOverlay(clocks, boardRect, analysis = null) {
@@ -2784,7 +2786,10 @@
       if (record.type === "attributes" && record.attributeName === "class" && target?.matches(".cg-wrap")) return true;
       return [...record.addedNodes, ...record.removedNodes].some(node => !isTransientOverlayNode(node) && containsMatchingElement(node, `${boardMountSelector}, .pv_box`));
     });
-    if (hasPreviewMutation) schedulePvPreviewSync();
+    if (hasPreviewMutation) {
+      globalThis.LichessMovePreview?.syncBoard?.();
+      schedulePvPreviewSync();
+    }
     const hasLayoutMutation = records.some(record => {
       const changedNodes = [...record.addedNodes, ...record.removedNodes];
       const classMutation = record.type === "attributes" && record.attributeName === "class";

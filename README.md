@@ -79,6 +79,22 @@ Die Klangtests laufen mit `node --test event-sounds.test.mjs flip-sound.test.mjs
 
 Mit `node scripts/sound-performance.cjs 0edf55f` vergleichst du den früheren Stand mit deinem Arbeitsverzeichnis. Ohne Commit-Angabe misst das Skript nur die aktuelle Engine. Es gibt Median und 95. Perzentil in Mikrosekunden je Folge aus Auswahl, Schlag und Drehung aus. Gemessen wird die synchrone Arbeit beim Start der Klänge im Browser. Vorberechnung, späteres Auffüllen der Abspielquellen, laufende Audioverarbeitung und Gerätelatenz liegen außerhalb dieses Messfensters. Die Messung umfasst eine einzelne Folge, acht direkt aufeinanderfolgende Wiederholungen, Kurven mit 24 Punkten pro Spur und die erste Folge nach zehn Countdown-Klängen.
 
+## Figurenanimation und Speicher prüfen
+
+`node scripts/animation-performance.cjs d9c31a3 --repeat` startet pro Version einen eigenen lokalen Chrome mit einer Analysestellung, 32 Figuren und 120 Einträgen. Der Test misst die Ruhephase, die Zugvorschau per Maus, das Ziehen und normale Züge. Der zweite Durchlauf zeigt das Verhalten nach der ersten Benutzung. Über `FRAMES` lässt sich die Zahl der Bilder pro Abschnitt festlegen, über `PIECE_SET` das Figurenset. Für Chrome und Playwright gelten die Pfade aus dem Abschnitt zur Zugvorschau.
+
+- `TaskDuration` misst die mittlere Arbeit des Browser-Hauptthreads pro Bild in Millisekunden. `p95Frame` und `worst` messen Abstände zwischen Animationsbildern. `insertedNodes` zählt Einfügungen ins Brett, auch wenn ein Element erneut eingefügt wird.
+- Beim Brettwechsel unterbricht der Test 68 laufende Züge. Nach 4, 36 und 68 Wechseln prüft er mit schwachen Referenzen und der Speicherbereinigung in Chrome, ob entfernte Bretter noch erreichbar sind.
+- `--profile` erfasst zusätzlich ein CPU-Profil. `--visual` vergleicht zehn ruhende Ansichten in beiden Ausrichtungen mit einer Toleranz von einer Farbstufe pro Kanal für die Kantenglättung. `--outlines` vergleicht Ladezeit und exakte Konturwerte aller neun Figurensets.
+
+Die Konturen unter `dist/figure-radii/` sind vorberechnete Daten. Nach Änderungen an den Figuren-SVGs erzeugt `npm run build:radii` die Tabellen mit lokalem Chrome neu. `node --test figure-radii.test.js` prüft, ob sie zu den aktuellen Quelldateien passen. Der normale Build nutzt die mitgelieferten Tabellen.
+
+## Start der Brettdrehung prüfen
+
+Nach `npm run build` vergleicht `node scripts/flip-performance.cjs d9c31a3` den früheren Stand mit den aktuellen Bundles. Die Pfade für Chrome und Playwright sind wie bei der Zugvorschau einstellbar. Der lokale Test dreht ein Self-Play-Brett mit drei Halbzügen, abgeschrägten oder runden Ecken und fester oder wechselnder Größe. Er prüft die Sichtbarkeit beider Seiten und misst nach drei Aufwärmrunden jeweils 31 Starts.
+
+Die Ausgabe zeigt den Median und das 95. Perzentil in Millisekunden. `withLayoutMs` schließt die Berechnung der Position und Größe des neuen Bretts ein. Die Vorbereitung während der Leerlaufzeit, Ton, Grafikprozessor und Bildschirm bleiben außerhalb der Messung.
+
 ## Laufzeit der Zugvorschau prüfen
 
 `node scripts/preview-performance.cjs d940d5e` vergleicht den Stand vor der Optimierung mit dem Arbeitsverzeichnis. Ohne Git-Revision misst das Skript nur das Arbeitsverzeichnis. Es benötigt Chrome und das optionale Node-Modul `playwright-core`. Über `CHROME_PATH` und `PLAYWRIGHT_CORE` lassen sich eine vorhandene Browserdatei und ein vorhandener Modulordner angeben.

@@ -31,7 +31,8 @@
       // Ignore our own SVG changes to avoid triggering a continuous render loop.
       if (mutations.some(mutation => mutation.type === "childList"
         ? [...mutation.addedNodes, ...mutation.removedNodes].some(node => node.matches?.("square.last-move"))
-        : mutation.target === board || mutation.target.matches("square"))) {
+        : mutation.target === board ? mutation.attributeName === "class"
+          : mutation.target.matches("square.last-move") || (mutation.attributeName === "class" && mutation.target.matches("square")))) {
         scheduleRender(board);
       }
     });
