@@ -1,9 +1,8 @@
 // Optional integration test. Start a temporary Chromium profile with the unpacked
 // extension. The board and site sound calls are local fixtures, never a live game.
-const { chromium } = require(process.env.PLAYWRIGHT_CORE || "playwright-core");
+const { launchExtension } = require("./extension-fixture.cjs");
 const assert = require("node:assert/strict");
-const path = require("node:path");
-const root = path.join(__dirname, "..");
+
 const board = `<!doctype html><meta charset="utf-8">
 <style>cg-board, cg-container, .cg-wrap, .main-board {display:block;position:relative;width:560px;height:560px}
 piece, square {display:block;position:absolute;width:12.5%;height:12.5%}</style>
@@ -16,15 +15,14 @@ piece, square {display:block;position:absolute;width:12.5%;height:12.5%}</style>
 </cg-board></cg-container></div></div></main></body>`;
 
 (async () => {
-  const ctx = await chromium.launchPersistentContext("", {
-    executablePath: process.env.CHROME_PATH, headless: true,
-    args: ["--disable-extensions-except=" + root, "--load-extension=" + root],
-  });
+  const ctx = await launchExtension();
   const errors = [];
   ctx.on("page", page => page.on("pageerror", e => errors.push(e.stack)));
   ctx.setDefaultTimeout(5000);
   try {
     const worker = ctx.serviceWorkers()[0] || await ctx.waitForEvent("serviceworker");
+    // Exercise activating events from a pre-existing, unassigned profile.
+    await worker.evaluate(() => chrome.storage.local.set({ soundSettings: {}, boardFlipSound: {}, analysisEnabled: true }));
     const popup = await ctx.newPage();
     await popup.setViewportSize({ width: 340, height: 600 });
     await popup.goto(new URL("popup.html", worker.url()).href);

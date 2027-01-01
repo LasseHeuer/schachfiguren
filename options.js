@@ -7,6 +7,7 @@
   let bounceCurveEditor = null;
   let activeCurveKey = "pieceBounceCurve";
   let currentSettings = normalize();
+  let settingPatch = globalThis.LichessSettings.createSettingPatch({});
   globalThis.LichessSettings.bindFineInputs(controls);
 
   function showSettings(values) {
@@ -97,7 +98,7 @@
     clearTimeout(pendingSaves.get(setting));
     pendingSaves.set(setting, setTimeout(() => {
       pendingSaves.delete(setting);
-      chrome.storage.local.set({ [setting]: value }, () => {
+      chrome.storage.local.set(settingPatch(setting, value, currentSettings), () => {
         status.textContent = "Einstellungen gespeichert";
       });
     }, 140));
@@ -106,7 +107,7 @@
   function saveBounceCurve(curve) {
     const value = normalize({ ...currentSettings, [activeCurveKey]: curve })[activeCurveKey];
     currentSettings[activeCurveKey] = value;
-    chrome.storage.local.set({ [activeCurveKey]: value }, () => {
+    chrome.storage.local.set(settingPatch(activeCurveKey, value, currentSettings), () => {
       status.textContent = "Einstellungen gespeichert";
     });
   }
@@ -236,7 +237,14 @@
   }
 
   document.getElementById("reset-settings").addEventListener("click", () => {
+    for (const timer of pendingSaves.values()) clearTimeout(timer);
+    pendingSaves.clear();
     chrome.storage.local.set(defaults, () => {
+      if (chrome.runtime.lastError) {
+        status.textContent = "Zurücksetzen fehlgeschlagen";
+        return;
+      }
+      settingPatch = globalThis.LichessSettings.createSettingPatch(defaults);
       showSettings(defaults);
       document.body.classList.remove("extension-disabled");
       status.textContent = "Standardwerte wiederhergestellt";
@@ -246,17 +254,15 @@
   addEventListener("pagehide", () => {
     for (const [setting, timer] of pendingSaves) {
       clearTimeout(timer);
-      chrome.storage.local.set({ [setting]: currentSettings[setting] });
+      chrome.storage.local.set(settingPatch(setting, currentSettings[setting], currentSettings));
     }
     pendingSaves.clear();
   });
 
   chrome.storage.local.get(Object.keys(defaults), values => {
+    settingPatch = globalThis.LichessSettings.createSettingPatch(values);
     const settings = normalize(values);
     showSettings(settings);
-    if (!Object.prototype.hasOwnProperty.call(values, "threatDotGap")) {
-      chrome.storage.local.set({ threatDotGap: settings.threatDotGap });
-    }
     document.body.classList.toggle("extension-disabled", !settings.enabled);
     status.textContent = "Einstellungen gespeichert";
   });

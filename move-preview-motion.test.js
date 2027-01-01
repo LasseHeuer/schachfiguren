@@ -17,7 +17,7 @@ function simulate(options, reduced = false) {
   };
   runInNewContext(readFileSync(join(__dirname, "move-preview-motion.js"), "utf8"), context);
   const motion = context.LichessMovePreviewMotion;
-  const settings = globalThis.LichessSettings.normalize(options);
+  const settings = globalThis.LichessSettings.normalize({ movePreviewAnticipationPercent: 40, ...options });
   const entry = { previewTranslation: { x: 0, y: 0 }, previewOpacity: 1, previewTargetKey: "0" };
   const destinations = Array.from({ length: 8 }, (_, x) => ({ x, y: 0 }));
   const origin = { row: 0, col: 0 };

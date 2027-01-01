@@ -89,7 +89,7 @@ async function ensureOffscreenDocument() {
 
 async function preloadSound(url) {
   try {
-    const [, { soundReverb }] = await Promise.all([ensureOffscreenDocument(), chrome.storage.local.get("soundReverb")]);
+    const [, { soundReverb = LichessSettings.defaults.soundReverb }] = await Promise.all([ensureOffscreenDocument(), chrome.storage.local.get("soundReverb")]);
     await chrome.runtime.sendMessage({ type: "lfs-offscreen-preload", url, soundReverb });
   } catch (error) {
     console.warn("Lichess-Sound konnte nicht vorgeladen werden", error);
@@ -97,7 +97,7 @@ async function preloadSound(url) {
 }
 
 async function playSound(url, volume, patch) {
-  const [, { soundReverb }] = await Promise.all([ensureOffscreenDocument(), chrome.storage.local.get("soundReverb")]);
+  const [, { soundReverb = LichessSettings.defaults.soundReverb }] = await Promise.all([ensureOffscreenDocument(), chrome.storage.local.get("soundReverb")]);
   return chrome.runtime.sendMessage({ type: "lfs-offscreen-play", url, volume, patch, soundReverb });
 }
 

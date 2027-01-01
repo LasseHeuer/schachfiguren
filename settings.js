@@ -1,9 +1,10 @@
 (globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
   const roundPieceSets = new Set(["system_rund", "system_rund_2", "system_rund_3", "system_rund_4"]);
+  // Built-in profile from the 2027-01-01 export. Never seed storage on install or update.
   const defaults = Object.freeze({
     enabled: true,
-    pieceSet: "system_rund_2",
+    pieceSet: "system_rund_4",
     complexPawn: true,
     boardLightLight: "oklch(0.8950392819 0.0167676465 301.1914565362)",
     boardGapLight: "oklch(0.845 0 0)",
@@ -11,19 +12,19 @@
     monochromeBoard: false,
     squareOutline: false,
     boardBevelEnabled: true,
-    boardFieldShape: "bevel",
+    boardFieldShape: "round",
     boardBevelPercent: 40,
-    boardRoundPercent: 0,
+    boardRoundPercent: 99,
     boardScalePercent: 83,
     boardVerticalOffset: 0,
-    boardTopGapPercent: 8,
-    zenBoardUpPercent: 4,
-    zenMaterialScalePercent: 100,
-    zenBackgroundEnabled: true,
-    zenBackgroundTintPercent: 12,
+    boardTopGapPercent: 7,
+    zenBoardUpPercent: 2,
+    zenMaterialScalePercent: 125,
+    zenBackgroundEnabled: false,
+    zenBackgroundTintPercent: 5,
     zenClockFontSizePx: 27,
     zenClockMarginPx: 0,
-    zenClockLineThicknessPx: 3,
+    zenClockLineThicknessPx: 4,
     zenClockLineGapPx: 11,
     zenClockBlinkFrequency: 1,
     zenClockWarningThresholdPercent: 20,
@@ -32,52 +33,665 @@
     zenClockShowTimeOnlyWhenLow: true,
     lastMoveLight: "oklch(0.8995751716 0.0137046779 134.9026614921)",
     lastMoveLineWidthPercent: 0.4,
-    lastMoveLineOpacityPercent: 100,
+    lastMoveLineOpacityPercent: 20,
     selectedLight: "oklch(1 0 0)",
     checkSquareLight: "oklch(0.6875468257 0.1419550249 21.4565765629)",
     engineArrowLight: "oklch(0.409120004 0 0)",
     engineArrowOutlineEnabled: true,
     engineArrowOpacity: 100,
-    engineArrowOutlineWidthPercent: 6.5,
-    engineArrowShaftWidthPercent: 27,
+    engineArrowOutlineWidthPercent: 3.5,
+    engineArrowShaftWidthPercent: 18,
     engineArrowHeadSizePercent: 90,
-    engineArrowStartOffsetPercent: 28,
-    engineArrowEndOffsetPercent: 0,
+    engineArrowStartOffsetPercent: 34,
+    engineArrowEndOffsetPercent: 2,
     userArrowMode: "rightClickPreview",
-    previewRewindOverlapPercent: 35,
-    userArrowWidthPercent: 3,
-    userArrowOpacity: 100,
-    userArrowCornerRadiusPercent: 25,
+    previewRewindOverlapPercent: 55,
+    userArrowWidthPercent: 4,
+    userArrowOpacity: 40,
+    userArrowCornerRadiusPercent: 60,
     routeColorVariationPercent: 18,
     previewNumberSizePercent: 100,
     previewSnapshotWidthPx: 96,
     previewSnapshotSpeed: 1,
-    previewSnapshotHoverScale: 1.4,
-    userArrowDashLengthPercent: 5,
-    userArrowDashGapPercent: 3,
-    userArrowDashed: false,
+    previewSnapshotHoverScale: 1.2,
+    userArrowDashLengthPercent: 6,
+    userArrowDashGapPercent: 11,
+    userArrowDashed: true,
     soundSettings: {
       berserk: { source: "website", volume: 76 },
-      capture: { source: "custom:set down.wav", volume: 38 },
-      check: { source: "pack:futuristic", volume: 91 },
-      checkmate: { source: "custom:death.wav", volume: 71 },
+      capture: {
+        patch: {
+          duration: 240,
+          enabled: true,
+          linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+          noise: "white",
+          points: {
+            high: [[0, 440], [0.07431077364999865, 73], [1, 36]],
+            level: [[0, 0], [0.025, 100], [0.12, 39], [0.2088608750544345, 70], [0.4697233634157843, 28], [1, 0]],
+            low: [[0, 12800], [0.09353220774491518, 269], [0.2088608750544345, 1785], [1, 210]],
+            mix: [[0, 15], [0.07980260837768795, 62], [0.2088608750544345, 28], [0.3351732494633445, 87], [0.7388235913206641, 68], [1, 78]],
+            pan: [[0, 0], [1, -24]],
+            pitch: [[0, 525], [0.09, 195], [0.20611497023859388, 190], [0.36, 130], [1, 89]]
+          },
+          preset: "impact",
+          sync: false,
+          tone: "sine",
+          variants: {
+            tick: {
+              duration: 240,
+              enabled: true,
+              linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+              noise: "pink",
+              points: {
+                high: [[0, 330], [1, 330]],
+                level: [[0, 0], [0.05, 96], [0.25, 32], [0.65, 6], [1, 0]],
+                low: [[0, 7400], [0.36, 1910], [1, 800]],
+                mix: [[0, 67], [1, 67]],
+                pan: [[0, 0], [1, 0]],
+                pitch: [[0, 1210], [0.16, 850], [1, 726]]
+              },
+              preset: "tick",
+              sync: false,
+              tone: "sine",
+              volume: 58
+            }
+          },
+          volume: 43
+        },
+        previousSource: "custom:set down.wav",
+        source: "synth",
+        volume: 34
+      },
+      check: { source: "custom:takes.wav", volume: 67 },
+      checkmate: { source: "custom:death.wav", volume: 32 },
       confirmation: { source: "website", volume: 72 },
-      defeat: { source: "custom:loss_02.wav", volume: 100 },
-      draw: { source: "pack:futuristic", volume: 80 },
-      error: { source: "website", volume: 88 },
-      explosion: { source: "website", volume: 70 },
-      genericnotify: { source: "custom:magic.wav", volume: 47 },
-      lowtime: { source: "custom:loss_03.wav", volume: 77 },
-      move: { source: "custom:choose.wav", volume: 100 },
+      defeat: { source: "custom:loss_02.wav", volume: 47 },
+      draw: {
+        patch: {
+          duration: 788,
+          enabled: true,
+          linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+          noise: "brown",
+          points: {
+            high: [[0, 130], [0.23357416897304836, 731], [1, 130]],
+            level: [[0, 0], [0.08804036046922188, 76], [0.4505018791288517, 42], [1, 0]],
+            low: [[0, 15000], [0.7113643925862095, 519], [1, 1400]],
+            mix: [[0, 100], [0.8514063412663387, 92], [1, 100]],
+            pan: [[0, 0], [0.582306113361459, -44], [1, 0]],
+            pitch: [[0, 659], [0.2692711323470408, 525], [0.543863245171626, 692], [1, 258]]
+          },
+          preset: "chime",
+          sync: false,
+          tone: "bell",
+          variants: {},
+          volume: 40
+        },
+        previousSource: "pack:futuristic",
+        source: "synth",
+        volume: 80
+      },
+      drop: {
+        patch: {
+          duration: 180,
+          enabled: true,
+          linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+          noise: "brown",
+          points: {
+            high: [[0, 130], [0.21984459470182918, 500], [1, 130]],
+            level: [[0, 0], [0.025, 95], [0.1429587830341389, 42], [0.5466090997954505, 35], [1, 0]],
+            low: [[0, 15000], [0.32, 4900], [1, 1400]],
+            mix: [[0, 100], [0.7443154511443615, 93], [1, 100]],
+            pan: [[0, -32], [1, 20]],
+            pitch: [[0, 659], [0.4697233634157843, 673], [1, 647]]
+          },
+          preset: "chime",
+          sync: false,
+          tone: "bell",
+          variants: {
+            wood: {
+              duration: 180,
+              enabled: true,
+              linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+              noise: "brown",
+              points: {
+                high: [[0, 95], [1, 95]],
+                level: [[0, 0], [0.035, 98], [0.13, 61], [0.36, 27], [1, 0]],
+                low: [[0, 8700], [0.14, 2350], [1, 480]],
+                mix: [[0, 12], [0.09, 48], [0.27, 78], [1, 50]],
+                pan: [[0, 0], [1, 0]],
+                pitch: [[0, 620], [0.07, 340], [0.28, 265], [1, 241]]
+              },
+              preset: "wood",
+              sync: false,
+              tone: "sine",
+              volume: 50
+            }
+          },
+          volume: 50
+        },
+        source: "synth"
+      },
+      error: { source: "website", volume: 58 },
+      explosion: { source: "website", volume: 26 },
+      genericnotify: { source: "custom:magic.wav", volume: 30 },
+      hover: {
+        patch: {
+          duration: 514,
+          enabled: true,
+          linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+          noise: "pink",
+          points: {
+            high: [[0, 165], [0.4038212964914968, 2685], [1, 5576]],
+            level: [[0, 0], [0.4559937891445652, 44], [1, 0]],
+            low: [[0, 505], [0.18414760623182866, 336], [0.5246417608846933, 2557], [1, 196]],
+            mix: [[0, 0], [0.4395182598654892, 20], [1, 0]],
+            pan: [[0, -55], [1, 55]],
+            pitch: [[0, 120], [0.4669774084079276, 244], [1, 64]]
+          },
+          preset: "air",
+          sync: false,
+          tone: "sine",
+          variants: {
+            chime: {
+              duration: 1264,
+              enabled: true,
+              linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+              noise: "brown",
+              points: {
+                high: [[0, 130], [1, 130]],
+                level: [[0, 0], [0.025, 95], [0.21, 60], [0.55, 27], [1, 0]],
+                low: [[0, 15000], [0.32, 4900], [1, 1400]],
+                mix: [[0, 100], [1, 100]],
+                pan: [[0, 0], [1, 0]],
+                pitch: [[0, 659], [1, 659]]
+              },
+              preset: "chime",
+              sync: true,
+              tone: "bell",
+              volume: 18
+            },
+            double: {
+              duration: 1264,
+              enabled: true,
+              linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+              noise: "brown",
+              points: {
+                high: [[0, 120], [1, 120]],
+                level: [[0, 0], [0.025, 85], [0.16, 18], [0.36, 0], [0.39, 98], [0.56, 32], [1, 0]],
+                low: [[0, 6800], [0.28, 900], [0.39, 6600], [1, 620]],
+                mix: [[0, 54], [1, 54]],
+                pan: [[0, -16], [0.29, -16], [0.42, 16], [1, 16]],
+                pitch: [[0, 630], [0.09, 424], [0.36, 400], [0.39, 488], [0.5, 283], [1, 259]]
+              },
+              preset: "double",
+              sync: true,
+              tone: "sine",
+              volume: 18
+            },
+            impact: {
+              duration: 340,
+              enabled: true,
+              linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+              noise: "white",
+              points: {
+                high: [[0, 440], [0.09, 75], [1, 36]],
+                level: [[0, 0], [0.025, 100], [0.12, 39], [0.2, 78], [0.41, 28], [1, 0]],
+                low: [[0, 12800], [0.12, 1300], [0.2, 3600], [1, 210]],
+                mix: [[0, 15], [0.09, 62], [0.2, 41], [0.35, 83], [1, 92]],
+                pan: [[0, 0], [1, 0]],
+                pitch: [[0, 525], [0.09, 195], [0.2, 245], [0.36, 130], [1, 89]]
+              },
+              preset: "impact",
+              sync: true,
+              tone: "sine",
+              volume: 23
+            },
+            shimmer: {
+              duration: 1264,
+              enabled: true,
+              linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+              noise: "pink",
+              points: {
+                high: [[0, 3666], [0.244557863524435, 652], [1, 6666]],
+                level: [[0, 0], [0.1100077370239911, 17], [0.37087018774132885, 4], [0.8871033046403313, 0], [1, 0]],
+                low: [[0, 18000], [0.19787723069506397, 18000], [1, 18000]],
+                mix: [[0, 100], [0.21984459470182918, 98], [1, 100]],
+                pan: [[0, -22], [0.464231503592087, 6], [1, 0]],
+                pitch: [[0, 1807], [0.26377929761935154, 1880], [1, 1737]]
+              },
+              preset: "shimmer",
+              sync: true,
+              tone: "bell",
+              volume: 18
+            },
+            sparkle: {
+              duration: 1264,
+              enabled: true,
+              linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+              noise: "white",
+              points: {
+                high: [[0, 780], [0.1868935110476693, 3666], [1, 20]],
+                level: [[0, 0], [0.3900916218362454, 85], [0.996, 0], [1, 0]],
+                low: [[0, 112], [0.2473037683402756, 1785], [1, 20]],
+                mix: [[0, 62], [0.2747629670747301, 87], [0.6399704658382247, 73], [1, 0]],
+                pan: [[0, -70], [0.37, 45], [0.68, -30], [1, 55]],
+                pitch: [[0, 622], [0.1319751010307563, 887], [0.40656715111532127, 999], [1, 490]]
+              },
+              preset: "sparkle",
+              sync: true,
+              tone: "sparkle",
+              volume: 18
+            },
+            tick: {
+              duration: 1264,
+              enabled: true,
+              linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+              noise: "pink",
+              points: {
+                high: [[0, 330], [1, 330]],
+                level: [[0, 0], [0.05, 96], [0.25, 32], [0.65, 6], [1, 0]],
+                low: [[0, 7400], [0.36, 1910], [1, 800]],
+                mix: [[0, 67], [1, 67]],
+                pan: [[0, 0], [1, 0]],
+                pitch: [[0, 1210], [0.16, 850], [1, 726]]
+              },
+              preset: "tick",
+              sync: true,
+              tone: "sine",
+              volume: 18
+            },
+            wood: {
+              duration: 1264,
+              enabled: true,
+              linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+              noise: "brown",
+              points: {
+                high: [[0, 95], [1, 95]],
+                level: [[0, 0], [0.035, 98], [0.13, 61], [0.36, 27], [1, 0]],
+                low: [[0, 8700], [0.14, 2350], [1, 480]],
+                mix: [[0, 12], [0.09, 48], [0.27, 78], [1, 50]],
+                pan: [[0, 0], [1, 0]],
+                pitch: [[0, 620], [0.07, 340], [0.28, 265], [1, 241]]
+              },
+              preset: "wood",
+              sync: true,
+              tone: "sine",
+              volume: 18
+            }
+          },
+          volume: 6
+        },
+        previousSource: "off",
+        source: "off",
+        volume: 100
+      },
+      lowtime: { source: "custom:loss_03.wav", volume: 61 },
+      move: {
+        patch: {
+          duration: 160,
+          enabled: true,
+          linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+          noise: "brown",
+          points: {
+            high: [[0, 95], [0.16767210204876082, 1652], [1, 95]],
+            level: [[0, 0], [0.07431077364999865, 73], [0.29398445136166274, 8], [1, 0]],
+            low: [[0, 4019], [0.26377929761935154, 179], [1, 480]],
+            mix: [[0, 12], [0.09078629038107054, 84], [0.6701755693885199, 64], [1, 0]],
+            pan: [[0, 0], [1, -16]],
+            pitch: [[0, 318], [0.10726181966014643, 471], [0.32693545972779847, 162], [1, 305]]
+          },
+          preset: "wood",
+          sync: false,
+          tone: "sparkle",
+          variants: {},
+          volume: 86
+        },
+        previousSource: "custom:choose.wav",
+        source: "synth",
+        volume: 80
+      },
+      movereplay: {
+        envelope: { attackMs: 393, releaseMs: 264 },
+        patch: {
+          duration: 1238,
+          enabled: true,
+          linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+          loop: true,
+          noise: "pink",
+          points: {
+            high: [[0, 3064], [0.2747629670747301, 2056], [0.7168562524099069, 1685], [1, 3064]],
+            level: [[0, 37], [0.19513127568720723, 41], [0.4861988425028442, 31], [0.848660436450498, 52], [1, 37]],
+            low: [[0, 1135], [0.2884925915379654, 1299], [0.4916907525185576, 809], [0.7525532157838993, 1703], [1, 1135]],
+            mix: [[0, 39], [0.2582874628916622, 61], [0.8596441560978928, 49], [1, 39]],
+            pan: [[0, 3], [0.3214436500961172, -61], [0.6399704658382247, 39], [1, 3]],
+            pitch: [[0, 234], [0.2747629670747301, 225], [0.7855042241500352, 285], [1, 234]]
+          },
+          preset: "air",
+          sync: true,
+          tone: "bell",
+          variants: {},
+          volume: 68
+        },
+        source: "synth"
+      },
       newchallenge: { source: "website", volume: 91 },
       newpm: { source: "website", volume: 89 },
       practicecomplete: { source: "website", volume: 100 },
       practicewrong: { source: "website", volume: 100 },
-      victory: { source: "custom:win.wav", volume: 98 }
+      previewcapture: {
+        patch: {
+          duration: 240,
+          enabled: true,
+          linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+          noise: "white",
+          points: {
+            high: [[0, 440], [0.07431077364999865, 73], [1, 36]],
+            level: [[0, 0], [0.025, 100], [0.12, 39], [0.2088608750544345, 70], [0.4697233634157843, 28], [1, 0]],
+            low: [[0, 12800], [0.09353220774491518, 269], [0.2308282390611997, 294], [1, 210]],
+            mix: [[0, 15], [0.07980260837768795, 62], [0.2088608750544345, 28], [0.3351732494633445, 87], [0.7388235913206641, 68], [1, 78]],
+            pan: [[0, 0], [1, -24]],
+            pitch: [[0, 120], [0.06058116173476737, 208], [0.21709863969397247, 111], [0.3681242829254882, 91], [1, 89]]
+          },
+          preset: "impact",
+          sync: false,
+          tone: "sine",
+          variants: {
+            tick: {
+              duration: 240,
+              enabled: true,
+              linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+              noise: "pink",
+              points: {
+                high: [[0, 330], [1, 330]],
+                level: [[0, 0], [0.05, 96], [0.25, 32], [0.65, 6], [1, 0]],
+                low: [[0, 7400], [0.36, 1910], [1, 800]],
+                mix: [[0, 67], [1, 67]],
+                pan: [[0, 0], [1, 0]],
+                pitch: [[0, 1210], [0.16, 850], [1, 726]]
+              },
+              preset: "tick",
+              sync: false,
+              tone: "sine",
+              volume: 58
+            }
+          },
+          volume: 35
+        },
+        source: "synth"
+      },
+      previewmove: {
+        patch: {
+          duration: 160,
+          enabled: true,
+          linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+          noise: "brown",
+          points: {
+            high: [[0, 95], [0.16767210204876082, 1652], [1, 95]],
+            level: [[0, 0], [0.07431077364999865, 73], [0.29398445136166274, 8], [1, 0]],
+            low: [[0, 4019], [0.26377929761935154, 179], [1, 480]],
+            mix: [[0, 12], [0.09078629038107054, 84], [0.6701755693885199, 64], [1, 0]],
+            pan: [[0, 0], [1, -16]],
+            pitch: [[0, 318], [0.10726181966014643, 559], [0.354394658462253, 321], [1, 305]]
+          },
+          preset: "wood",
+          sync: false,
+          tone: "sparkle",
+          variants: {},
+          volume: 65
+        },
+        source: "synth"
+      },
+      previewoff: {
+        patch: {
+          duration: 230,
+          enabled: true,
+          linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+          noise: "pink",
+          points: {
+            high: [[0, 626], [0.4807070328711629, 119], [1, 4302]],
+            level: [[0, 0], [0.24181195870859437, 77], [1, 0]],
+            low: [[0, 88], [0.47246926823162494, 2101], [1, 620]],
+            mix: [[0, 0], [0.5026743717819201, 23], [1, 100]],
+            pan: [[0, -55], [0.4697233634157843, 7], [1, 55]],
+            pitch: [[0, 120], [0.4752151730474656, 226], [1, 64]]
+          },
+          preset: "air",
+          sync: false,
+          tone: "sine",
+          variants: {
+            shimmer: {
+              duration: 230,
+              enabled: true,
+              linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+              noise: "pink",
+              points: {
+                high: [[0, 460], [1, 460]],
+                level: [[0, 0], [0.09, 42], [0.27, 74], [0.53, 38], [1, 0]],
+                low: [[0, 1350], [0.24, 7100], [1, 1400]],
+                mix: [[0, 93], [1, 93]],
+                pan: [[0, 0], [1, 0]],
+                pitch: [[0, 745], [0.31, 890], [1, 905]]
+              },
+              preset: "shimmer",
+              sync: false,
+              tone: "bell",
+              volume: 32
+            }
+          },
+          volume: 22
+        },
+        source: "synth"
+      },
+      previewon: {
+        patch: {
+          duration: 230,
+          enabled: true,
+          linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+          noise: "pink",
+          points: {
+            high: [[0, 2800], [0.48345298787901964, 177], [1, 1800]],
+            level: [[0, 0], [0.24181195870859437, 77], [1, 0]],
+            low: [[0, 88], [0.4752151730474656, 5792], [1, 620]],
+            mix: [[0, 0], [0.47246926823162494, 0], [1, 0]],
+            pan: [[0, -55], [0.4697233634157843, 7], [1, 55]],
+            pitch: [[0, 120], [0.4752151730474656, 209], [1, 64]]
+          },
+          preset: "air",
+          sync: false,
+          tone: "sine",
+          variants: {
+            shimmer: {
+              duration: 230,
+              enabled: true,
+              linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+              noise: "pink",
+              points: {
+                high: [[0, 460], [1, 460]],
+                level: [[0, 0], [0.09, 42], [0.27, 74], [0.53, 38], [1, 0]],
+                low: [[0, 1350], [0.24, 7100], [1, 1400]],
+                mix: [[0, 93], [1, 93]],
+                pan: [[0, 0], [1, 0]],
+                pitch: [[0, 745], [0.31, 890], [1, 905]]
+              },
+              preset: "shimmer",
+              sync: false,
+              tone: "bell",
+              volume: 32
+            }
+          },
+          volume: 18
+        },
+        source: "synth"
+      },
+      promotion: {
+        patch: {
+          duration: 672,
+          enabled: true,
+          linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+          noise: "white",
+          points: {
+            high: [[0, 780], [0.5713223937140643, 335], [1, 1900]],
+            level: [[0, 0], [0.06881892637430534, 78], [0.1868935110476693, 42], [0.4202967755785566, 59], [0.7992338486132704, 40], [1, 0]],
+            low: [[0, 2800], [0.510912136421458, 3281], [1, 9045]],
+            mix: [[0, 96], [0.5960357378246943, 94], [1, 81]],
+            pan: [[0, -70], [0.37, 45], [0.68, -30], [1, 55]],
+            pitch: [[0, 1266], [0.3186976950882605, 758], [1, 999]]
+          },
+          preset: "sparkle",
+          sync: false,
+          tone: "sparkle",
+          variants: {
+            chime: {
+              duration: 500,
+              enabled: true,
+              linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+              noise: "brown",
+              points: {
+                high: [[0, 130], [1, 130]],
+                level: [[0, 0], [0.025, 95], [0.21, 60], [0.55, 27], [1, 0]],
+                low: [[0, 15000], [0.32, 4900], [1, 1400]],
+                mix: [[0, 100], [1, 100]],
+                pan: [[0, 0], [1, 0]],
+                pitch: [[0, 659], [1, 659]]
+              },
+              preset: "chime",
+              sync: false,
+              tone: "bell",
+              volume: 48
+            }
+          },
+          volume: 48
+        },
+        source: "synth"
+      },
+      select: {
+        patch: {
+          duration: 100,
+          enabled: true,
+          linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+          noise: "white",
+          points: {
+            high: [[0, 2115], [0.10451590229630181, 490], [1, 57]],
+            level: [[0, 0], [0.12373733639121834, 95], [0.49718256215023887, 0], [1, 0]],
+            low: [[0, 4219], [0.14845063030983222, 396], [0.41755087076271596, 13315], [1, 666]],
+            mix: [[0, 100], [0.41755087076271596, 98], [1, 47]],
+            pan: [[0, -70], [1, 77]],
+            pitch: [[0, 152], [0.3955835318519588, 383], [1, 749]]
+          },
+          preset: "sparkle",
+          sync: false,
+          tone: "sparkle",
+          variants: {
+            tick: {
+              duration: 100,
+              enabled: true,
+              linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+              noise: "pink",
+              points: {
+                high: [[0, 330], [1, 330]],
+                level: [[0, 0], [0.05, 96], [0.25, 32], [0.65, 6], [1, 0]],
+                low: [[0, 7400], [0.36, 1910], [1, 800]],
+                mix: [[0, 67], [1, 67]],
+                pan: [[0, 0], [1, 0]],
+                pitch: [[0, 1210], [0.16, 850], [1, 726]]
+              },
+              preset: "tick",
+              sync: false,
+              tone: "sine",
+              volume: 25
+            }
+          },
+          volume: 39
+        },
+        source: "synth"
+      },
+      snapshotload: {
+        patch: {
+          duration: 200,
+          enabled: true,
+          linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+          noise: "pink",
+          points: {
+            high: [[0, 460], [1, 460]],
+            level: [[0, 0], [0.48345298787901964, 67], [1, 0]],
+            low: [[0, 1350], [0.1868935110476693, 2005], [1, 1400]],
+            mix: [[0, 93], [1, 93]],
+            pan: [[0, -100], [1, 69]],
+            pitch: [[0, 745], [0.299476286089352, 1252], [1, 905]]
+          },
+          preset: "shimmer",
+          sync: false,
+          tone: "bell",
+          variants: {
+            double: {
+              duration: 200,
+              enabled: true,
+              linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+              noise: "brown",
+              points: {
+                high: [[0, 120], [1, 120]],
+                level: [[0, 0], [0.025, 85], [0.16, 18], [0.36, 0], [0.39, 98], [0.56, 32], [1, 0]],
+                low: [[0, 6800], [0.28, 900], [0.39, 6600], [1, 620]],
+                mix: [[0, 54], [1, 54]],
+                pan: [[0, -16], [0.29, -16], [0.42, 16], [1, 16]],
+                pitch: [[0, 630], [0.09, 424], [0.36, 400], [0.39, 488], [0.5, 283], [1, 259]]
+              },
+              preset: "double",
+              sync: false,
+              tone: "sine",
+              volume: 36
+            }
+          },
+          volume: 36
+        },
+        source: "synth"
+      },
+      snapshotsave: {
+        patch: {
+          duration: 381,
+          enabled: true,
+          linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+          noise: "pink",
+          points: {
+            high: [[0, 460], [1, 460]],
+            level: [[0, 0], [0.48345298787901964, 67], [1, 0]],
+            low: [[0, 1350], [0.1868935110476693, 2005], [1, 1400]],
+            mix: [[0, 93], [1, 93]],
+            pan: [[0, -100], [1, 69]],
+            pitch: [[0, 546], [0.30222221600120064, 1112], [1, 843]]
+          },
+          preset: "shimmer",
+          sync: false,
+          tone: "bell",
+          variants: {
+            double: {
+              duration: 200,
+              enabled: true,
+              linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+              noise: "brown",
+              points: {
+                high: [[0, 120], [1, 120]],
+                level: [[0, 0], [0.025, 85], [0.16, 18], [0.36, 0], [0.39, 98], [0.56, 32], [1, 0]],
+                low: [[0, 6800], [0.28, 900], [0.39, 6600], [1, 620]],
+                mix: [[0, 54], [1, 54]],
+                pan: [[0, -16], [0.29, -16], [0.42, 16], [1, 16]],
+                pitch: [[0, 630], [0.09, 424], [0.36, 400], [0.39, 488], [0.5, 283], [1, 259]]
+              },
+              preset: "double",
+              sync: false,
+              tone: "sine",
+              volume: 36
+            }
+          },
+          volume: 36
+        },
+        source: "synth"
+      },
+      victory: { source: "custom:win.wav", volume: 75 }
     },
     hoverMixLight: "oklch(0.8653569657 0.0022022331 17.2009230703)",
     boardLightDark: "oklch(0.3904343341 0.0006124816 300.7)",
-    boardGapDark: "oklch(0.3736 0 0)",
+    boardGapDark: "oklch(0.3692 0 0)",
     boardDarkDark: "oklch(0.3578244807 0 146.3)",
     lastMoveDark: "oklch(0.300397087 0.0060154475 314.7294762347)",
     selectedDark: "oklch(0.2719585799 0.0100275903 132.64018331)",
@@ -89,61 +703,61 @@
     hoverMixPercent: 50,
     hoverDesaturation: 60,
     boardCursorEnabled: false,
-    boardCursorOutlineEnabled: false,
-    boardCursorPointerDotEnabled: false,
-    boardCursorPointerDotSizePx: 6,
-    boardCursorColor: "oklch(0.82 0.16 153)",
-    boardCursorDiameterPx: 14,
-    boardCursorWidthPx: 2.5,
-    boardCursorOpacity: 90,
-    boardCursorInsetPercent: 4,
+    boardCursorOutlineEnabled: true,
+    boardCursorPointerDotEnabled: true,
+    boardCursorPointerDotSizePx: 9,
+    boardCursorColor: "oklch(0.92523512 0.1031787883 148.9)",
+    boardCursorDiameterPx: 62,
+    boardCursorWidthPx: 4,
+    boardCursorOpacity: 20,
+    boardCursorInsetPercent: 0,
     boardCursorHighlightGapsEnabled: true,
-    boardCursorHighlightGapWidthPx: 4,
-    boardCursorResponseMs: 280,
-    boardCursorCurve: [0.25, 0, 0.25, -90],
-    boardCursorRoundnessPercent: 60,
+    boardCursorHighlightGapWidthPx: 8,
+    boardCursorResponseMs: 265,
+    boardCursorCurve: [0.3345309212094262, -6.806380602778218, 0.39272349221365793, -82.97999690308863],
+    boardCursorRoundnessPercent: 100,
     boardCursorSpeedThresholdPxPerSecond: 400,
-    boardCursorTrailTension: 55,
-    boardCursorTrailLengthPx: 18,
-    boardCursorGlowPercent: 55,
+    boardCursorTrailTension: 71,
+    boardCursorTrailLengthPx: 2,
+    boardCursorGlowPercent: 0,
     moveDotSize: 7,
     squareMoveDots: true,
     moveIndicatorMode: "outline",
     moveOutlineStraightDiagonals: false,
     moveOutlineWidthPx: 2,
     moveOutlineColor: "oklch(0.7426203222 0 250.107923237)",
-    moveGlowOpacity: 34,
-    moveGlowRadiusPercent: 10,
-    movePreviewLinesEnabled: true,
-    movePreviewTintBackground: false,
+    moveGlowOpacity: 25,
+    moveGlowRadiusPercent: 7,
+    movePreviewLinesEnabled: false,
+    movePreviewTintBackground: true,
     movePreviewBackgroundColor: "oklch(1 0 0)",
-    movePreviewBackgroundPercent: 20,
-    movePreviewMixPercent: 20,
-    movePreviewMixColor: "oklch(1 0 0)",
-    whitePieceColor: "oklch(0.5997409301 0.1721887956 40.1845294695)",
-    blackPieceColor: "oklch(0.6742384272 0.1206555753 228.5101815779)",
+    movePreviewBackgroundPercent: 21,
+    movePreviewMixPercent: 7,
+    movePreviewMixColor: "oklch(0.7882741408 0 302.2)",
+    whitePieceColor: "oklch(0.6513129233 0.1806686821 40.1845294695)",
+    blackPieceColor: "oklch(0.7295762377 0.1253229939 228.5101815779)",
     analysisGraphColors: true,
     showPlayTimeInHours: true,
-    hideEloRatings: true,
-    hideUserGames: false,
-    analysisEnabled: true,
+    hideEloRatings: false,
+    hideUserGames: true,
+    analysisEnabled: false,
     threatColoringEnabled: true,
-    threatMouseEnabled: false,
-    threatMouseRadiusPercent: 30,
-    threatMouseFalloffPercent: 12,
+    threatMouseEnabled: true,
+    threatMouseRadiusPercent: 56,
+    threatMouseFalloffPercent: 79,
     threatOwnSeeThrough: 0.8,
     threatOpponentSeeThrough: 0.25,
     threatMoveDepth: 3,
     threatDepthFactor: 0.2,
     threatPieceValueInfluencePercent: 100,
-    threatMaxMixPercent: 20,
+    threatMaxMixPercent: 36,
     threatBlendMode: "normal",
     threatGradientPercent: 0,
     threatColoringMode: "opacity",
     primaryButtonColor: "oklch(0.3186928234 0 315)",
     puzzleRatingMaxPosition: 1,
-    showPuzzleRatingInterval: true,
-    autoZenOnSessionStart: true,
+    showPuzzleRatingInterval: false,
+    autoZenOnSessionStart: false,
     onlineIndicatorLight: "oklch(0.6554420197 0.1136350274 128.3610368503)",
     onlineIndicatorDark: "oklch(0.4817419714 0.0748867945 128.3610368503)",
     buttonBackgroundDark: "oklch(0.2860830892 0 106.4974103352)",
@@ -162,64 +776,119 @@
     moveAnimationLichessSpeed: false,
     moveAnimationDuration: 150,
     boardFlipEnabled: true,
-    boardFlipSound: {},
-    soundReverb: {},
-    boardFlipDurationMs: 510,
-    boardFlipReplayMoves: 3,
-    boardFlipReplayPlyMs: 150,
-    boardFlipRewindPlyMs: 150,
-    boardFlipReplayMaxMs: 0,
-    boardFlipReplaySlowdownPercent: 100,
-    boardFlipEndFadeMs: 700,
-    boardFlipCurve: [.42, 0, .58, -90],
-    boardFlipWobbleCurve: [.42, 0, .58, -90],
-    boardFlipReverse: false,
-    boardFlipPitchDeg: 0,
-    boardFlipSettlePercent: 24,
+    boardFlipSound: {
+      duration: 510,
+      enabled: true,
+      linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+      noise: "brown",
+      points: {
+        high: [[0, 56], [0.2500497233481323, 742], [0.6262408413749894, 172], [1, 20]],
+        level: [[0, 0], [0.30222221600120064, 100], [0.7031266279466716, 0], [1, 0]],
+        low: [[0, 307], [0.291238496353806, 1036], [1, 20]],
+        mix: [[0, 47], [0.21435273487813183, 58], [1, 0]],
+        pan: [[0, -89], [0.4120590109390186, 12], [1, 55]],
+        pitch: [[0, 182], [0.2033690403267452, 271], [0.4312804450339352, 133], [1, 45]]
+      },
+      preset: "air",
+      sync: true,
+      tone: "sine",
+      variants: {
+        chime: {
+          duration: 510,
+          enabled: true,
+          linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+          noise: "brown",
+          points: {
+            high: [[0, 130], [1, 130]],
+            level: [[0, 0], [0.025, 95], [0.21, 60], [0.55, 27], [1, 0]],
+            low: [[0, 15000], [0.32, 4900], [1, 1400]],
+            mix: [[0, 100], [1, 100]],
+            pan: [[0, 0], [1, 0]],
+            pitch: [[0, 659], [1, 659]]
+          },
+          preset: "chime",
+          sync: true,
+          tone: "bell",
+          volume: 54
+        },
+        sparkle: {
+          duration: 510,
+          enabled: true,
+          linear: { high: false, level: false, low: false, mix: false, pan: false, pitch: false },
+          noise: "white",
+          points: {
+            high: [[0, 780], [0.55, 460], [1, 1900]],
+            level: [[0, 0], [0.11, 72], [0.4, 95], [0.8, 63], [1, 0]],
+            low: [[0, 2800], [0.5, 12500], [1, 7500]],
+            mix: [[0, 98], [1, 98]],
+            pan: [[0, -70], [0.37, 45], [0.68, -30], [1, 55]],
+            pitch: [[0, 1010], [0.65, 1035], [1, 1024]]
+          },
+          preset: "sparkle",
+          sync: true,
+          tone: "sparkle",
+          volume: 54
+        }
+      },
+      volume: 40
+    },
+    soundReverb: { damping: 71, decay: 2060, enabled: true, mix: 25, predelay: 45 },
+    boardFlipDurationMs: 1200,
+    boardFlipReplayMoves: 6,
+    boardFlipReplayPlyMs: 165,
+    boardFlipRewindPlyMs: 98,
+    boardFlipReplayMaxMs: 1600,
+    boardFlipReplaySlowdownPercent: 167,
+    boardFlipEndFadeMs: 1500,
+    boardFlipCurve: [0.32317672457013813, -6.805563915019134, 0.6472061248052687, -79.27448036816656],
+    boardFlipWobbleCurve: [0.22277323404947916, -90, 0.7658648717971075, -42.60343411504006],
+    boardFlipReverse: true,
+    boardFlipPitchDeg: -2,
+    boardFlipSettlePercent: 41,
     boardFlipSwings: 2,
-    boardFlipDecayPercent: 68,
-    boardFlipRollDeg: .65,
-    boardFlipPulsePercent: .6,
-    boardFlipWobblePercent: 0,
-    boardFlipTiltDeg: 1.6,
-    boardFlipShrinkPercent: 16,
-    boardFlipPerspectivePercent: 50,
-    boardFlipThicknessPercent: 1.5,
-    promotionPreviewIntervalMs: 500,
-    movePreviewOriginOpacity: 0.1,
+    boardFlipDecayPercent: 90,
+    boardFlipRollDeg: 0.75,
+    boardFlipPulsePercent: 1.5,
+    boardFlipWobblePercent: 24,
+    boardFlipTiltDeg: 0.5,
+    boardFlipShrinkPercent: 12.5,
+    boardFlipPerspectivePercent: 44,
+    boardFlipThicknessPercent: 1.6,
+    promotionPreviewIntervalMs: 300,
+    movePreviewOriginOpacity: 0,
     movePreviewCorridorWidthPercent: 185,
-    movePreviewAnticipationPercent: 40,
+    movePreviewAnticipationPercent: 9,
     pvSliderHoverThresholdPx: 20,
-    pvSliderAreaHeightPx: 40,
+    pvSliderAreaHeightPx: 50,
     pvPreviewDashed: true,
     moveAnimationTimeDistance: true,
     moveAnimationDistanceFactor: 0.1,
     moveAnimationCurve: [0.2514824867248535, -17.537492682009336, 0.7542110624767485, -85.1984053942622],
     selectedPieceWedgeEnabled: false,
     selectedPieceWedgeOnlySelected: false,
-    wedgeShowAllForksEnabled: false,
-    wedgeBasePiecePreviewEnabled: true,
+    wedgeShowAllForksEnabled: true,
+    wedgeBasePiecePreviewEnabled: false,
     kingMovementFieldsEnabled: true,
-    kingMovementCornerRadiusPercent: 20,
+    kingMovementCornerRadiusPercent: 100,
     defenseCirclesEnabled: true,
     highlightCascadesEnabled: true,
     defenseHighlightEnabled: true,
     attackHighlightEnabled: true,
     highlightCascadeLinesEnabled: true,
-    highlightCascadeLinesHoldEnabled: false,
+    highlightCascadeLinesHoldEnabled: true,
     highlightCascadeReverseEnabled: false,
     defenseHighlightDepth: 3,
     defenseHighlightWaveIntervalMs: 210,
     defenseHighlightDurationMs: 700,
     defenseHighlightWaveDecayPercent: 20,
-    defenseHighlightWhiteMixPercent: 35,
-    defensePreviewThresholdMs: 200,
-    defenseHighlightLineWidthPercent: 0.5,
-    defenseHighlightLineLengthPercent: 70,
-    defenseHighlightLineBlurPercent: 20,
-    highlightLineOpacityPercent: 100,
-    highlightLineDecayPercent: 20,
-    highlightLineHoldStartOpacityPercent: 80,
+    defenseHighlightWhiteMixPercent: 30,
+    defensePreviewThresholdMs: 0,
+    defenseHighlightLineWidthPercent: 4.5,
+    defenseHighlightLineLengthPercent: 69,
+    defenseHighlightLineBlurPercent: 40,
+    highlightLineOpacityPercent: 50,
+    highlightLineDecayPercent: 7,
+    highlightLineHoldStartOpacityPercent: 70,
     defenseHighlightLineMaskBlurPx: 1,
     defenseLineAnimationDistancePercent: 4,
     defenseLineAnimationLoopMs: 1200,
@@ -240,62 +909,62 @@
     threatPinnedOutlineWidth: 1.5,
     threatPinnedPieceBrightness: 27,
     threatPinnedPieceDesaturation: 38,
-    threatAttackDisplayMode: "square",
-    threatDefenseDisplayMode: "lines",
+    threatAttackDisplayMode: "segments",
+    threatDefenseDisplayMode: "dots",
     moveDotsPlayerColor: true,
-    wedgeBaseWidthPercent: 16.7,
-    wedgeTipWidthPercent: 3,
-    wedgeGlowWidthPercent: 0,
-    wedgeGlowBlurPercent: 30.6,
-    wedgeOpacity: 0.16,
-    wedgeStartOffsetPercent: 0,
-    wedgeEndOffsetPercent: 33,
+    wedgeBaseWidthPercent: 14.7,
+    wedgeTipWidthPercent: 3.7,
+    wedgeGlowWidthPercent: 0.1,
+    wedgeGlowBlurPercent: 17.4,
+    wedgeOpacity: 0.27,
+    wedgeStartOffsetPercent: 14,
+    wedgeEndOffsetPercent: 17,
     wedgePotentialStrategy: "all",
     wedgePotentialCutoffValue: 1,
     wedgePotentialPerPieceCount: 3,
     threatenedPieceOutlineEnabled: true,
     threatMoveFieldDisplayMode: "lines",
-    threatArcRadius: 0.45,
+    threatArcRadius: 0.4,
     threatArcThickness: 0.04,
     threatArcAngleDeg: 45,
-    threatArcGapPercent: 13,
+    threatArcGapPercent: 15,
     threatArcRadialGapPercent: 50,
     segmentFigureMargin: 0.05,
     threatSquareRadius: 0.5,
-    threatSquareThickness: 0.04,
+    threatSquareThickness: 0.03,
     threatSquareAngleDeg: 60,
     threatSquareGapPercent: 12,
     threatSquareRadialGapPercent: 75,
-    threatSquareFigureMargin: 0.05,
-    threatMoveFieldRadius: 0.35,
-    threatLineRadius: 0.35,
-    threatLineLength: 0.16,
-    threatWedgeLengthPercent: 16,
+    threatSquareFigureMargin: 0.06,
+    threatMoveFieldRadius: 0.3,
+    threatLineRadius: 0.3,
+    threatLineLength: 0.12,
+    threatWedgeLengthPercent: 10,
     threatWedgeWidthPercent: 10,
-    threatDotSizePercent: 5,
+    threatDotSizePercent: 6.5,
     threatLineThickness: 0.035,
-    threatLineGap: 0.03,
-    threatDotGap: 0.03,
+    threatLineGap: 0.04,
+    threatDotGap: 0.07,
     threatLineGapPercent: 29,
-    threatLineFigureMargin: 0.04,
+    threatLineFigureMargin: 0.02,
     threatLineCurvature: 0.09,
-    threatSquareCornerRadiusPercent: 6,
+    threatSquareCornerRadiusPercent: 12,
     threatCenterOutlineEnabled: true,
     threatCenterOutlineStyle: "hatching",
     threatCenterHatchExchangeFilterEnabled: true,
     threatCenterHatchOnlySelectedCanCapture: false,
-    threatCenterOutlineWidthPercent: 4.5,
-    threatCenterOutlineOpacity: 50,
+    threatCenterOutlineWidthPercent: 4,
+    threatCenterOutlineOpacity: 100,
     pinnedPieceOutlineEnabled: true,
     pinnedPieceOutlineUsePlayerColor: true,
-    pinnedPieceOutlineColor: "oklch(0.68 0.18 145)",
-    pinnedPieceOutlineWidthPx: 2,
-    pinnedPieceOutlineOpacity: 80,
-    pinnedPieceOutlineBlurPx: 0,
-    threatCenterHatchSpacingPercent: 8,
-    threatCenterHatchThicknessPercent: 4.25,
-    threatCenterHatchAngleDeg: 102,
-    threatCenterHatchSpeed: 0.1,
+    pinnedPieceOutlineColor: "oklch(0.189 0.0781 298.9)",
+    pinnedPieceOutlineWidthPx: 3,
+    pinnedPieceOutlineOpacity: 30,
+    pinnedPieceOutlineBlurPx: 2,
+    threatCenterHatchSpacingPercent: 10,
+    threatCenterHatchThicknessPercent: 4,
+    threatCenterHatchAngleDeg: 106,
+    threatCenterHatchSpeed: 0.09,
     removeOutlines: true,
     removeGlows: true,
     removeGradients: true,
@@ -567,9 +1236,9 @@
       result.userArrowMode = defaults.userArrowMode;
     }
     const displayModes = ["segments", "lines", "square", "wedge", "dots"];
-    const legacyDisplayMode = displayModes.includes(values.threatDisplayMode) ? values.threatDisplayMode : defaults.threatAttackDisplayMode;
+    const legacyDisplayMode = displayModes.includes(values.threatDisplayMode) ? values.threatDisplayMode : undefined;
     for (const key of ["threatAttackDisplayMode", "threatDefenseDisplayMode"]) {
-      result[key] = displayModes.includes(values[key]) ? values[key] : legacyDisplayMode;
+      result[key] = displayModes.includes(values[key]) ? values[key] : legacyDisplayMode ?? defaults[key];
     }
     for (const [key, [min, max]] of Object.entries(ranges)) {
       const value = Number(result[key]);
@@ -622,8 +1291,9 @@
     result.threatSquareCornerRadiusPercent = Math.round(result.threatSquareCornerRadiusPercent);
 
     result.boardFlipSwings = Math.round(result.boardFlipSwings);
-    for (const key of ["boardFlipSound", "soundReverb"]) {
-      if (!result[key] || typeof result[key] !== "object" || Array.isArray(result[key])) result[key] = {};
+    for (const key of ["soundSettings", "boardFlipSound", "soundReverb"]) {
+      // An existing mapping, including an empty one, is a complete user choice.
+      if (!result[key] || typeof result[key] !== "object" || Array.isArray(result[key])) result[key] = defaults[key];
     }
     result.boardFlipReplayMoves = Math.round(result.boardFlipReplayMoves);
     const flipCurve = values.boardFlipCurve;
@@ -741,6 +1411,27 @@
     return result;
   }
 
+  // Some older profiles had one shared slider/curve. Preserve the independent
+  // control's effective value on the first edit, without writing on page load.
+  function createSettingPatch(stored) {
+    const saved = new Set(Object.keys(stored));
+    const companions = {
+      threatLineGap: "threatDotGap",
+      defenseHighlightWaveDecayPercent: "highlightLineDecayPercent",
+      pieceBounceCurve: "pieceBounceWiggleCurve",
+    };
+    return (key, value, current) => {
+      const patch = { [key]: value };
+      const other = companions[key];
+      if (other && !saved.has(other)) {
+        patch[other] = current[other];
+        saved.add(other);
+      }
+      saved.add(key);
+      return patch;
+    };
+  }
+
   function bindFineInputs(controls) {
     for (const control of controls) {
       if (control.type !== "range") continue;
@@ -800,6 +1491,6 @@
     return `${pieceSet}/${color}${letter}${suffix}.svg`;
   }
 
-  globalThis.LichessSettings = { defaults, normalize, bindFineInputs, getPieceAsset };
+  globalThis.LichessSettings = { defaults, normalize, createSettingPatch, bindFineInputs, getPieceAsset };
 })();
 });

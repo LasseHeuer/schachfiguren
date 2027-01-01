@@ -67,7 +67,12 @@ test("right-click move preview stays visual and restores the live board", {
     window.previewSettings = LichessSettings.normalize({
       ...LichessSettings.defaults,
       enabled: true,
-      userArrowMode: "rightClickPreview",
+      userArrowMode: "rightClickPreview", userArrowDashed: false, userArrowCornerRadiusPercent: 25,
+      movePreviewLinesEnabled: true, movePreviewTintBackground: false,
+      movePreviewMixColor: "oklch(1 0 0)", movePreviewMixPercent: 20,
+      boardFieldShape: "bevel", boardRoundPercent: 0, previewSnapshotHoverScale: 1.4,
+      boardFlipReplaySlowdownPercent: 100, previewRewindOverlapPercent: 35,
+      analysisEnabled: true, threatMouseEnabled: false, defenseHighlightWhiteMixPercent: 35,
       whitePieceColor: "#e03030",
       blackPieceColor: "#3030e0",
       threatColoringEnabled: true,

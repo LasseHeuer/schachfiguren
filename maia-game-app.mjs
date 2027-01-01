@@ -443,14 +443,16 @@ function saveStrength() {
 }
 
 chrome.storage.onChanged?.addListener((changes, area) => {
-  if (area === "local" && changes.soundReverb) globalThis.LichessReverb?.configure(changes.soundReverb.newValue);
+  if (area === "local" && changes.soundReverb) {
+    globalThis.LichessReverb?.configure(changes.soundReverb.newValue ?? globalThis.LichessSettings?.defaults.soundReverb);
+  }
 });
 
 async function loadSettings() {
   const keys = Object.keys(globalThis.LichessSettings?.defaults ?? {});
   const stored = await chrome.storage.local.get([...(selfPlay ? [SELF_PLAY_KEY] : [STORAGE_KEY, SETUP_KEY, ...Object.values(BOT_STYLE_KEYS), BOT_LEVEL_KEY, ...Object.keys(LC0_MODELS).map(id => "lc0FigureOdds:" + id)]), ...keys]);
   if (globalThis.LichessSettings) pieceSettings = globalThis.LichessSettings.normalize(stored);
-  globalThis.LichessReverb?.configure(stored.soundReverb);
+  globalThis.LichessReverb?.configure(pieceSettings.soundReverb);
   if (selfPlay) return loadSelfPlay(stored[SELF_PLAY_KEY]);
   strength = stored[STORAGE_KEY] ? ratings.normalizeState(stored[STORAGE_KEY]) : ratings.createState();
   unlockedBotElo = readUnlockedBotElo(stored[BOT_LEVEL_KEY]);

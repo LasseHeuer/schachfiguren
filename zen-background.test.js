@@ -14,12 +14,13 @@ test("material advantage follows board orientation and defaults to a normal back
   assert.equal(materialAdvantage("+1000", "", true), 1000);
 });
 
-test("background settings keep a bounded advantage tint and default to a subtle mix", () => {
+test("background settings keep a bounded advantage tint and start disabled", () => {
   const normalize = globalThis.LichessSettings.normalize;
-  assert.equal(normalize({}).zenBackgroundTintPercent, 12);
+  assert.equal(normalize({}).zenBackgroundEnabled, false);
+  assert.equal(normalize({}).zenBackgroundTintPercent, 5);
   assert.equal(normalize({ zenBackgroundTintPercent: -10 }).zenBackgroundTintPercent, 0);
   assert.equal(normalize({ zenBackgroundTintPercent: 100 }).zenBackgroundTintPercent, 40);
-  assert.equal(normalize({ zenBackgroundTintPercent: NaN }).zenBackgroundTintPercent, 12);
+  assert.equal(normalize({ zenBackgroundTintPercent: NaN }).zenBackgroundTintPercent, 5);
 });
 
 test("solid background updates only on state changes without animation frames", () => {
@@ -61,6 +62,7 @@ test("solid background updates only on state changes without animation frames", 
     requestAnimationFrame() { scheduledFrames++; }
   });
   vm.runInContext(readFileSync(join(__dirname, "zen-background.js"), "utf8"), context);
+  storageChange({ zenBackgroundEnabled: { newValue: true }, zenBackgroundTintPercent: { newValue: 12 } }, "local");
   zen = true;
   mutation([{ target: document.documentElement, type: "attributes" }]);
   assert.equal(background.hidden, false);

@@ -2665,7 +2665,7 @@
     const revision = ++soundRevision;
     chrome.storage.local.get("soundSettings", stored => {
       if (revision !== soundRevision) return;
-      const soundSettings = globalThis.LichessSoundCatalog.configure(stored.soundSettings, settings);
+      const soundSettings = globalThis.LichessSoundCatalog.configure(stored.soundSettings ?? defaults.soundSettings, settings);
       const notification = soundSettings.genericnotify;
       notificationPatch = notification?.source === "synth" ? notification.patch : undefined;
       const customNames = new Set(Object.values(soundSettings)
@@ -2714,7 +2714,7 @@
     if (changes.lfsZenByMode) zenModePreferences = changes.lfsZenByMode.newValue ?? {};
     const changedKeys = Object.keys(changes);
     if (changes.soundReverb) {
-      settings.soundReverb = changes.soundReverb.newValue ?? {};
+      settings.soundReverb = changes.soundReverb.newValue ?? defaults.soundReverb;
       window.postMessage({ channel: "lfs-reverb", reverb: settings.soundReverb }, location.origin);
     }
     if (changedKeys.some(key => ["soundSettings", "enabled", "moveAnimationDuration", "defenseHighlightDurationMs",
@@ -2726,7 +2726,7 @@
     }
     if (!changedKeys.some(key => key !== "soundSettings" && key !== "soundReverb" && key !== "boardFlipSound" && Object.prototype.hasOwnProperty.call(defaults, key))) return;
     for (const [key, change] of Object.entries(changes)) {
-      if (key !== "lfsZenByMode") settings[key] = change.newValue;
+      if (Object.hasOwn(defaults, key)) settings[key] = change.newValue ?? defaults[key];
     }
     settings = normalize(settings);
     applyWhenReady();

@@ -29,6 +29,7 @@
   const colorInputs = controls.filter(control => control.type === "color");
   const colorPickerRanges = [colorPickerHue, colorPickerSaturation, colorPickerValue];
   const rangeTimers = new Map();
+  let settingPatch = globalThis.LichessSettings.createSettingPatch({});
   let currentSettings = { ...globalThis.LichessSettings.defaults };
   let activeCurveKey = "pieceBounceCurve";
   let activeColorInput;
@@ -126,9 +127,11 @@
   document.getElementById("flip-play")?.addEventListener("click", playFlipPreview);
   document.getElementById("flip-reset")?.addEventListener("click", () => {
     const patch = { boardFlipCurve: globalThis.LichessSettings.defaults.boardFlipCurve,
+      boardFlipSound: globalThis.LichessSettings.defaults.boardFlipSound,
       boardFlipWobbleCurve: globalThis.LichessSettings.defaults.boardFlipWobbleCurve };
     for (const control of flipPanel.querySelectorAll("[data-setting]")) {
       clearTimeout(rangeTimers.get(control));
+      rangeTimers.delete(control);
       const key = control.dataset.setting;
       patch[key] = globalThis.LichessSettings.defaults[key];
     }
@@ -326,21 +329,23 @@
   }
 
   function saveControl(control, color) {
+    clearTimeout(rangeTimers.get(control));
+    rangeTimers.delete(control);
     const value = control.type === "checkbox" ? control.checked
       : control.type === "range" || control.dataset.setting === "boardFlipReplayMoves" ? Number(control.value)
         : control.type === "color" ? colors.toOklch(color ?? control.value)
           : control.value;
     currentSettings[control.dataset.setting] = value;
     syncDuplicateControls(control);
-    chrome.storage.local.set({ [control.dataset.setting]: value }, () => {
-      saveStatus.textContent = "Gespeichert";
+    chrome.storage.local.set(settingPatch(control.dataset.setting, value, currentSettings), () => {
+      saveStatus.textContent = chrome.runtime.lastError ? "Speichern fehlgeschlagen" : "Gespeichert";
     });
   }
 
   function saveBounceCurve(curve) {
     const value = globalThis.LichessSettings.normalize({ ...currentSettings, [activeCurveKey]: curve })[activeCurveKey];
     currentSettings[activeCurveKey] = value;
-    chrome.storage.local.set({ [activeCurveKey]: value }, () => {
+    chrome.storage.local.set(settingPatch(activeCurveKey, value, currentSettings), () => {
       saveStatus.textContent = "Gespeichert";
     });
   }
@@ -1068,9 +1073,21 @@
       }
   }
 
+  function flushRanges() {
+    for (const control of rangeTimers.keys()) saveControl(control);
+  }
+  window.addEventListener("pagehide", flushRanges);
+
   document.getElementById("reset-settings").addEventListener("click", () => {
     hideColorPicker();
+    for (const timer of rangeTimers.values()) clearTimeout(timer);
+    rangeTimers.clear();
     chrome.storage.local.set(globalThis.LichessSettings.defaults, () => {
+      if (chrome.runtime.lastError) {
+        saveStatus.textContent = "Zurücksetzen fehlgeschlagen";
+        return;
+      }
+      settingPatch = globalThis.LichessSettings.createSettingPatch(globalThis.LichessSettings.defaults);
       currentSoundSettings = structuredClone(globalThis.LichessSettings.defaults.soundSettings);
       showSettings({ ...globalThis.LichessSettings.defaults, soundSettings: currentSoundSettings });
       renderSoundSettings();
@@ -1078,32 +1095,30 @@
     });
   });
 
-  function getSettingsExportContents() {
-    return JSON.stringify({
-      format: "lichess-figurensets-settings",
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      settings: globalThis.LichessSettings.normalize(currentSettings)
-    }, null, 2);
+  async function getSettingsExportContents() {
+    flushRanges();
+    const { exportSettings } = await import("./settings-export.mjs");
+    return exportSettings(chrome.storage.local, globalThis.LichessSettings);
   }
 
-  document.getElementById("export-settings").addEventListener("click", () => {
-    const contents = getSettingsExportContents();
-    chrome.downloads.download({
-      url: `data:application/json;charset=utf-8,${encodeURIComponent(contents)}`,
-      filename: "lichess-figurensets-einstellungen.json",
-      conflictAction: "uniquify",
-      saveAs: true
-    }, downloadId => {
-      saveStatus.textContent = chrome.runtime.lastError || downloadId === undefined
-        ? "Export fehlgeschlagen"
-        : "Download gestartet";
-    });
+  document.getElementById("export-settings").addEventListener("click", async () => {
+    try {
+      const contents = await getSettingsExportContents();
+      await chrome.downloads.download({
+        url: `data:application/json;charset=utf-8,${encodeURIComponent(contents)}`,
+        filename: "lichess-figurensets-einstellungen.json",
+        conflictAction: "uniquify",
+        saveAs: true
+      });
+      saveStatus.textContent = "Download gestartet";
+    } catch {
+      saveStatus.textContent = "Export fehlgeschlagen";
+    }
   });
 
   document.getElementById("copy-settings").addEventListener("click", async () => {
     try {
-      await navigator.clipboard.writeText(getSettingsExportContents());
+      await navigator.clipboard.writeText(await getSettingsExportContents());
       saveStatus.textContent = "Einstellungen kopiert";
     } catch {
       saveStatus.textContent = "Kopieren fehlgeschlagen";
@@ -1123,12 +1138,10 @@
 
   const settingKeys = [...new Set([...Object.keys(globalThis.LichessSettings.defaults), "boardFlipEasePercent", soundFilesKey])];
   chrome.storage.local.get(settingKeys, values => {
+    settingPatch = globalThis.LichessSettings.createSettingPatch(values);
     const settings = globalThis.LichessSettings.normalize(values);
     showSettings(settings);
-    if (!Object.prototype.hasOwnProperty.call(values, "threatDotGap")) {
-      chrome.storage.local.set({ threatDotGap: settings.threatDotGap });
-    }
-    currentSoundSettings = values[soundSettingsKey] && typeof values[soundSettingsKey] === "object" ? values[soundSettingsKey] : {};
+    currentSoundSettings = structuredClone(settings.soundSettings);
     currentSettings[soundSettingsKey] = currentSoundSettings;
     customSoundNames = Array.isArray(values[soundFilesKey]) ? values[soundFilesKey] : [];
     renderSoundSettings();

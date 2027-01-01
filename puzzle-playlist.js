@@ -2584,7 +2584,7 @@
 
   chrome.storage.local.get([storageKey, ratingMaxPositionSetting, ratingIntervalSetting, "enabled", "pieceSet", "complexPawn", "hideUserGames", ...flipKeys], stored => {
     flipSettings = settings.normalize(Object.fromEntries(flipKeys.filter(key => key in stored).map(key => [key, stored[key]])));
-    hideUserGames = stored.hideUserGames === true;
+    hideUserGames = stored.hideUserGames ?? settings.defaults.hideUserGames;
     pluginEnabled = stored.enabled !== false;
     if (!pluginEnabled || !flipSettings.boardFlipEnabled || flipSettings.disableAnimations) {
       releasePage();
@@ -2630,7 +2630,7 @@
       }
     }
     if (Object.hasOwn(changes, "hideUserGames")) {
-      hideUserGames = changes.hideUserGames.newValue === true;
+      hideUserGames = changes.hideUserGames.newValue ?? settings.defaults.hideUserGames;
       changed = true;
     }
     if (Object.hasOwn(changes, storageKey)) {

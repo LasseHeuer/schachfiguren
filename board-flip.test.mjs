@@ -24,7 +24,7 @@ test("snapshot playback uses the exact shared ply, independent speeds, overlap a
     moves: distances.map(col => ({ from:{row:0,col:0}, to:{row:0,col} })) });
   const a = makeLine([root, shared, {}, transposition], [1, 1, 6]);
   const b = makeLine([root, shared, {}, {...transposition}, {}], [1, 1, 6, 3]);
-  const timing = normalize({ boardFlipReplayPlyMs: 200, boardFlipRewindPlyMs: 300, boardFlipReplayMoves: 0,
+  const timing = normalize({ boardFlipReplayMaxMs: 0, boardFlipReplayPlyMs: 200, boardFlipRewindPlyMs: 300, boardFlipReplayMoves: 0,
     previewSnapshotSpeed: 2, previewRewindOverlapPercent: 35, moveAnimationTimeDistance: true,
     moveAnimationDistanceFactor: .4, boardFlipReplaySlowdownPercent: 100 });
   const fast = snapshotTiming(timing);
@@ -68,14 +68,14 @@ test("popup and full board share timing, angles and relative perspective", () =>
     for (const [result, width] of [[preview, 168], [board, 800]]) {
       const pivot = phase === "outgoing" ? result[phase].frames.at(-1) : result[phase].frames[0];
       const offset = parseFloat(pivot.transform.split("translateX(")[1]) * width / 100;
-      const sign = phase === "outgoing" ? 1 : -1;
+      const sign = phase === "outgoing" ? -1 : 1;
       const scale = 1 - defaults.boardFlipShrinkPercent / 100;
       assert.ok(Math.abs(offset - sign * (width * defaults.boardFlipThicknessPercent / 100 - 1) * scale / 2) < 1e-6);
     }
   }
-  assert.equal(board.outgoing.duration + board.incoming.duration, 510);
-  assert.match(board.outgoing.frames.at(-1).transform, /rotateY\(90deg\)/);
-  assert.match(board.incoming.frames[0].transform, /rotateY\(-90deg\)/);
+  assert.equal(board.outgoing.duration + board.incoming.duration, 1200);
+  assert.match(board.outgoing.frames.at(-1).transform, /rotateY\(-90deg\)/);
+  assert.match(board.incoming.frames[0].transform, /rotateY\(90deg\)/);
   assert.equal(board.incoming.frames.at(-1).transform, board.outgoing.frames[0].transform);
 });
 
@@ -136,9 +136,9 @@ test("thickness scales linearly and zero skips the strip without changing the ti
   }
 });
 
-test("the default flip lands once without turning back", () => {
+test("a flip without wobble lands once without turning back", () => {
   for (const boardFlipReverse of [false, true]) {
-    const { incoming } = boardFlipFrames({ ...defaults, boardFlipReverse }, 653);
+    const { incoming } = boardFlipFrames({ ...defaults, boardFlipReverse, boardFlipWobblePercent: 0 }, 653);
     const angles = incoming.frames.map(frame => Math.abs(parseFloat(frame.transform.split("rotateY(")[1])));
     assert.ok(angles.every((angle, i) => !i || angle <= angles[i - 1]));
     assert.equal(angles.at(-1), 0);
@@ -147,7 +147,7 @@ test("the default flip lands once without turning back", () => {
 });
 
 test("zero wobble removes settling frames and flip inputs are bounded", () => {
-  const settings = normalize({ boardFlipDurationMs: 2000, boardFlipWobblePercent: -1,
+  const settings = normalize({ boardFlipDurationMs: 2000, boardFlipWobblePercent: -1, boardFlipReverse: false, boardFlipCurve: [.42, 0, .58, -90],
     boardFlipShrinkPercent: 70, boardFlipTiltDeg: 20, boardFlipPerspectivePercent: 0 });
   const { outgoing, incoming } = boardFlipFrames(settings, 400);
   assert.equal(incoming.frames.length, 33);
@@ -175,7 +175,7 @@ test("swap uses the replacement board and cancellation cannot replay a stale mov
   first.animation.onfinish();
   assert.equal(swaps, 1);
   assert.equal(second.options.fill, "both");
-  assert.match(second.frames[0].transform, /rotateY\(-90deg\)/);
+  assert.match(second.frames[0].transform, /rotateY\(90deg\)/);
   second.animation.onfinish();
   assert.equal(finishes, 2);
 });
@@ -199,7 +199,7 @@ test("choosing a variant opens the new board directly from the edge", () => {
   let finished = 0;
   const animation = { cancel() {} };
   const next = { animate(frames, options) {
-    assert.match(frames[0].transform, /rotateY\(-90deg\)/);
+    assert.match(frames[0].transform, /rotateY\(90deg\)/);
     assert.equal(options.fill, "both");
     return animation;
   } };
@@ -214,8 +214,8 @@ test("asymmetric curves switch faces at half progress and preserve the total tim
   const late = normalize({ boardFlipCurve: [.5, 0, .9, -20], boardFlipSettlePercent: 0 });
   const a = boardFlipFrames(early, 500);
   const b = boardFlipFrames(late, 500);
-  assert.ok(a.outgoing.duration < 255);
-  assert.ok(b.outgoing.duration > 255);
+  assert.ok(a.outgoing.duration < early.boardFlipDurationMs / 2);
+  assert.ok(b.outgoing.duration > late.boardFlipDurationMs / 2);
   assert.ok(Math.abs(a.outgoing.duration - b.incoming.duration) < .001);
   assert.equal(a.incoming.frames.length, 33);
   assert.equal(a.incoming.duration + a.outgoing.duration, early.boardFlipDurationMs);
@@ -357,7 +357,7 @@ test("buffered flip schedules both faces at once and switches on the same timeli
   assert.equal(second.effect.startTime, 123);
   assert.equal(second.effect.options.delay, first.effect.options.duration);
   assert.equal(first.effect.frames.at(-1).opacity, 0);
-  assert.match(second.effect.frames[0].transform, /rotateY\(-90deg\)/);
+  assert.match(second.effect.frames[0].transform, /rotateY\(90deg\)/);
   assert.equal(second.style.opacity, "0");
   assert.equal(first.effect.onfinish, undefined);
   second.effect.onfinish();
@@ -407,7 +407,7 @@ test("idle preparation reuses detached effects only for matching, available trac
   back.offsetWidth += 8;
   start()();
   assert.equal(parsed.length, 6);
-  settings.boardFlipReverse = true;
+  settings.boardFlipReverse = !settings.boardFlipReverse;
   start()();
   assert.equal(parsed.length, 8);
   assert.notEqual(parsed[4].frames.at(-1).transform, parsed[6].frames.at(-1).transform);

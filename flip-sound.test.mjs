@@ -8,7 +8,9 @@ import "./settings.js";
 import { animateBoardFlip, animateBufferedBoardFlip } from "./board-flip.mjs";
 
 const synth = globalThis.LichessFlipSound;
-const { defaults } = globalThis.LichessSettings;
+// These clock checks need two equal 255 ms halves with no settling motion.
+const defaults = { ...globalThis.LichessSettings.defaults, boardFlipDurationMs: 510, boardFlipSound: {},
+  boardFlipReverse: false, boardFlipWobblePercent: 0, boardFlipCurve: [.42, 0, .58, -90] };
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-4, a + " != " + b);
 
 test("automation shares one bounded, logarithmic curve between editor and audio", () => {

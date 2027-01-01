@@ -1023,6 +1023,7 @@ test("unsaved solved puzzles show add and next buttons, then only the slider aft
     renderPuzzleToolbar, toggleSavedPuzzle,
     setup: () => {
       puzzleId = () => "Abc12";
+      showRatingInterval = true;
       playlist = normalizePlaylist({ items: [] });
       render = () => {};
     },
@@ -1079,9 +1080,9 @@ test("frequency slider shows no time without the interval setting", () => {
   assert.deepEqual(Array.from(ratings.children, control => control.textContent), ["Selten", "", "Häufig"]);
 });
 
-test("frequency slider interval defaults to visible when its setting is not stored", () => {
+test("frequency slider interval defaults to hidden when its setting is not stored", () => {
   const { api } = loadList("puzzle-playlist.js", "normalizeRatingIntervalSetting");
-  assert.equal(api.normalizeRatingIntervalSetting({}), true);
+  assert.equal(api.normalizeRatingIntervalSetting({}), false);
   assert.equal(api.normalizeRatingIntervalSetting({ showPuzzleRatingInterval: true }), true);
   assert.equal(api.normalizeRatingIntervalSetting({ showPuzzleRatingInterval: false }), false);
 });

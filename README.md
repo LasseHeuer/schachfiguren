@@ -1,5 +1,9 @@
 # schachfiguren
 
+## Einstellungen
+
+Neuinstallationen und **Zuruecksetzen** verwenden das Profil vom 1. Januar 2027 mit System Rund 4 und 99 % Feldrundung. Gespeicherte Werte haben beim Laden Vorrang. **Export** und **Zwischenablage** enthalten die zentralen Einstellungen einschließlich Klangkurven und Hall. Gespeicherte Zen- und Spielmodus-Einstellungen für Self Play, Bots und Platzierschach stehen separat unter `modeSettings` und bleiben beim Zurücksetzen erhalten. Partien, Aufgaben, Statistiken und Audiodateien sind vom Export ausgenommen. Eigene Klänge werden über ihre Dateinamen zugeordnet.
+
 ## Platzierschach
 
 Auf der Lichess-Startseite öffnet **Platzierschach** den lokalen Plugin-Modus. Wähle die Farbe, die Zielstärke per Elo-Regler und optional Figuren, die aus der Startreserve einer Seite entfernt werden. Könige bleiben in beiden Reserven. Klicke eine Reservefigur und danach ein markiertes Feld, um sie zu setzen.
@@ -16,22 +20,24 @@ Mit **←** und **→** gehst du in der aktuellen Partie jeweils einen Halbzug z
 
 ## Eigene Klänge für Ereignisse
 
-Öffne **Sounds**, wähle oben ein Ereignis und klicke auf **Klang**. Bei **Hover · Figurenglanz** hörst du zuerst einen leisen Schimmer. **Abspielen** spielt die aktuelle Einstellung direkt im Popup vor. Über die Pfeile neben dem Ereignis wechselst du zum nächsten oder vorherigen Klang. Ein ♪ markiert aktive Synthesizerklänge.
+Öffne **Sounds**, wähle oben ein Ereignis und klicke auf **Klang**. Der Hover-Klang ist zunächst ausgeschaltet. **Abspielen** spielt die aktuelle Einstellung direkt im Popup vor. Über die Pfeile neben dem Ereignis wechselst du zum nächsten oder vorherigen Klang. Ein ♪ markiert aktive Synthesizerklänge.
 
 - **Klang** schaltet beim zweiten Klick zur vorherigen Quelle zurück. Deine Kurven bleiben gespeichert. Die Quellenauswahl links bietet auch **Aus**, eigene Dateien und für die üblichen Lichess-Ereignisse die verfügbaren Soundpacks.
 - **Klang übernehmen** kopiert den Drehton oder einen schon bearbeiteten Ereignisklang. Die Kopie hat zunächst eine feste Dauer und lässt sich unabhängig bearbeiten.
 - **Mit Glanz** übernimmt die Dauer der Aufhellung. Beim Hover gilt dieselbe Wartezeit wie beim Glanz. Der Klang erklingt einmal pro Figur, auch wenn sie allein steht oder die Animationen ausgeschaltet sind. **Zugzeit** übernimmt die eingestellte Grunddauer der Zuganimation mit mindestens 80 ms.
-- **Zug · Figur absetzen** und **Schlag** sind getrennt belegbar. Rochade, Umwandlung und Einsetzen aus der Reserve verwenden zunächst den passenden Zug- oder Schlagklang. Eigene Belegungen für diese Sonderzüge greifen, wenn die Zugnotation vorliegt. Schach und Matt können zusätzlich erklingen.
-- Für die Rechtsklick-Vorschau kannst du eigene Klänge zum Ein- und Ausschalten, Setzen, Schlagen und Speichern oder Laden von Snapshots wählen. Diese Ereignisse und die neuen Figurenklänge sind anfangs still.
-- **Zugablauf · Vor- und Rücklauf** begleitet Snapshot-Wechsel, den Rücklauf beim Schließen und die schnellen Zugfolgen im Self Play und bei Rätseln. Wähle **Klang**, um das anfangs stumme Ereignis zu gestalten. Mit **Ganze Dauer** läuft die Klangkurve einmal über die gesamte Zugfolge, bei einem Astwechsel über beide Richtungen. Eine eigene Audiodatei wiederholt sich bei Bedarf. Ohne Kopplung startet der Klang einmal in seiner eigenen Länge. Unter **Zugzeiten** hörst du den Klang mit den eingestellten Zeiten.
+- **Zug · Figur absetzen** und **Schlag** sind getrennt belegbar. Die Rochade übernimmt zunächst den Zugklang. Umwandlung und Einsetzen aus der Reserve haben eigene Klänge. Eigene Belegungen für diese Sonderzüge greifen, wenn die Zugnotation vorliegt. Schach und Matt können zusätzlich erklingen.
+- Für die Rechtsklick-Vorschau kannst du eigene Klänge zum Ein- und Ausschalten, Setzen, Schlagen und Speichern oder Laden von Snapshots wählen. Die Vorschauklänge sind im Standardprofil aktiv.
+- **Zugablauf · Vor- und Rücklauf** begleitet Snapshot-Wechsel, den Rücklauf beim Schließen und die schnellen Zugfolgen im Self Play und bei Rätseln. Wähle **Klang**, um die Klangkurve zu bearbeiten. Mit **Ganze Dauer** läuft die Klangkurve einmal über die gesamte Zugfolge, bei einem Astwechsel über beide Richtungen. Eine eigene Audiodatei wiederholt sich bei Bedarf. Ohne Kopplung startet der Klang einmal in seiner eigenen Länge. Unter **Zugzeiten** hörst du den Klang mit den eingestellten Zeiten.
 - **Loop** verbindet Anfang und Ende jeder Kurve. Beim Einschalten übernimmt der letzte Punkt den Wert des ersten. Du kannst beide gemeinsam von jeder Seite aus ändern. Der Dauerregler bestimmt die Länge einer Schleife. Sie wiederholt sich bis zum letzten Zug und darf auch mitten im Durchlauf enden. Die Hörprobe dauert eine Sekunde oder mindestens zwei Schleifen.
 - **Einblenden · Attack** und **Ausblenden · Release** gelten für die gesamte Zugfolge, auch bei einer eigenen Audiodatei. Die Zeiten sind unabhängig von der Klangvorlage. Passen beide zusammen nicht in einen kurzen Ablauf, verkürzen sie sich proportional.
+
+Bei einem Tab- oder Fensterwechsel verstummen die Brettklänge. Beim Zurückkehren werden verpasste Züge nicht nachträglich abgespielt. Die Signale des Aufgaben- und Session-Timers bleiben aktiv.
 
 Auf dem Brett gelten die Lichess-Lautstärke und die Stummschaltung für die erzeugten Klänge. Falls der Browser die Audioausgabe beim ersten Hover sperrt, klicke einmal auf die Seite. Die Erweiterung bleibt bei laufenden eigenen Onlinepartien wie bisher auf die Brettgestaltung beschränkt.
 
 ## Gemeinsamer Hall
 
-Unter **Sounds → Gemeinsamer Hall** spielt **Probehören** die Klangvorlagen für Auswahl, Schlag und Drehung kurz hintereinander. Schalte **Hall aktiv** zum Vergleichen aus und wieder ein. Die vier Vorlagen **Studio**, **Kammer**, **Saal** und **Wolke** reichen vom kurzen Raum bis zum langen Ausklang. Beim ersten Start ist **Kammer** mit 15 % Hallanteil aktiv.
+Unter **Sounds → Gemeinsamer Hall** spielt **Probehören** die Klangvorlagen für Auswahl, Schlag und Drehung kurz hintereinander. Schalte **Hall aktiv** zum Vergleichen aus und wieder ein. Die vier Vorlagen **Studio**, **Kammer**, **Saal** und **Wolke** reichen vom kurzen Raum bis zum langen Ausklang. Das Standardprofil verwendet 25 % Hallanteil und 2,06 Sekunden Nachhallzeit.
 
 - **Hallanteil** regelt die Mischung aus direktem und verhalltem Signal.
 - **Nachhallzeit** legt fest, in welcher Zeit der Hall um etwa 60 dB abklingt.
@@ -85,6 +91,8 @@ Ein **Rechtsklick** löscht den einzelnen Snapshot und gibt seine Ziffer frei. D
 Der Build kopiert die unveränderte WASM-Ausgabe von `fairy-stockfish-nnue.wasm@1.1.12` samt GPL-3.0-Lizenz und Autorenliste nach `dist/fairy-stockfish/`. [Fairy-Stockfish-WASM-Quellcode und Buildanleitung](https://github.com/fairy-stockfish/fairy-stockfish.wasm/tree/1.1.12)
 
 Gezielte Tests laufen mit `node --test deployment-chess.test.mjs self-play.test.mjs`.
+
+Mit `node scripts/check-settings.cjs lichess-figurensets-einstellungen.json` prüfst du beide Einstellungsseiten, Export und Zurücksetzen in einem temporären Chrome-Profil. Ohne Dateinamen entfällt der Abgleich mit der ursprünglichen JSON-Datei.
 
 Die Klangtests laufen mit `node --test event-sounds.test.mjs flip-sound.test.mjs sound-reverb.test.mjs`. Für den optionalen Browsertest lädt `node scripts/check-event-sounds.cjs` die Erweiterung in einem temporären Chromium-Profil. Der Test verwendet ein lokales Testbrett, prüft die Speicherung im Popup und rendert alle acht Vorlagen sowie die Hallantwort mit Web Audio. Außerdem löst er sechs überlappende Stimmen aus und prüft das Abspielen eigener Dateien. `CHROME_PATH` und `PLAYWRIGHT_CORE` funktionieren wie beim folgenden Leistungstest.
 

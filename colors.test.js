@@ -378,7 +378,7 @@ test("threat wedges point at the piece and share line placement in both display 
     return;
     documentObserver = new MutationObserver`), context);
   const api = context.testing;
-  const options = settings.normalize({ threatAttackDisplayMode: "wedge", threatDefenseDisplayMode: "wedge" });
+  const options = settings.normalize({ threatAttackDisplayMode: "wedge", threatDefenseDisplayMode: "wedge", threatWedgeLengthPercent: 12 });
   assert.equal(options.threatAttackDisplayMode, "wedge");
   assert.equal(options.threatDefenseDisplayMode, "wedge");
   const clamped = settings.normalize({ threatWedgeLengthPercent: -5, threatWedgeWidthPercent: 200 });
@@ -452,8 +452,8 @@ test("threat dots share spacing and highlight endpoints in both display roles", 
   assert.equal(options.threatAttackDisplayMode, "dots");
   assert.equal(options.threatDefenseDisplayMode, "dots");
   assert.equal(settings.normalize({ threatDotSizePercent: 50 }).threatDotSizePercent, 25);
-  assert.equal(settings.normalize().threatDotSizePercent, 5);
-  assert.equal(settings.normalize().threatDotGap, 0.03);
+  assert.equal(settings.normalize().threatDotSizePercent, 6.5);
+  assert.equal(settings.normalize().threatDotGap, 0.07);
   assert.equal(settings.normalize({ threatLineGap: 0.11 }).threatDotGap, 0.11, "saved shared gaps carry over to dots");
   assert.equal(settings.normalize({ threatLineGap: 0.11, threatDotGap: 0.05 }).threatDotGap, 0.05);
   for (const file of ["options.html", "popup.html"]) {
@@ -882,8 +882,8 @@ test("segment highlight endpoints stay on rendered geometry across directions, l
 test("System Rund sets share SVG assets and the new set is the default", () => {
   const { existsSync } = require("node:fs");
   const { join } = require("node:path");
-  assert.equal(settings.defaults.pieceSet, "system_rund_2");
-  assert.equal(settings.normalize({ pieceSet: "unknown" }).pieceSet, "system_rund_2");
+  assert.equal(settings.defaults.pieceSet, "system_rund_4");
+  assert.equal(settings.normalize({ pieceSet: "unknown" }).pieceSet, "system_rund_4");
   for (const pieceSet of ["system_rund", "system_rund_2", "system_rund_3", "system_rund_4"]) {
     for (const complexPawn of [false, true]) {
       const options = settings.normalize({ pieceSet, complexPawn });
@@ -1041,15 +1041,15 @@ test("king movement fields stay at the preview source until animation completes"
     assert.ok(Math.abs(radius - 5 / 14) < 1e-12);
     assert.equal(y > 0.5, blackOrientation);
 
-    api.configure(settings.normalize({ pieceSet }));
+    api.configure(settings.normalize({ pieceSet, kingMovementCornerRadiusPercent: 20 }));
     api.fillOverlay(svg, position, king, blackOrientation);
     assert.equal(path["fill-rule"], "evenodd");
     assert.equal((path.d.match(/M/g) ?? []).length, 2, "adjacent free sectors share one cutout");
     assert.equal((path.d.match(/Q/g) ?? []).length, 3, "the cutout has three rounded corners");
-    const defaultPath = path.d;
+    const roundedPath = path.d;
     api.configure(settings.normalize({ pieceSet, kingMovementCornerRadiusPercent: 100 }));
     api.fillOverlay(svg, position, king, blackOrientation);
-    assert.notEqual(path.d, defaultPath);
+    assert.notEqual(path.d, roundedPath);
 
     api.configure(settings.normalize({ pieceSet, kingMovementCornerRadiusPercent: 0 }));
     api.fillOverlay(svg, position, king, blackOrientation);
@@ -1513,12 +1513,12 @@ const previousColors = {
 test("board bevel defaults and limits", () => {
   const defaults = settings.normalize();
   assert.equal(defaults.boardBevelEnabled, true);
-  assert.equal(defaults.boardFieldShape, "bevel");
+  assert.equal(defaults.boardFieldShape, "round");
   assert.equal(defaults.boardBevelPercent, 40);
-  assert.equal(defaults.boardRoundPercent, 0);
+  assert.equal(defaults.boardRoundPercent, 99);
   assert.equal(settings.normalize({ boardBevelPercent: -10 }).boardBevelPercent, 0);
   assert.equal(settings.normalize({ boardBevelPercent: 120 }).boardBevelPercent, 100);
-  assert.equal(settings.normalize({ boardFieldShape: "unknown" }).boardFieldShape, "bevel");
+  assert.equal(settings.normalize({ boardFieldShape: "unknown" }).boardFieldShape, "round");
   assert.equal(settings.normalize({ boardFieldShape: "round", boardRoundPercent: -10 }).boardRoundPercent, 0);
   assert.equal(settings.normalize({ boardRoundPercent: 120 }).boardRoundPercent, 100);
   assert.equal(settings.normalize({ boardBevelEnabled: true }).boardBevelEnabled, true);
@@ -1618,8 +1618,8 @@ test("hover preview corridor width and origin opacity retain saved values and va
 });
 
 test("hover preview anticipation uses the configured default and clamps saved values", () => {
-  assert.equal(settings.normalize().movePreviewAnticipationPercent, 40);
-  for (const [saved, expected] of [[0, 0], [35, 35], [100, 100], [-5, 0], [150, 100], ["invalid", 40]]) {
+  assert.equal(settings.normalize().movePreviewAnticipationPercent, 9);
+  for (const [saved, expected] of [[0, 0], [35, 35], [100, 100], [-5, 0], [150, 100], ["invalid", 9]]) {
     const normalized = settings.normalize({ movePreviewAnticipationPercent: saved });
     assert.equal(normalized.movePreviewAnticipationPercent, expected);
     assert.equal(settings.normalize(normalized).movePreviewAnticipationPercent, expected);
@@ -1630,13 +1630,13 @@ test("candidate slider controls are configurable in both settings views", () => 
   const { readFileSync } = require("node:fs");
   const { join } = require("node:path");
   assert.equal(settings.normalize().pvSliderHoverThresholdPx, 20);
-  assert.equal(settings.normalize().pvSliderAreaHeightPx, 40);
+  assert.equal(settings.normalize().pvSliderAreaHeightPx, 50);
   assert.equal(settings.normalize().pvPreviewDashed, true);
   assert.equal(settings.normalize({ pvSliderSpacingPx: 6 }).pvSliderSpacingPx, undefined);
   for (const [saved, expected] of [[0, 0], [24, 24], [60, 60], [-5, 0], [80, 60], ["invalid", 20]]) {
     assert.equal(settings.normalize({ pvSliderHoverThresholdPx: saved }).pvSliderHoverThresholdPx, expected);
   }
-  for (const [saved, expected] of [[24, 24], [48, 48], [72, 72], [0, 24], [90, 72], ["invalid", 40]]) {
+  for (const [saved, expected] of [[24, 24], [48, 48], [72, 72], [0, 24], [90, 72], ["invalid", 50]]) {
     assert.equal(settings.normalize({ pvSliderAreaHeightPx: saved }).pvSliderAreaHeightPx, expected);
   }
   assert.equal(settings.normalize({ pvPreviewDashed: false }).pvPreviewDashed, false);
@@ -2105,13 +2105,13 @@ test("puzzle rating maximum has a stable default and supported limits", () => {
   }
 });
 
-test("frequency slider time display is on by default and configurable", () => {
+test("frequency slider time display and automatic Zen are opt-in", () => {
   const { readFileSync } = require("node:fs");
   const { join } = require("node:path");
-  assert.equal(settings.normalize().showPuzzleRatingInterval, true);
+  assert.equal(settings.normalize().showPuzzleRatingInterval, false);
   assert.equal(settings.normalize({ showPuzzleRatingInterval: false }).showPuzzleRatingInterval, false);
   assert.equal(settings.normalize({ showPuzzleRatingInterval: true }).showPuzzleRatingInterval, true);
-  assert.equal(settings.normalize().autoZenOnSessionStart, true);
+  assert.equal(settings.normalize().autoZenOnSessionStart, false);
   assert.equal(settings.normalize({ autoZenOnSessionStart: false }).autoZenOnSessionStart, false);
   for (const file of ["options.html", "popup.html"]) {
     const html = readFileSync(join(__dirname, file), "utf8");
@@ -2216,26 +2216,26 @@ test("Zen restores both manual choices per mode after reopening, ignoring automa
 test("user arrow settings use stable defaults and supported limits", () => {
   const defaults = settings.normalize();
   assert.equal(defaults.userArrowMode, "rightClickPreview");
-  assert.equal(defaults.userArrowWidthPercent, 3);
-  assert.equal(defaults.userArrowOpacity, 100);
-  assert.equal(defaults.userArrowCornerRadiusPercent, 25);
+  assert.equal(defaults.userArrowWidthPercent, 4);
+  assert.equal(defaults.userArrowOpacity, 40);
+  assert.equal(defaults.userArrowCornerRadiusPercent, 60);
   assert.equal(defaults.routeColorVariationPercent, 18);
   assert.equal(defaults.previewSnapshotWidthPx, 96);
-  assert.equal(defaults.userArrowDashLengthPercent, 5);
-  assert.equal(defaults.userArrowDashGapPercent, 3);
-  assert.equal(defaults.userArrowDashed, false);
+  assert.equal(defaults.userArrowDashLengthPercent, 6);
+  assert.equal(defaults.userArrowDashGapPercent, 11);
+  assert.equal(defaults.userArrowDashed, true);
   for (const mode of ["normal", "rightClickPreview"]) {
     assert.equal(settings.normalize({ userArrowMode: mode }).userArrowMode, mode);
   }
   assert.equal(settings.normalize({ userArrowMode: "unsupported" }).userArrowMode, "rightClickPreview");
   for (const [key, entries] of Object.entries({
-    userArrowWidthPercent: [[0.5, 0.5], [12, 12], [25, 20], [-1, 0.5], ["invalid", 3]],
-    userArrowOpacity: [[0, 0], [45, 45], [120, 100], [-1, 0], ["invalid", 100]],
+    userArrowWidthPercent: [[0.5, 0.5], [12, 12], [25, 20], [-1, 0.5], ["invalid", 4]],
+    userArrowOpacity: [[0, 0], [45, 45], [120, 100], [-1, 0], ["invalid", 40]],
     routeColorVariationPercent: [[0, 0], [45, 45], [-5, 0], [120, 100], ["invalid", 18]],
     previewSnapshotWidthPx: [[32, 64], [96, 96], [109, 112], [224, 192], ["invalid", 96]],
-    userArrowCornerRadiusPercent: [[0, 0], [25, 25], [100, 100], [-1, 0], [120, 100], ["invalid", 25]],
-    userArrowDashLengthPercent: [[1, 1], [50, 50], [120, 100], [0, 1], ["invalid", 5]],
-    userArrowDashGapPercent: [[0, 0], [30, 30], [120, 100], [-1, 0], ["invalid", 3]]
+    userArrowCornerRadiusPercent: [[0, 0], [25, 25], [100, 100], [-1, 0], [120, 100], ["invalid", 60]],
+    userArrowDashLengthPercent: [[1, 1], [50, 50], [120, 100], [0, 1], ["invalid", 6]],
+    userArrowDashGapPercent: [[0, 0], [30, 30], [120, 100], [-1, 0], ["invalid", 11]]
   })) {
     for (const [saved, expected] of entries) {
       const normalized = settings.normalize({ [key]: saved });
@@ -2247,12 +2247,12 @@ test("user arrow settings use stable defaults and supported limits", () => {
   assert.equal(settings.normalize({ userArrowDashed: 1 }).userArrowDashed, true);
 });
 
-test("move preview board mix defaults to white at 20 percent and exposes both controls", () => {
+test("move preview board mix defaults to gray at 7 percent and exposes both controls", () => {
   const { readFileSync } = require("node:fs");
   const { join } = require("node:path");
-  assert.equal(settings.normalize().movePreviewMixPercent, 20);
-  assert.equal(settings.normalize().movePreviewMixColor, "oklch(1 0 0)");
-  for (const [saved, expected] of [[0, 0], [20, 20], [100, 100], [-1, 0], [120, 100], ["invalid", 20]]) {
+  assert.equal(settings.normalize().movePreviewMixPercent, 7);
+  assert.equal(settings.normalize().movePreviewMixColor, "oklch(0.7882741408 0 302.2)");
+  for (const [saved, expected] of [[0, 0], [20, 20], [100, 100], [-1, 0], [120, 100], ["invalid", 7]]) {
     assert.equal(settings.normalize({ movePreviewMixPercent: saved }).movePreviewMixPercent, expected);
   }
   for (const file of ["options.html", "popup.html"]) {
@@ -2267,8 +2267,8 @@ test("move preview board mix defaults to white at 20 percent and exposes both co
 });
 
 test("empty move-field radius has a stable default and supported limits", () => {
-  assert.equal(settings.normalize().threatMoveFieldRadius, 0.35);
-  for (const [saved, expected] of [[0.1, 0.1], [0.48, 0.48], [0.7, 0.7], [-1, 0.1], [1, 0.7], ["invalid", 0.35]]) {
+  assert.equal(settings.normalize().threatMoveFieldRadius, 0.3);
+  for (const [saved, expected] of [[0.1, 0.1], [0.48, 0.48], [0.7, 0.7], [-1, 0.1], [1, 0.7], ["invalid", 0.3]]) {
     const normalized = settings.normalize({ threatMoveFieldRadius: saved });
     assert.equal(normalized.threatMoveFieldRadius, expected);
     assert.equal(settings.normalize(normalized).threatMoveFieldRadius, expected);
@@ -2281,22 +2281,22 @@ test("defense highlight settings have stable defaults and clamp saved values", (
   assert.equal(defaults.attackHighlightEnabled, true);
   assert.equal(defaults.highlightCascadesEnabled, true);
   assert.equal(defaults.highlightCascadeLinesEnabled, true);
-  assert.equal(defaults.highlightCascadeLinesHoldEnabled, false);
+  assert.equal(defaults.highlightCascadeLinesHoldEnabled, true);
   assert.equal(defaults.highlightCascadeReverseEnabled, false);
   assert.equal(defaults.defenseHighlightDepth, 3);
   assert.equal(defaults.defenseHighlightWaveIntervalMs, 210);
   assert.equal(defaults.defenseHighlightDurationMs, 700);
   assert.equal(defaults.defenseHighlightWaveDecayPercent, 20);
-  assert.equal(defaults.defenseHighlightWhiteMixPercent, 35);
-  assert.equal(defaults.defensePreviewThresholdMs, 200);
-  assert.equal(defaults.defenseHighlightLineWidthPercent, 0.5);
-  assert.equal(defaults.defenseHighlightLineLengthPercent, 70);
-  assert.equal(defaults.defenseHighlightLineBlurPercent, 20);
+  assert.equal(defaults.defenseHighlightWhiteMixPercent, 30);
+  assert.equal(defaults.defensePreviewThresholdMs, 0);
+  assert.equal(defaults.defenseHighlightLineWidthPercent, 4.5);
+  assert.equal(defaults.defenseHighlightLineLengthPercent, 69);
+  assert.equal(defaults.defenseHighlightLineBlurPercent, 40);
   assert.equal(settings.normalize({ highlightLineDurationMs: 1600 }).highlightLineDurationMs, undefined);
   assert.equal(settings.normalize({ highlightLineArrivalLeadPercent: 45 }).highlightLineArrivalLeadPercent, undefined);
-  assert.equal(defaults.highlightLineOpacityPercent, 100);
-  assert.equal(defaults.highlightLineDecayPercent, 20);
-  assert.equal(defaults.highlightLineHoldStartOpacityPercent, 80);
+  assert.equal(defaults.highlightLineOpacityPercent, 50);
+  assert.equal(defaults.highlightLineDecayPercent, 7);
+  assert.equal(defaults.highlightLineHoldStartOpacityPercent, 70);
   assert.equal(defaults.defenseHighlightLineMaskBlurPx, 1);
   assert.equal(settings.normalize({ highlightLineEaseInPercent: 100 }).highlightLineEaseInPercent, undefined);
   assert.equal(settings.normalize({ highlightLineEaseOutPercent: 100 }).highlightLineEaseOutPercent, undefined);
@@ -2333,10 +2333,10 @@ test("defense highlight settings have stable defaults and clamp saved values", (
   assert.equal(normalized.defenseHighlightDurationMs, 2000);
   assert.equal(normalized.defenseHighlightWaveDecayPercent, 50);
   assert.equal(normalized.defenseHighlightWhiteMixPercent, 100);
-  assert.equal(normalized.defensePreviewThresholdMs, 200);
+  assert.equal(normalized.defensePreviewThresholdMs, 0);
   assert.equal(normalized.defenseHighlightLineWidthPercent, 0.2);
   assert.equal(normalized.defenseHighlightLineLengthPercent, 100);
-  assert.equal(normalized.defenseHighlightLineBlurPercent, 20);
+  assert.equal(normalized.defenseHighlightLineBlurPercent, 40);
   assert.equal(normalized.highlightLineOpacityPercent, 0);
   assert.equal(normalized.highlightLineDecayPercent, 50);
   assert.equal(normalized.highlightLineHoldStartOpacityPercent, 100);
@@ -2347,7 +2347,7 @@ test("defense highlight settings have stable defaults and clamp saved values", (
 
 test("highlight pulses remain continuous with zero wave spacing and reuse static SVG attributes", () => {
   const animation = globalThis.LichessHighlightLinePreview;
-  const options = settings.normalize({ defenseHighlightWaveIntervalMs: 0 });
+  const options = settings.normalize({ defenseHighlightWaveIntervalMs: 0, highlightCascadeLinesHoldEnabled: false });
   const startedAt = 1000;
   const pulseStart = startedAt;
   for (const duration of [200, 520, 1600]) {
@@ -2400,7 +2400,7 @@ test("highlight pulses remain continuous with zero wave spacing and reuse static
 
 test("non-held pulses animate in the destination wave and finish without holding", () => {
   const animation = globalThis.LichessHighlightLinePreview;
-  const options = settings.normalize();
+  const options = settings.normalize({ highlightCascadeLinesHoldEnabled: false });
   const startedAt = 1000;
   for (const duration of [100, 700, 2000]) {
     const values = { ...options, defenseHighlightDurationMs: duration };
@@ -2543,7 +2543,7 @@ test("line length limits only the travelling pulse, width changes its stroke and
   const element = () => ({ attributes: {}, setAttribute(key, value) { this.attributes[key] = value; } });
   const line = { path: element(), gradient: element(), stops: Array.from({ length: 10 }, element),
     length: 100, fromX: 0, fromY: 0, toX: 100, toY: 0, color: "red" };
-  const values = settings.normalize({ defenseHighlightLineLengthPercent: 10, defenseHighlightLineBlurPercent: 5 });
+  const values = settings.normalize({ defenseHighlightLineWidthPercent: 0.5, defenseHighlightLineLengthPercent: 10, defenseHighlightLineBlurPercent: 5 });
   animation.updateLine(line, { progress: 0.5, opacity: 0.8 }, values);
   assert.equal(line.path.attributes["stroke-dasharray"], "10 101");
   assert.equal(Number(line.path.attributes["stroke-dashoffset"]), -40);
@@ -2564,7 +2564,7 @@ test("line timing and brightness stay synchronized with each highlight wave", ()
   const animation = globalThis.LichessHighlightLinePreview;
   for (const duration of [100, 700, 2000]) {
     for (const interval of [0, 210, 1000]) {
-      const options = settings.normalize({ defenseHighlightDurationMs: duration, defenseHighlightWaveIntervalMs: interval });
+      const options = settings.normalize({ highlightCascadeLinesHoldEnabled: false, defenseHighlightDurationMs: duration, defenseHighlightWaveIntervalMs: interval });
       for (let depth = 1; depth <= 6; depth++) {
         const start = 1000 + depth * interval;
         assert.equal(animation.getLineMotion(options, depth, 1000, start - 1).opacity, 0);
@@ -3322,8 +3322,8 @@ test("left- and right-button piece drags schedule move analysis previews", () =>
   }
 });
 
-test("pinned outline blur starts sharp and clamps to its slider range", () => {
-  assert.equal(settings.defaults.pinnedPieceOutlineBlurPx, 0);
+test("pinned outline blur starts at two pixels and clamps to its slider range", () => {
+  assert.equal(settings.defaults.pinnedPieceOutlineBlurPx, 2);
   assert.equal(settings.normalize({ pinnedPieceOutlineBlurPx: -1 }).pinnedPieceOutlineBlurPx, 0);
   assert.equal(settings.normalize({ pinnedPieceOutlineBlurPx: 20 }).pinnedPieceOutlineBlurPx, 12);
 });
@@ -3421,7 +3421,7 @@ test("attack and defense share deduplicated figure and line waves in both direct
           defenseHighlightEnabled: defense, attackHighlightEnabled: attack,
           highlightCascadeReverseEnabled: reverse, highlightCascadeLinesHoldEnabled: hold,
           defenseHighlightWaveIntervalMs: interval, defenseHighlightDurationMs: duration,
-          defenseHighlightWhiteMixPercent: 100, highlightLineOpacityPercent: 100 });
+          defenseHighlightWhiteMixPercent: 100, highlightLineOpacityPercent: 100, highlightLineDecayPercent: 20 });
         api.configure(options);
         const entry = { defenseHighlightedPieces: new Set(), defensePlayedMoveKeys: new Set(), defenseLineHoldRoot: root };
         assert.equal(api.startHighlightCascades(board, entry, position, root, false), true);
@@ -3609,7 +3609,7 @@ test("held SVG lines survive selection, preview waits and replacement before ret
       return;
       documentObserver = new MutationObserver`), context);
   const api = context.testing;
-  const options = settings.normalize({ highlightCascadeLinesHoldEnabled: true });
+  const options = settings.normalize({ highlightCascadeLinesHoldEnabled: true, defensePreviewThresholdMs: 200 });
   api.configure({ ...options, pieceSet: "cage" });
   const maskDefs = element();
   const maskEntry = { highlightLineDefs: maskDefs };
@@ -4168,7 +4168,7 @@ test("saturated custom threat colors keep their intended lightness inside the RG
 
 test("rasterized threat backgrounds retain balanced contrast within RGB8 precision", () => {
   for (const theme of ["Light", "Dark"]) {
-    const options = settings.defaults;
+    const options = { ...settings.defaults, threatMaxMixPercent: 20 };
     const originalContrast = colors.parse(options[`boardLight${theme}`]).l - colors.parse(options[`boardDark${theme}`]).l;
     const contrasts = [];
     for (const value of [-5, 5]) {
@@ -5259,6 +5259,7 @@ ${contentMarker}`));
           document.body.append(box);
           globalThis.LichessLastMoveLine = { createPreviewLine() { return null; } };
           const options = LichessSettings.normalize({ enabled: true, disableAnimations: true, pieceSet: 'cage',
+            analysisEnabled: true, threatMouseEnabled: false, wedgeBasePiecePreviewEnabled: true, wedgeShowAllForksEnabled: false,
             threatenedPieceOutlineEnabled: true, defenseCirclesEnabled: true,
             threatCenterOutlineEnabled: false, kingMovementFieldsEnabled: false, selectedPieceWedgeEnabled: true,
             selectedPieceWedgeOnlySelected: false, threatColoringEnabled: true,
@@ -6085,7 +6086,7 @@ ${marker}`));
           board.closest(".cg-wrap").className = "puzzle__board cg-wrap orientation-white";
           const immediate = location.pathname === "/training/AbC12" && board.parentElement.getAnimations().length === 0;
           mount();
-          playlistFixture.configure({ boardFlipDurationMs: 900, boardFlipReplayPlyMs: 260 });
+          playlistFixture.configure({ boardFlipDurationMs: 900, boardFlipReplayPlyMs: 260, boardFlipReplaySlowdownPercent: 100 });
           root.setAttribute(key, "");
           const zen = root.hasAttribute("data-lfs-zen-mode");
           root.setAttribute("data-lfs-zen-mode", "");
@@ -6267,7 +6268,8 @@ ${marker}`));
           const start = { fen: '4k3/8/8/8/8/8/8/R2QK3', orientation: 'white', turn: 'white', dests: [] };
           board.update(start);
           await new Promise(resolve => requestAnimationFrame(resolve));
-          const settings = { ...LichessSettings.defaults, boardFlipDurationMs: 200, boardFlipReplayPlyMs: 150 };
+          const settings = { ...LichessSettings.defaults, boardFlipDurationMs: 200, boardFlipReplayPlyMs: 150, boardFlipReplayMoves: 3,
+            boardFlipReplaySlowdownPercent: 100, previewRewindOverlapPercent: 35 };
           board.update({ ...start, flip: true, finishedTransition: 'black' }, null, settings);
           const delayedEdge = wrap.querySelector('.lfs-board-edge').getBoundingClientRect().width === 0;
           const timing = selector => wrap.querySelector(selector).getAnimations().find(a =>
@@ -7332,6 +7334,7 @@ ${marker}`));
       highlightCascadeLinesEnabled: true, highlightCascadeLinesHoldEnabled: true, defenseHighlightDepth: 2,
       defenseHighlightDurationMs: 700, defenseHighlightWaveIntervalMs: 210, defenseHighlightLineWidthPercent: 8,
       defenseHighlightLineLengthPercent: 100, defenseHighlightLineBlurPercent: 0,
+      highlightLineHoldStartOpacityPercent: 80, highlightLineOpacityPercent: 100, highlightLineDecayPercent: 20,
       defenseHighlightLineMaskBlurPx: 1, defenseHighlightWhiteMixPercent: 0, whitePieceColor: "#ff00ff"
     });
     await t.test("threat wedges render in both roles at desktop and mobile sizes", async () => {
@@ -7487,7 +7490,7 @@ ${marker}`));
     });
 
     await t.test("System Rund king sectors render at desktop and mobile sizes in both orientations", async () => {
-    const kingOptions = settings.normalize({ pieceSet: "system_rund", kingMovementFieldsEnabled: true, whitePieceColor: "#ff00ff" });
+    const kingOptions = settings.normalize({ pieceSet: "system_rund", kingMovementFieldsEnabled: true, kingMovementCornerRadiusPercent: 20, whitePieceColor: "#ff00ff" });
     await evaluate(`(() => {
       document.body.dataset.board = "";
       const board = document.querySelector("cg-board");
@@ -7783,7 +7786,7 @@ ${marker}`));
     });
     await t.test("zen background uses a solid color layer behind the board", async () => {
       await evaluate(`(() => {
-        chrome.storage = { local: { get: (_, callback) => callback({ zenBackgroundTintPercent: 12 }) },
+        chrome.storage = { local: { get: (_, callback) => callback({ zenBackgroundEnabled: true, zenBackgroundTintPercent: 12 }) },
           onChanged: { addListener() {} } };
         const board = document.querySelector('.cg-wrap');
         board.setAttribute('data-lfs-zen-board', '');

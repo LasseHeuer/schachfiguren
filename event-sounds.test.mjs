@@ -48,6 +48,79 @@ function fixture() {
 }
 const synth = { source: "synth" };
 
+test("hidden tabs and visible unfocused local games discard moves, results, replay and delayed files", async () => {
+  for (const hidden of [true, false]) {
+    const { document, window, configure, catalog, sound, calls, fx } = fixture();
+    const file = Promise.withResolvers();
+    let focused = true;
+    document.hasFocus = () => focused;
+    document.getElementById = id => id === "lfs-maia-game-page" ? {} : null;
+    sound.load = () => file.promise;
+    fx.play = (_, start, duration, reverse, site, options) => {
+      calls.push(options?.channel ?? "flip");
+      return () => calls.push("stop");
+    };
+    configure({ move:synth, capture:{ source:"custom:test.wav" }, victory:synth, movereplay:synth,
+      genericnotify:synth, select:synth });
+    const send = detail => document.dispatchEvent(new CustomEvent("lfs-local-sound", {detail:JSON.stringify(detail)}));
+    const local = data => window.postMessage({channel:"lfs-maia-sound", ...data});
+    const flip = () => document.dispatchEvent(new CustomEvent("lfs-flip-sound", {
+      detail:JSON.stringify({id:1, start:100, duration:500, patch:{}}),
+    }));
+    send({san:"e4"});
+    catalog.playReplay(2000, 100);
+    flip();
+    const loading = sound.play("capture");
+    assert.deepEqual(calls.splice(0), ["move","movereplay","flip"]);
+    focused = false;
+    document.hidden = hidden;
+    if (hidden) document.dispatchEvent(new Event("visibilitychange"));
+    else window.dispatchEvent(new Event("blur"));
+    assert.deepEqual(calls.splice(0), ["stop","stop",["cancelAll"]]);
+    for (let i = 0; i < 3; i++) {
+      send({san:"d4"});
+      local({san:"e5"});
+      local({name:"victory"});
+      await sound.move({san:"Nf6"});
+      await sound.play("check");
+      await sound.play("genericNotify");
+      catalog.emit("select");
+      catalog.playReplay(800, 100);
+      flip();
+    }
+    focused = true;
+    document.hidden = false;
+    window.dispatchEvent(new Event("focus"));
+    file.resolve({buffer:{}});
+    await loading;
+    assert.deepEqual(calls, [], "no playback or catch-up after returning");
+    send({san:"d4"});
+    local({name:"victory"});
+    assert.deepEqual(calls, ["move","victory"]);
+  }
+});
+
+test("focus loss clears early local moves but keeps lobby alerts, popup auditions and disabled-site audio", async () => {
+  const { document, window, sound, configure, calls } = fixture();
+  window.postMessage({channel:"lfs-maia-sound", san:"Nf6"});
+  document.hasFocus = () => false;
+  window.dispatchEvent(new Event("blur"));
+  configure({move:synth, genericnotify:synth});
+  window.addEventListener("message", ({data}) => {
+    if (data.channel === "lfs-audio-play") {
+      calls.push("pairing");
+      window.postMessage({channel:"lfs-audio-result", id:data.id, ok:true});
+    }
+  });
+  await sound.play("genericNotify");
+  window.postMessage({channel:"lfs-sound-preview", name:"move", source:"website"});
+  assert.deepEqual(calls.splice(0), [["cancelAll"], "pairing", ["original","move",1]]);
+  configure({}, false);
+  await sound.move({san:"c5"});
+  assert.deepEqual(calls, [["cancelAll"],["native","c5",undefined]]);
+});
+
+
 test("every sound has a valid independent template and a working playback route", async () => {
   const { catalog, configure, sound, calls, window } = fixture();
   const keys = catalog.events.map(event => event.key);

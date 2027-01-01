@@ -168,10 +168,10 @@ test("profilbewertung wird im tooltip entfernt", () => {
   assert.equal(span.getAttribute("title"), "1850 in 320 Spielen");
 });
 
-test("einstellung ist standardmaessig aktiv und in popup, optionen, manifest und css verdrahtet", () => {
+test("einstellung ist standardmaessig aus und in popup, optionen, manifest und css verdrahtet", () => {
   const settings = globalThis.LichessSettings;
-  assert.equal(settings.defaults.hideEloRatings, true);
-  assert.equal(settings.normalize({}).hideEloRatings, true);
+  assert.equal(settings.defaults.hideEloRatings, false);
+  assert.equal(settings.normalize({}).hideEloRatings, false);
   assert.equal(settings.normalize({ hideEloRatings: 0 }).hideEloRatings, false);
 
   const popup = readFileSync(join(__dirname, "popup.html"), "utf8");

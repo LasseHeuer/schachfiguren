@@ -12,6 +12,24 @@
   let pluginEnabled = true;
   const synth = globalThis.LichessFlipSound;
   const enabled = () => pluginEnabled && !document.documentElement?.hasAttribute("data-lfs-disabled");
+  const foreground = () => !document.hidden && document.hasFocus?.() !== false;
+  const boardSounds = new Set(["move", "capture", "check", "checkmate", "castle", "promotion", "drop",
+    "explosion", "victory", "defeat", "draw"]);
+  const boardSound = key => boardSounds.has(key) || soundSettings[key]?.kind === "board";
+  const preview = Symbol("popup sound preview");
+  let focusRevision = 0;
+  function leaveBoard() {
+    // Focus can move into the local game's iframe while the page stays active.
+    if (foreground()) return;
+    focusRevision++;
+    localGameSounds.length = 0;
+    cancelReplay();
+    activeFlip?.stop?.();
+    activeFlip = null;
+    synth?.cancelAll?.();
+  }
+  window.addEventListener("blur", leaveBoard);
+  document.addEventListener("visibilitychange", leaveBoard);
   const timing = (ms, fallback) => Number.isFinite(ms) ? Math.min(3000, Math.max(80, ms)) : fallback;
   const durationFor = (event, duration) => timing(duration, timing(event.duration, 200));
 
@@ -38,7 +56,7 @@
       return;
     }
     return synth?.play(patch, start, durationFor(event, duration), false, sound,
-      { channel: key, volume, background: event.kind === "site" })?.finished;
+      { channel: key, volume, background: event.kind === "site" && !boardSound(key) })?.finished;
   }
 
   let activeReplay;
@@ -67,7 +85,7 @@
       run.stop = synth.play(event.patch, start, ms, false, sound, { channel, volume: 1, envelope: event.envelope });
     } else if (event.source?.startsWith("custom:") && sound) {
       const sample = await assignedSample(sound, channel, channel, event.source);
-      if (!sample?.buffer || activeReplay !== run || !enabled() || document.hidden) return;
+      if (!sample?.buffer || activeReplay !== run || !enabled() || !foreground()) return;
       const remaining = duration - Math.max(0, performance.now() - start);
       if (remaining <= 0) return;
       run.stop = synth.play(undefined, start, 0, false, sound, { channel, buffer: sample.buffer,
@@ -78,7 +96,7 @@
   // Only accept known interaction names from the isolated board scripts.
   // Patches and volume always come from the selected sound settings.
   document.addEventListener("lfs-board-sound", message => {
-    if (!enabled() || document.hidden || typeof message.detail !== "string" || message.detail.length > 200) return;
+    if (!enabled() || !foreground() || typeof message.detail !== "string" || message.detail.length > 200) return;
     try {
       const data = JSON.parse(message.detail);
       const { key, duration } = data;
@@ -124,7 +142,7 @@
     } catch { /* Invalid page event. */ }
   });
   document.addEventListener("lfs-flip-sound", event => {
-    if (!pluginEnabled || document.documentElement?.hasAttribute("data-lfs-disabled") ||
+    if (!enabled() || !foreground() ||
         typeof event.detail !== "string" || event.detail.length > 20000) return;
     try {
       const request = JSON.parse(event.detail);
@@ -259,7 +277,7 @@
     try {
       if (sample?.buffer && synth) {
         return synth.play(undefined, start, 0, false, sound, { channel, volume,
-          buffer: sample.buffer, background: true })?.finished;
+          buffer: sample.buffer, background: !boardSound(channel) })?.finished;
       }
       return originalPlay.call(sound, name, volume);
     } finally {
@@ -278,7 +296,7 @@
   }
 
   document.addEventListener("lfs-local-sound", message => {
-    if (typeof message.detail !== "string" || message.detail.length > 200 || document.hidden || !enabled()) return;
+    if (typeof message.detail !== "string" || message.detail.length > 200 || !foreground() || !enabled()) return;
     try {
       const data = JSON.parse(message.detail);
       if (typeof data?.san !== "string") return;
@@ -290,7 +308,7 @@
   function flushLocalGameSounds(sound) {
     if (!soundSettingsReady || !sound?.play || !sound?.move) return;
     for (const { san, name, synthOnly, assignedOnly } of localGameSounds.splice(0)) {
-      if (!enabled()) continue;
+      if (!enabled() || !foreground()) continue;
       const playback = name ? sound.play(name) : sound.move({ san, synthOnly, assignedOnly });
       Promise.resolve(playback).catch(error => console.warn("Lokaler Spielsound konnte nicht abgespielt werden", error));
     }
@@ -305,10 +323,13 @@
     const originalPlay = sound.play;
     const originalMove = sound.move;
 
-    sound.play = async function (name, volume = 1, start = performance.now()) {
+    sound.play = async function (name, volume = 1, start = performance.now(), origin) {
       if (!enabled()) return originalPlay.call(this, name, volume);
       if (/^(move|capture|check|checkmate|castle|promotion|drop|explosion)$/i.test(name) && puzzleIntro()) return;
       const key = String(name).toLowerCase();
+      const needsFocus = origin !== preview && (boardSound(key) || !!document.getElementById?.("lfs-maia-game-page"));
+      const revision = focusRevision;
+      if (needsFocus && !foreground()) return;
       const setting = soundSettings[key];
       const multiplier = Math.max(0, Math.min(1, Number(setting?.volume ?? 100) / 100));
       const source = setting?.source || "website";
@@ -330,6 +351,7 @@
           const loaded = assignedSample(this, name, key, source);
           if (loaded) {
             const sample = loaded.buffer ? loaded : await loaded;
+            if (needsFocus && (revision !== focusRevision || !foreground())) return;
             return await playOverride(this, originalPlay, overrideName, volume * multiplier, sample, key, start);
           }
         } catch (error) {
@@ -337,6 +359,7 @@
         }
       }
 
+      if (needsFocus && (revision !== focusRevision || !foreground())) return;
       if (setting?.kind === "board" || setting?.kind === "special") return;
       return originalPlay.call(this, name, volume * multiplier);
     };
@@ -344,7 +367,7 @@
     if (typeof originalMove === "function") {
       sound.move = function (options) {
         if (!enabled()) return originalMove.call(this, options);
-        if (puzzleIntro()) return Promise.resolve();
+        if (!foreground() || puzzleIntro()) return Promise.resolve();
         const music = this.theme === "music";
         if (options?.filter === (music ? "game" : "music")) return originalMove.call(this, options);
         const san = typeof options?.san === "string" ? options.san : "";
@@ -449,6 +472,7 @@
     } else if (event.data?.channel === "lfs-reverb" && pluginEnabled) {
       globalThis.LichessReverb?.configure(event.data.reverb);
     } else if (event.data?.channel === "lfs-maia-sound") {
+      if (!foreground()) return;
       const { san, name } = event.data;
       if (typeof san === "string") localGameSounds.push({ san, synthOnly: event.data.synthOnly === true });
       else if (["victory", "defeat", "draw"].includes(name)) localGameSounds.push({ name });
@@ -464,7 +488,7 @@
       };
       const previousTheme = sound.theme;
       if (event.data.source?.startsWith("pack:") && sound.theme === "silent") sound.theme = "standard";
-      const playback = sound.play(event.data.name);
+      const playback = sound.play(event.data.name, 1, performance.now(), preview);
       soundSettings = settings;
       const restoreTheme = () => {
         sound.theme = previousTheme;
