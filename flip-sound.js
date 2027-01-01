@@ -1,5 +1,5 @@
 // Web Audio schedules the whole sound once. No per-frame or per-sample JS
-// on the playback path. Time coordinates stay relative to the flip duration.
+// on the playback path. Time coordinates stay relative to the event duration.
 (() => {
   const lanes = {
     level: { label: "Pegel", min: 0, max: 100, unit: "%" },
@@ -32,6 +32,39 @@
       level: [[0, 0], [.025, 95], [.21, 60], [.55, 27], [1, 0]],
       high: flat(130), low: [[0, 15000], [.32, 4900], [1, 1400]],
       pitch: flat(659), pan: flat(0), mix: flat(100),
+    },
+    shimmer: {
+      label: "Schimmer", noise: "pink", tone: "bell",
+      level: [[0, 0], [.09, 42], [.27, 74], [.53, 38], [1, 0]],
+      high: flat(460), low: [[0, 1350], [.24, 7100], [1, 1400]],
+      pitch: [[0, 745], [.31, 890], [1, 905]], pan: flat(0), mix: flat(93),
+    },
+    wood: {
+      label: "Holz", noise: "brown", tone: "sine",
+      level: [[0, 0], [.035, 98], [.13, 61], [.36, 27], [1, 0]],
+      high: flat(95), low: [[0, 8700], [.14, 2350], [1, 480]],
+      pitch: [[0, 620], [.07, 340], [.28, 265], [1, 241]], pan: flat(0),
+      mix: [[0, 12], [.09, 48], [.27, 78], [1, 50]],
+    },
+    impact: {
+      label: "Schlag", noise: "white", tone: "sine",
+      level: [[0, 0], [.025, 100], [.12, 39], [.2, 78], [.41, 28], [1, 0]],
+      high: [[0, 440], [.09, 75], [1, 36]], low: [[0, 12800], [.12, 1300], [.2, 3600], [1, 210]],
+      pitch: [[0, 525], [.09, 195], [.2, 245], [.36, 130], [1, 89]], pan: flat(0),
+      mix: [[0, 15], [.09, 62], [.2, 41], [.35, 83], [1, 92]],
+    },
+    tick: {
+      label: "Klick", noise: "pink", tone: "sine",
+      level: [[0, 0], [.05, 96], [.25, 32], [.65, 6], [1, 0]],
+      high: flat(330), low: [[0, 7400], [.36, 1910], [1, 800]],
+      pitch: [[0, 1210], [.16, 850], [1, 726]], pan: flat(0), mix: flat(67),
+    },
+    double: {
+      label: "Doppeltipp", noise: "brown", tone: "sine",
+      level: [[0, 0], [.025, 85], [.16, 18], [.36, 0], [.39, 98], [.56, 32], [1, 0]],
+      high: flat(120), low: [[0, 6800], [.28, 900], [.39, 6600], [1, 620]],
+      pitch: [[0, 630], [.09, 424], [.36, 400], [.39, 488], [.5, 283], [1, 259]],
+      pan: [[0, -16], [.29, -16], [.42, 16], [1, 16]], mix: flat(54),
     },
   };
   const clamp = (n, min, max, fallback = min) => Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
@@ -112,7 +145,7 @@
       [2.53, .42, .34, .55], [1.26, .6, .43, .56], [3.77, .35, .59, .25], [2.01, .63, .67, .64]],
   };
 
-  function synthesize(ctx, patch, clock, duration, master = 1, reverse = false) {
+  function synthesize(ctx, patch, clock, duration, master = 1, reverse = false, onEnd) {
     const sources = [];
     function gain(target) {
       const node = ctx.createGain();
@@ -182,7 +215,10 @@
     for (const source of sources) {
       source.onended = () => {
         source.disconnect();
-        if (!--remaining) output.disconnect();
+        if (!--remaining) {
+          output.disconnect();
+          onEnd?.();
+        }
       };
       source.start(start);
       source.stop(end);
@@ -196,9 +232,11 @@
     };
   }
 
-  // One stereo clip per document. Render off the playback thread while the
-  // position is being prepared. Never wait for rendering on a board click.
-  let clip, context, current;
+  // Keep the prepared flip separate. Frequent short events share a bounded
+  // cache so even a fully customized countdown cannot evict the flip.
+  const clips = new Map(), voices = new Map();
+  const flip = "flip";
+  let context;
   const rate = 48000;
   const clipKey = (patch, length, reverse) => JSON.stringify([patch, Math.round(length * 1000), !!reverse]);
 
@@ -212,20 +250,26 @@
     return Math.max(0, i * 1000 / buffer.sampleRate - 1);
   }
 
-  async function renderClip(patch, length, reverse, key) {
+  async function renderClip(patch, length, reverse, clip) {
     const offline = new OfflineAudioContext(2, Math.ceil(rate * length / 1000), rate);
     synthesize(offline, patch, 0, length / 1000, 1, reverse);
     const buffer = await offline.startRendering();
-    if (clip?.key === key) clip = { key, buffer, lead: quietLead(buffer) };
+    clip.lead = quietLead(buffer);
+    clip.buffer = buffer;
   }
 
-  function cacheClip(patch, length, reverse) {
+  function cacheClip(patch, length, reverse, channel) {
     if (!globalThis.OfflineAudioContext) return;
     const key = clipKey(patch, length, reverse);
-    if (clip?.key === key) return;
-    clip = { key };
-    renderClip(patch, length, reverse, key).catch(() => {
-      if (clip?.key === key) clip = null;
+    if (clips.get(channel)?.key === key) return;
+    const clip = { key };
+    clips.delete(channel);
+    if (channel !== flip && clips.size - Number(clips.has(flip)) >= 8) {
+      clips.delete([...clips.keys()].find(id => id !== flip));
+    }
+    clips.set(channel, clip);
+    renderClip(patch, length, reverse, clip).catch(() => {
+      if (clips.get(channel) === clip) clips.delete(channel);
     });
   }
 
@@ -266,12 +310,12 @@
       offset: Math.max(0, first - start) / 1000 };
   }
 
-  function playClip(ctx, buffer, plan, master) {
+  function playClip(ctx, buffer, plan, master, onEnd) {
     const source = ctx.createBufferSource(), gain = ctx.createGain();
     source.buffer = buffer;
     source.connect(gain).connect(ctx.destination);
     gain.gain.setValueAtTime(master, plan.when);
-    source.onended = () => { source.disconnect(); gain.disconnect(); };
+    source.onended = () => { source.disconnect(); gain.disconnect(); onEnd(); };
     source.start(plan.when, plan.offset);
     return () => {
       const now = ctx.currentTime;
@@ -308,11 +352,11 @@
     return context.outputLatency === 0 && !lastOutput.has(context) && !context.getOutputTimestamp().performanceTime;
   }
 
-  function prepare(value, siteSound, duration = 510, reverse = false) {
+  function prepare(value, siteSound, duration = 510, reverse = false, channel = flip) {
     if (value?.enabled === false || value?.volume === 0 || siteSound?.theme === "silent") return;
     measureRefresh();
     const patch = normalize(value);
-    cacheClip(patch, patch.sync ? duration : patch.duration, reverse);
+    cacheClip(patch, patch.sync ? duration : patch.duration, reverse, channel);
     // At document_start Lichess may still be loading. Its sound hook calls
     // prepare again once we can share its context. Popup passes null.
     if (siteSound === undefined) return;
@@ -325,23 +369,38 @@
     else globalThis.requestIdleCallback?.(() => warm().catch(() => {}), { timeout: 150 });
   }
 
-  function cancel() {
-    current?.stop?.();
-    current = null;
+  function cancel(channel = flip) {
+    const voice = voices.get(channel);
+    if (!voice) return;
+    voice.finish();
+    voice.stop?.();
   }
 
-  function play(value, startMs, durationMs, reverse, siteSound) {
-    cancel();
+  function cancelAll() {
+    for (const channel of voices.keys()) cancel(channel);
+  }
+
+  function play(value, startMs, durationMs, reverse, siteSound, { channel = flip, volume = 1, background = false } = {}) {
+    cancel(channel);
     const patch = normalize(value);
-    const master = clamp(siteSound?.getVolume?.() ?? 1, 0, 1);
+    const master = clamp(siteSound?.getVolume?.() ?? 1, 0, 1) * clamp(volume, 0, 1);
     if (!patch.enabled || !patch.volume || !master || siteSound?.theme === "silent") return;
     const length = patch.sync ? durationMs : patch.duration;
     const key = clipKey(patch, length, reverse);
-    const voice = current = {};
-    const stop = () => { if (current === voice) cancel(); };
+    const voice = {};
+    voices.set(channel, voice);
+    const active = () => voices.get(channel) === voice;
+    const stop = () => { if (active()) cancel(channel); };
+    stop.finished = new Promise(resolve => {
+      voice.finish = () => {
+        if (active()) voices.delete(channel);
+        resolve();
+      };
+    });
     function schedule(ctx, synchronous) {
-      if (current !== voice || !ctx || document.hidden) return;
+      if (!active() || !ctx || (document.hidden && !background)) return voice.finish();
       context = ctx;
+      const clip = clips.get(channel);
       const cached = clip?.buffer && clip.key === key ? clip : null;
       const target = stop.startTime ?? startMs;
       function planStart() {
@@ -351,37 +410,39 @@
       }
       if (ctx.state === "suspended") {
         if (synchronous) planStart();
-        ctx.resume().then(() => { if (ctx.state === "running") schedule(ctx, false); }).catch(() => {});
+        ctx.resume().then(() => ctx.state === "running" ? schedule(ctx, false) : voice.finish()).catch(voice.finish);
         return;
       }
-      if (ctx.state !== "running") return;
+      if (ctx.state !== "running") return voice.finish();
       const plan = cached || !synchronous ? planStart() : null;
-      if (!synchronous) {
+      if (!synchronous && channel === flip) {
         // A late unlock cannot move an already visible board. Seek into a
         // prepared clip, or stay silent if the transition has already passed.
         const late = Math.max(0, plan.start - target);
-        if (late >= Math.min(150, length)) return;
+        if (late >= Math.min(150, length)) return voice.finish();
         plan.offset += late / 1000;
-        if (plan.offset >= length / 1000) return;
+        if (plan.offset >= length / 1000) return voice.finish();
+      } else if (!synchronous && performance.now() - target > 150) {
+        return voice.finish();
       }
-      if (cached) voice.stop = playClip(ctx, cached.buffer, plan, master);
+      if (cached) voice.stop = playClip(ctx, cached.buffer, plan, master, voice.finish);
       else {
-        voice.stop = synthesize(ctx, patch, () => planStart().when, length / 1000, master, reverse);
+        voice.stop = synthesize(ctx, patch, () => planStart().when, length / 1000, master, reverse, voice.finish);
         globalThis.requestIdleCallback?.(() => {
-          if (current === voice) cacheClip(patch, length, reverse);
+          if (active()) cacheClip(patch, length, reverse, channel);
         });
       }
     }
     try {
       const ctx = getContext(siteSound);
-      if (ctx?.then) ctx.then(resolved => schedule(resolved, false)).catch(() => {});
+      if (ctx?.then) ctx.then(resolved => schedule(resolved, false)).catch(voice.finish);
       else schedule(ctx, true);
-    } catch { return; } // A failed device must never block the board.
+    } catch { return voice.finish(); } // A failed device must never block the board.
     return stop;
   }
 
-  globalThis.LichessFlipSound = { lanes, presets, normalize, sample, toUnit, fromUnit, synthesize, prepare, play, cancel, warming, outputPlan, quietLead };
+  globalThis.LichessFlipSound = { lanes, presets, normalize, sample, toUnit, fromUnit, synthesize, prepare, play, cancel, cancelAll, warming, outputPlan, quietLead };
   for (const type of ["pointerdown", "keydown"]) globalThis.addEventListener?.(type, unlock, true);
-  globalThis.addEventListener?.("pagehide", cancel);
-  globalThis.document?.addEventListener("visibilitychange", () => { if (document.hidden) cancel(); });
+  globalThis.addEventListener?.("pagehide", cancelAll);
+  globalThis.document?.addEventListener("visibilitychange", () => { if (document.hidden) cancelAll(); });
 })();

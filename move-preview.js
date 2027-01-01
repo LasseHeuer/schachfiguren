@@ -1235,6 +1235,9 @@
     session.pieceIdStates.push(nextPieceIds);
     session.index++;
     render(session);
+    const capture = state.board[to.row][to.col] || (!analysisMode &&
+      state.board[from.row][from.col][1] === "P" && from.col !== to.col);
+    globalThis.LichessSoundCatalog?.emit(capture ? "previewcapture" : "previewmove");
     return true;
   }
 
@@ -1339,6 +1342,7 @@
       session.snapshotList.append(line.tile);
       layoutSnapshotTree(session.snapshotBase);
       syncSnapshotPanel(session);
+      globalThis.LichessSoundCatalog?.emit("snapshotsave");
       return;
     }
 
@@ -1360,6 +1364,7 @@
       session.index = index;
     }
     render(session);
+    globalThis.LichessSoundCatalog?.emit("snapshotload");
   }
 
   function alignSnapshotPanel(session, rect) {
@@ -1555,6 +1560,7 @@
 
   function toggleLock(board) {
     locked = !locked;
+    globalThis.LichessSoundCatalog?.emit(locked ? "previewon" : "previewoff");
     sessionStorage.setItem(lockKey, locked ? "1" : "0");
     if (locked && active?.rewinding) {
       cancelAnimationFrame(active.rewindFrame);

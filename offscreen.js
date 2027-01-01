@@ -70,6 +70,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
   if (message?.type !== "lfs-offscreen-play") return;
+  if (message.patch) {
+    // The pairing notification must outlive the page that initiated it.
+    const patch = LichessFlipSound.normalize(message.patch);
+    const stop = LichessFlipSound.play(patch, performance.now(), patch.duration, false, null,
+      { channel: "genericnotify", volume: message.volume, background: true });
+    sendResponse({ ok: !!stop });
+    return;
+  }
   void playSound(message.url, message.volume).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
   return true;
 });

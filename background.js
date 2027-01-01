@@ -96,9 +96,9 @@ async function preloadSound(url) {
   }
 }
 
-async function playSound(url, volume) {
+async function playSound(url, volume, patch) {
   await ensureOffscreenDocument();
-  return chrome.runtime.sendMessage({ type: "lfs-offscreen-play", url, volume });
+  return chrome.runtime.sendMessage({ type: "lfs-offscreen-play", url, volume, patch });
 }
 
 chrome.tabs.onRemoved.addListener(tabId => {
@@ -141,7 +141,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
   if (message?.type !== "lfs-audio-play") return;
-  void playSound(message.url, message.volume).then(sendResponse, error => {
+  void playSound(message.url, message.volume, message.patch).then(sendResponse, error => {
     console.warn("Lichess-Sound konnte nicht fortgesetzt werden", error);
     sendResponse({ ok: false });
   });

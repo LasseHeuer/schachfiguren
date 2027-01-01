@@ -138,14 +138,16 @@
   window.addEventListener("message", event => {
     if (event.source !== window || event.origin !== location.origin) return;
     const message = event.data;
-    if (!message || !["lfs-audio-play", "lfs-audio-preload"].includes(message.channel) || !isAllowedSoundUrl(message.url)) return;
+    if (!message || !["lfs-audio-play", "lfs-audio-preload"].includes(message.channel)) return;
+    const patch = message.channel === "lfs-audio-play" && message.url === null ? notificationPatch : undefined;
+    if (!patch && !isAllowedSoundUrl(message.url)) return;
     if (document.documentElement?.hasAttribute("data-lfs-disabled")) return;
     if (message.channel === "lfs-audio-preload") {
       chrome.runtime.sendMessage({ type: "lfs-audio-preload", url: message.url }, () => void chrome.runtime.lastError);
       return;
     }
     if (typeof message.id !== "string" || !Number.isFinite(message.volume)) return;
-    chrome.runtime.sendMessage({ type: "lfs-audio-play", id: message.id, url: message.url, volume: message.volume }, response => {
+    chrome.runtime.sendMessage({ type: "lfs-audio-play", id: message.id, url: message.url, volume: message.volume, patch }, response => {
       window.postMessage({
         channel: "lfs-audio-result",
         id: message.id,
@@ -2317,7 +2319,6 @@
       root.removeAttribute("data-lfs-zen-mode");
       root.removeAttribute("data-lfs-zen-restore-pending");
       restorePlaylistZenMode = false;
-      syncSoundSettings();
       globalThis.LichessLastMoveLine?.update(settings);
       globalThis.LichessBoardCursor?.update(settings);
       globalThis.LichessThreatCoding?.update({ ...settings, threatColoringEnabled: false, selectedPieceWedgeEnabled: false, threatenedPieceOutlineEnabled: false, pinnedPieceOutlineEnabled: false, kingMovementFieldsEnabled: false, defenseCirclesEnabled: false, highlightCascadesEnabled: false, threatCenterOutlineEnabled: false });
@@ -2657,9 +2658,14 @@
   window.visualViewport?.addEventListener("scroll", scheduleBoardAnchoredElements);
 
   const syncedCustomSoundFiles = new Set();
+  let soundRevision = 0, notificationPatch;
   function syncSoundSettings() {
+    const revision = ++soundRevision;
     chrome.storage.local.get("soundSettings", stored => {
-      const soundSettings = stored.soundSettings && typeof stored.soundSettings === "object" ? stored.soundSettings : {};
+      if (revision !== soundRevision) return;
+      const soundSettings = globalThis.LichessSoundCatalog.configure(stored.soundSettings, settings);
+      const notification = soundSettings.genericnotify;
+      notificationPatch = notification?.source === "synth" ? notification.patch : undefined;
       const customNames = new Set(Object.values(soundSettings)
         .map(setting => setting?.source)
         .filter(source => typeof source === "string" && source.startsWith("custom:"))
@@ -2683,6 +2689,7 @@
         return;
       }
       chrome.storage.local.get(fileKeys, files => {
+        if (revision !== soundRevision) return;
         for (const name of pendingNames) {
           if (files[`lfsCustomSound:${name}`] || globalThis.LichessSoundCatalog.customFiles.includes(name)) syncedCustomSoundFiles.add(name);
         }
@@ -2703,7 +2710,8 @@
     if (area !== "local") return;
     if (changes.lfsZenByMode) zenModePreferences = changes.lfsZenByMode.newValue ?? {};
     const changedKeys = Object.keys(changes);
-    if (changedKeys.some(key => key === "soundSettings" || key === "lfsCustomSoundFiles" || key.startsWith("lfsCustomSound:"))) {
+    if (changedKeys.some(key => ["soundSettings", "enabled", "moveAnimationDuration", "defenseHighlightDurationMs",
+        "lfsCustomSoundFiles"].includes(key) || key.startsWith("lfsCustomSound:"))) {
       for (const key of changedKeys.filter(key => key.startsWith("lfsCustomSound:"))) {
         syncedCustomSoundFiles.delete(key.slice("lfsCustomSound:".length));
       }

@@ -155,6 +155,35 @@ test("prepared playback only queues one stereo clip, reuses it and honours a lat
   assert.equal(ctx.sources.length, 2);
 });
 
+test("overlapping event channels preserve the flip, restart only themselves and release on end", async () => {
+  const ctx = audioContext();
+  const isolated = { document: { hidden: false, addEventListener() {} }, performance: { now: () => 10 } };
+  vm.runInNewContext(readFileSync(new URL("./flip-sound.js", import.meta.url), "utf8"), isolated);
+  const fx = isolated.LichessFlipSound;
+  const sound = { ctxPromise: Promise.resolve(ctx), getVolume: () => .5 };
+  const play = channel => fx.play({ preset: "wood" }, 10, 300, false, sound, { channel, volume: .5 });
+  const flip = play(undefined), check = play("check"), hover = play("hover");
+  await Promise.resolve();
+  const [a, b, c] = [ctx.sources[0], ctx.sources[2], ctx.sources[4]];
+  const end = a.endTime;
+  const next = play("hover");
+  await hover.finished;
+  assert.equal(c.endTime, 10.004);
+  assert.equal(a.endTime, end);
+  assert.equal(b.endTime, end);
+  const d = ctx.sources[6];
+  for (const source of ctx.sources.slice(2, 6)) source.onended();
+  await check.finished;
+  fx.cancel();
+  await flip.finished;
+  assert.equal(a.endTime, 10.004);
+  assert.equal(d.endTime, end, "the previous hover ending cannot cancel a new hover");
+  fx.cancelAll();
+  await next.finished;
+  assert.equal(d.endTime, 10.004);
+  assert.equal(b.endTime, end, "completed voices no longer receive cancellation");
+});
+
 test("audio unlock cannot replay a cancelled turn, and manual duration overrides sync", async t => {
   const ctx = audioContext();
   globalThis.document = { hidden: false };

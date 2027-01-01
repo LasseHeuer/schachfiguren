@@ -1,14 +1,14 @@
-export function createFlipSoundEditor(panel, save) {
+export function createSoundEditor(panel, save, prefix = "") {
   const synth = globalThis.LichessFlipSound;
   const { lanes, presets, normalize, sample, toUnit, fromUnit } = synth;
-  const get = name => panel.querySelector("#synth-" + name);
+  const get = name => panel.querySelector("#" + prefix + "synth-" + name);
   const graph = panel.querySelector(".synth-graph");
   const miniatures = new Map();
   const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
-  let patch, variants, boardDuration, cursor, drag;
+  let patch, variants, linkedDuration, cursor, drag;
   let key = "level", selected = 0;
   const points = () => patch.points[key];
-  const duration = () => patch.sync ? boardDuration : patch.duration;
+  const duration = () => patch.sync ? linkedDuration : patch.duration;
   const svg = tag => document.createElementNS(graph.namespaceURI, tag);
   const x = t => 8 + 304 * t;
   const y = v => 92 - 84 * toUnit(lanes[key], v);
@@ -204,10 +204,13 @@ export function createFlipSoundEditor(panel, save) {
   };
 
   return {
-    show(settings) {
-      const value = settings.boardFlipSound;
-      boardDuration = settings.boardFlipDurationMs;
+    show(value, durationMs, syncLabel = "Mit Drehung") {
+      linkedDuration = durationMs;
       patch = normalize(value);
+      if (!durationMs) patch.sync = false;
+      const link = get("sync").parentElement;
+      link.hidden = !durationMs;
+      link.lastChild.textContent = syncLabel;
       variants = {};
       for (const name of Object.keys(presets)) {
         const saved = value?.variants?.[name];
@@ -218,7 +221,7 @@ export function createFlipSoundEditor(panel, save) {
     },
     play(start) {
       cursor?.cancel();
-      if (patch.enabled && !panel.hidden) {
+      if (!panel.hidden && patch?.enabled) {
         cursor = graph.querySelector(".synth-head").animate(
           { transform: ["translateX(0)", "translateX(304px)"], opacity: [1, 1] }, duration());
         cursor.startTime = start ?? document.timeline.currentTime;

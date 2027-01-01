@@ -14,13 +14,25 @@ Beim Aufgeben bestätigt ein zweiter Klick auf die Flagge innerhalb von drei Sek
 
 Mit **←** und **→** gehst du in der aktuellen Partie jeweils einen Halbzug zurück oder vor. Die Brettausrichtung bleibt dabei erhalten. In einer aktiven Vorschau bewegen sich die Pfeiltasten nur durch die Vorschauzüge.
 
+## Eigene Klänge für Ereignisse
+
+Öffne **Sounds**, wähle oben ein Ereignis und klicke auf **Klang**. Bei **Hover · Figurenglanz** hörst du zuerst einen leisen Schimmer. **Abspielen** spielt die aktuelle Einstellung direkt im Popup vor. Über die Pfeile neben dem Ereignis wechselst du zum nächsten oder vorherigen Klang. Ein ♪ markiert aktive Synthesizerklänge.
+
+- **Klang** schaltet beim zweiten Klick zur vorherigen Quelle zurück. Deine Kurven bleiben gespeichert. Die Quellenauswahl links bietet auch **Aus**, eigene Dateien und für die üblichen Lichess-Ereignisse die verfügbaren Soundpacks.
+- **Klang übernehmen** kopiert den Drehton oder einen schon bearbeiteten Ereignisklang. Die Kopie hat zunächst eine feste Dauer und lässt sich unabhängig bearbeiten.
+- **Mit Glanz** übernimmt die Dauer der Aufhellung. Beim Hover gilt dieselbe Wartezeit wie beim Glanz. Der Klang erklingt einmal pro Figur, auch wenn sie allein steht oder die Animationen ausgeschaltet sind. **Zugzeit** übernimmt die eingestellte Grunddauer der Zuganimation mit mindestens 80 ms.
+- **Zug · Figur absetzen** und **Schlag** sind getrennt belegbar. Rochade, Umwandlung und Einsetzen aus der Reserve verwenden zunächst den passenden Zug- oder Schlagklang. Eigene Belegungen für diese Sonderzüge greifen, wenn die Zugnotation vorliegt. Schach und Matt können zusätzlich erklingen.
+- Für die Rechtsklick-Vorschau kannst du eigene Klänge zum Ein- und Ausschalten, Setzen, Schlagen und Speichern oder Laden von Snapshots wählen. Diese Ereignisse und die neuen Figurenklänge sind anfangs still.
+
+Auf dem Brett gelten die Lichess-Lautstärke und die Stummschaltung für die erzeugten Klänge. Falls der Browser die Audioausgabe beim ersten Hover sperrt, klicke einmal auf die Seite. Die Erweiterung bleibt bei laufenden eigenen Onlinepartien wie bisher auf die Brettgestaltung beschränkt.
+
 ## Drehton für Rätsel und Self Play
 
 Im Popup unter **Brettdrehung → Klang** oder **Sounds → Drehton bearbeiten** öffnest du den Synthesizer. **Abspielen** zeigt das Brett mit Ton. **Mit Drehung** übernimmt die Dauer einschließlich Nachwippen. Nach einem Partieende setzt der Ton erst beim Eindrehen ein. Ohne Kopplung kannst du 80 bis 3000 ms einstellen.
 
 Vorschau und Spiel verwenden dieselben Klangkurven und dasselbe Rauschmuster. Der Drehton wird vorab berechnet. Sobald beide Brettseiten bereit sind, stimmt die Erweiterung den Start auf die Audioausgabe und den gemessenen Bildtakt ab. Deine gespeicherten Punkte bleiben dabei unverändert.
 
-**Luftzug**, **Glitzer** und **Glocke** behalten jeweils ihre eigenen Kurven und Klangquellen. **Vorlage** setzt den gewählten Klang zurück. **Tonanteil** mischt Rauschen (0 %) und Ton (100 %). Für einen breiten Luftzug ziehst du zum Beispiel den Hochpass in der Mitte nach unten und an beiden Enden nach oben.
+Alle acht Vorlagen behalten ihre eigenen Kurven und Klangquellen. Neben **Luftzug**, **Glitzer** und **Glocke** stehen **Schimmer**, **Holz**, **Schlag**, **Klick** und **Doppeltipp** zur Wahl. **Vorlage** setzt den gewählten Klang zurück. **Tonanteil** mischt Rauschen (0 %) und Ton (100 %). Für einen breiten Luftzug ziehst du zum Beispiel den Hochpass in der Mitte nach unten und an beiden Enden nach oben.
 
 Wähle eine Spur und klicke in die Kurve, um Punkte einzufügen. Verschiebe sie mit der Maus oder den Pfeiltasten. **Bild auf/ab** wählt den nächsten oder vorherigen Punkt. Die Zahlenfelder ändern Zeitpunkt und Wert direkt. **Weich/Linear** schaltet die Interpolation der Spur um. Rechtsklick oder **Entf** entfernt einen inneren Punkt.
 
@@ -49,6 +61,8 @@ Die Minibretter übernehmen Feldfarben und Ecken des Hauptbretts. Fährst du mit
 Der Build kopiert die unveränderte WASM-Ausgabe von `fairy-stockfish-nnue.wasm@1.1.12` samt GPL-3.0-Lizenz und Autorenliste nach `dist/fairy-stockfish/`. [Fairy-Stockfish-WASM-Quellcode und Buildanleitung](https://github.com/fairy-stockfish/fairy-stockfish.wasm/tree/1.1.12)
 
 Gezielte Tests laufen mit `node --test deployment-chess.test.mjs self-play.test.mjs`.
+
+Die Klangtests laufen mit `node --test event-sounds.test.mjs flip-sound.test.mjs`. Für den optionalen Browsertest lädt `node scripts/check-event-sounds.cjs` die Erweiterung in einem temporären Chromium-Profil. Der Test verwendet ein lokales Testbrett, prüft die Speicherung im Popup und rendert alle acht Vorlagen mit Web Audio. `CHROME_PATH` und `PLAYWRIGHT_CORE` funktionieren wie beim folgenden Leistungstest.
 
 ## Laufzeit der Zugvorschau prüfen
 

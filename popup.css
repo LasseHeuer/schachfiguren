@@ -259,13 +259,33 @@ input[type="range"]::-moz-range-thumb { width: 10px; height: 10px; border: 0; bo
 .synth-row input[type=number] { width: 53px; padding-right: 1px; }
 .synth-row input[type=range] { height: 15px; min-width: 0; }
 .synth-row input:disabled { opacity: .58; }
-#synth-volume { width: 74px; }
-#synth-duration { flex: 1; }
+#synth-volume, #event-synth-volume { width: 74px; }
+#synth-duration, #event-synth-duration { flex: 1; }
 .synth-row output { min-width: 31px; text-align: right; }
-#synth-ms { min-width: 40px; }
+#synth-ms, #event-synth-ms { min-width: 40px; }
 .flip-synth button, #open-flip-synth { cursor: pointer; }
 .flip-synth button:hover, #open-flip-synth:hover { filter: brightness(1.2); }
-#open-flip-synth { width: 100%; margin-bottom: 5px; }
+#panel-sounds [hidden] { display: none; }
+#panel-sounds .synth-row button { cursor: pointer; border-radius: 4px; }
+#panel-sounds .synth-row button:hover { filter: brightness(1.15); }
+#panel-sounds .synth-row select { min-width: 0; }
+#panel-sounds .sound-navigation select { height: 28px; font-size: 11px; font-weight: 600; }
+.sound-navigation button { width: 26px; flex-shrink: 0; }
+.sound-navigation .lfs-icon, .sound-actions .lfs-icon { color: inherit; }
+#panel-sounds .sound-setting { padding: 6px; gap: 5px; }
+#panel-sounds .sound-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px; }
+#panel-sounds .sound-select-trigger { text-align: left; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; background: #232a23; }
+#panel-sounds .sound-actions button { min-height: 25px; }
+#panel-sounds .sound-actions button[aria-pressed=true] { background: #bad8ab; color: #192b1c; }
+.sound-actions .lfs-icon { margin-right: 3px; }
+.sound-actions button:disabled { opacity: .48; }
+#sound-editor:empty { display: none; }
+#sound-editor .flip-synth { padding-top: 0; }
+.sound-utilities { margin-top: 3px; }
+#sound-copy { max-width: 54%; }
+#open-flip-synth { flex: 1; }
+.sound-help { margin: 0; font-size: 10px; line-height: 1.45; color: #bfcbb9; }
+#panel-sounds .sound-volume { font-size: 10px; }
 .synth-lanes { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; }
 .synth-lanes button { padding: 4px 0; border: none; background: #31372f; font: 9px "Segoe UI", sans-serif; color: #ced7ca; }
 .synth-lanes button[aria-pressed=true] { color: #172519; background: #b9d5a9; font-weight: 600; }

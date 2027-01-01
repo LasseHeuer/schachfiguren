@@ -573,14 +573,23 @@
       </section>
 
       <section class="panel sound-panel" id="panel-sounds" role="tabpanel" aria-labelledby="tab-sounds" data-panel="sounds" hidden>
-        <button type="button" id="open-flip-synth">Drehton bearbeiten</button>
+        <div class="sound-navigation synth-row">
+          <button type="button" id="sound-prev" title="Vorheriges Ereignis" aria-label="Vorheriges Ereignis"></button>
+          <select id="sound-event" aria-label="Ereignis" disabled></select>
+          <button type="button" id="sound-next" title="Nächstes Ereignis" aria-label="Nächstes Ereignis"></button>
+        </div>
+        <div id="sound-settings" class="sound-settings"></div>
+        <div id="sound-editor"></div>
+        <div class="sound-utilities synth-row">
+          <button type="button" id="open-flip-synth">Drehton bearbeiten</button>
+          <select id="sound-copy" aria-label="Klang von einem anderen Ereignis kopieren" title="Als eigenständige Kopie übernehmen"></select>
+        </div>
         <div class="sound-import">
-          <span><strong>Eigene Sounds</strong><small>Sounds aus „sounds“ sind enthalten. Weitere Dateien laden:</small></span>
-          <button id="sound-folder-button" type="button">Ordner waehlen</button>
+          <span><strong>Eigene Sounds</strong><small>Weitere Audiodateien vom Computer laden</small></span>
+          <button id="sound-folder-button" type="button">Ordner wählen</button>
           <input id="sound-folder-input" type="file" accept="audio/*,.wav,.mp3,.ogg,.opus" webkitdirectory multiple hidden>
         </div>
-        <p id="sound-folder-status" class="sound-note" role="status">12 eigene Sounds direkt verfuegbar.</p>
-        <div id="sound-settings" class="sound-settings" aria-live="polite"></div>
+        <p id="sound-folder-status" class="sound-note" role="status">12 eigene Sounds direkt verfügbar.</p>
       </section>
 
       <section class="color-picker" id="color-picker" aria-labelledby="color-picker-title" hidden>

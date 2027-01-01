@@ -86,16 +86,16 @@
     flipSoundEditor?.stop();
     if (!flipPanel || flipPanel.hidden) return;
     if (!flipPreview) {
-      const [{ createFlipPreview }, { createFlipSoundEditor }] = await Promise.all([
+      const [{ createFlipPreview }, { createSoundEditor }] = await Promise.all([
         import("./board-flip-preview.mjs"), import("./flip-sound-editor.mjs"),
       ]);
       flipPreview ??= createFlipPreview(flipPanel);
-      flipSoundEditor ??= createFlipSoundEditor(soundPanel, saveFlipSound);
+      flipSoundEditor ??= createSoundEditor(soundPanel, saveFlipSound);
     }
     if (!flipPanel.hidden) {
       globalThis.LichessFlipSound.prepare(currentSettings.boardFlipSound, null,
         currentSettings.boardFlipDurationMs, currentSettings.boardFlipReverse);
-      flipSoundEditor.show(currentSettings);
+      flipSoundEditor.show(currentSettings.boardFlipSound, currentSettings.boardFlipDurationMs);
       flipPreview.show(currentSettings);
     }
   }
@@ -104,7 +104,7 @@
     button.addEventListener("click", () => {
       for (const tab of flipPanel.querySelectorAll("[data-flip-tab]")) tab.setAttribute("aria-pressed", String(tab === button));
       for (const group of flipPanel.querySelectorAll("[data-flip-group]")) group.hidden = group.dataset.flipGroup !== button.dataset.flipTab;
-      if (button === soundTab) flipSoundEditor?.show(currentSettings);
+      if (button === soundTab) flipSoundEditor?.show(currentSettings.boardFlipSound, currentSettings.boardFlipDurationMs);
     });
   });
   function saveFlipCurve(curve) {
@@ -155,6 +155,8 @@
 
   function setTab(name, focus = false) {
     saveUiState({ tab: name });
+    if (name === "sounds") showEventEditor();
+    else stopSoundPreview();
     for (const tab of tabs) {
       const active = tab.dataset.tab === name;
       tab.classList.toggle("active", active);
@@ -419,17 +421,17 @@
   }
 
   async function previewSound(event, source, volume) {
-    if (source !== "website" && !source.startsWith("custom:")) {
+    if (source === "synth") return previewSynth(event);
+    stopSoundPreview();
+    const revision = previewRevision;
+    if (source === "off" || source === "inherit") return;
+    if (!source.startsWith("custom:")) {
       if (await previewWebsiteSound(event, source, volume)) return;
-      soundFolderStatus.textContent = "Soundpack-Vorschau ist nur auf einer geoeffneten Lichess-Seite moeglich.";
-      return;
-    }
-    if (source === "website") {
-      if (await previewWebsiteSound(event, source, volume)) return;
-      soundFolderStatus.textContent = "Website-Soundvorschau ist nur auf einer geoeffneten Lichess-Seite moeglich.";
+      if (revision === previewRevision) soundFolderStatus.textContent = "Für diese Vorschau muss Lichess geöffnet sein.";
       return;
     }
     const url = await readCustomSound(source.slice("custom:".length));
+    if (revision !== previewRevision) return;
     if (!url) {
       soundFolderStatus.textContent = "Ordner „sounds“ waehlen, um diese Datei zu laden und vorzuspielen.";
       return;
@@ -442,133 +444,262 @@
     });
   }
 
+  const soundEvent = document.getElementById("sound-event");
+  const soundCopy = document.getElementById("sound-copy");
+  const eventPanel = soundPanel.cloneNode(true);
+  eventPanel.removeAttribute("data-flip-group");
+  for (const control of eventPanel.querySelectorAll("[id]")) control.id = "event-" + control.id;
+  const eventToggle = eventPanel.querySelector("#event-synth-enabled");
+  eventToggle.parentElement.lastChild.textContent = "Aktiv";
+  eventPanel.querySelector("#event-synth-volume").parentElement.title = "Lautstärke des Klangs";
+  document.getElementById("sound-editor").append(eventPanel);
+  const eventOptions = new Map();
+  const initialSoundEvent = loadUiState().soundEvent;
+  let selectedEvent = soundCatalog.events.find(item => item.key === initialSoundEvent) ?? soundCatalog.events[0];
+  let eventEditor, playButton, previewRevision = 0;
+  let group;
+  for (const item of soundCatalog.events) {
+    if (group?.label !== item.group) {
+      group = document.createElement("optgroup");
+      group.label = item.group;
+      soundEvent.append(group);
+    }
+    const option = new Option(item.label, item.key);
+    eventOptions.set(item.key, option);
+    group.append(option);
+  }
+  soundEvent.value = selectedEvent.key;
+  soundEvent.onchange = () => {
+    selectedEvent = soundCatalog.events[soundEvent.selectedIndex];
+    saveUiState({ soundEvent: selectedEvent.key });
+    renderSoundSettings();
+  };
+  for (const [id, delta] of [["prev", -1], ["next", 1]]) {
+    const button = document.getElementById("sound-" + id);
+    button.append(LichessIcons.create(delta < 0 ? "previous" : "next", 12));
+    button.onclick = () => {
+      if (soundEvent.disabled) return;
+      soundEvent.selectedIndex = (soundEvent.selectedIndex + delta + soundEvent.length) % soundEvent.length;
+      soundEvent.onchange();
+    };
+  }
+  const eventDuration = event => soundCatalog.durationFor(event, currentSettings);
+  const eventPatch = event => currentSoundSettings[event.key]?.patch ?? event.patch;
+
+  function stopSoundPreview() {
+    previewRevision++;
+    previewAudio?.pause();
+    globalThis.LichessFlipSound.cancel("preview");
+    eventEditor?.stop();
+  }
+
+  function previewSynth(event) {
+    stopSoundPreview();
+    const patch = eventPatch(event);
+    const stop = globalThis.LichessFlipSound.play(patch, performance.now(),
+      eventDuration(event) ?? patch.duration, false, null, { channel: "preview" });
+    if (stop && event === selectedEvent) eventEditor?.play(stop.startTime);
+  }
+
+  function updateSoundLabel(event) {
+    const setting = currentSoundSettings[event.key];
+    const active = setting?.source === "synth" && setting.patch?.enabled !== false && setting.patch?.volume !== 0;
+    eventOptions.get(event.key).textContent = event.label + (active ? "  ♪" : "");
+  }
+
+  function saveSound(change) {
+    const key = selectedEvent.key;
+    currentSoundSettings[key] = { ...currentSoundSettings[key], ...change };
+    currentSettings[soundSettingsKey] = currentSoundSettings;
+    updateSoundLabel(selectedEvent);
+    chrome.storage.local.set({ [soundSettingsKey]: currentSoundSettings }, () => {
+      saveStatus.textContent = chrome.runtime.lastError ? "Speichern fehlgeschlagen" : "Klang gespeichert";
+    });
+  }
+
+  function saveEventPatch(patch, preview) {
+    saveSound({ source: "synth", patch: structuredClone(patch) });
+    playButton.disabled = !patch.enabled || !patch.volume;
+    if (playButton.disabled) stopSoundPreview();
+    else if (preview) previewSynth(selectedEvent);
+  }
+
+  function showEventEditor() {
+    if (eventPanel.hidden || !eventEditor) return;
+    const glow = selectedEvent.sync === "glow";
+    eventPanel.querySelector("#event-synth-sync").parentElement.title = glow
+      ? "Dauer des Glanzes auf der Figur" : "Eingestellte Grunddauer der Zuganimation, mindestens 80 ms";
+    eventEditor.show(eventPatch(selectedEvent), eventDuration(selectedEvent), glow ? "Mit Glanz" : "Zugzeit");
+  }
+  import("./flip-sound-editor.mjs").then(({ createSoundEditor }) => {
+    eventEditor = createSoundEditor(eventPanel, saveEventPatch, "event-");
+    showEventEditor();
+  });
+
+  function useSynth(patch) {
+    const value = structuredClone(patch);
+    if (!selectedEvent.sync) value.sync = false;
+    const previous = currentSoundSettings[selectedEvent.key];
+    const previousSource = previous?.source === "synth" ? previous.previousSource : previous?.source;
+    saveSound({ source: "synth", patch: value, previousSource });
+    renderSoundSettings();
+    previewSynth(selectedEvent);
+  }
+  soundCopy.onchange = () => {
+    const key = soundCopy.value;
+    if (!key) return;
+    const patch = key === "flip"
+      ? { ...globalThis.LichessFlipSound.normalize(currentSettings.boardFlipSound), variants: currentSettings.boardFlipSound.variants }
+      : currentSoundSettings[key].patch;
+    useSynth({ ...patch, enabled: true, sync: false, duration: patch.sync
+      ? (key === "flip" ? currentSettings.boardFlipDurationMs : eventDuration(soundCatalog.events.find(e => e.key === key)))
+      : patch.duration });
+  };
+
   function renderSoundSettings() {
+    stopSoundPreview();
     openSoundList = undefined;
+    soundEvent.disabled = false;
     soundSettingsElement.replaceChildren();
-    for (const event of soundCatalog.events) {
-      const setting = currentSoundSettings[event.key] ?? { source: "website", volume: 100 };
-      const row = document.createElement("section");
-      row.className = "sound-setting";
-      const heading = document.createElement("h3");
-      heading.textContent = event.label;
-      const trigger = document.createElement("button");
-      trigger.type = "button";
-      trigger.className = "sound-select-trigger";
-      trigger.setAttribute("aria-haspopup", "listbox");
-      trigger.setAttribute("aria-expanded", "false");
-      trigger.setAttribute("aria-label", `Sound fuer ${event.label}`);
-      const options = document.createElement("div");
-      options.className = "sound-option-list";
-      options.id = `sound-options-${event.key}`;
-      options.setAttribute("role", "listbox");
-      options.hidden = true;
-      trigger.setAttribute("aria-controls", options.id);
-      const sourceOptions = [{ source: "website", label: "Lichess (aktuelle Auswahl)" }];
-      const availablePacks = soundCatalog.packs.filter(pack => !event.packs || event.packs.includes(pack.id));
-      for (const pack of availablePacks) sourceOptions.push({ source: `pack:${pack.id}`, label: pack.label });
-      const selectedCustomNames = Object.values(currentSoundSettings)
-        .map(value => value?.source)
-        .filter(source => typeof source === "string" && source.startsWith("custom:"))
-        .map(source => source.slice("custom:".length));
-      const allCustomNames = [...new Set([...soundCatalog.customFiles, ...customSoundNames, ...selectedCustomNames])];
-      for (const name of allCustomNames) sourceOptions.push({ source: `custom:${name}`, label: `Eigener Sound: ${name}` });
-      let selectedSource = sourceOptions.find(option => option.source === setting.source) ?? sourceOptions[0];
-      trigger.textContent = selectedSource.label;
+    soundCopy.replaceChildren(new Option("Klang übernehmen …", ""), new Option("Brettdrehung", "flip"));
+    for (const item of soundCatalog.events) {
+      updateSoundLabel(item);
+      if (item !== selectedEvent && currentSoundSettings[item.key]?.patch) soundCopy.add(new Option(item.label, item.key));
+    }
 
-      function closeOptions() {
-        options.hidden = true;
-        trigger.setAttribute("aria-expanded", "false");
-        if (openSoundList === options) openSoundList = undefined;
+    const event = selectedEvent;
+    const setting = currentSoundSettings[event.key] ?? {};
+    const sourceOptions = [];
+    if (event.kind === "site") sourceOptions.push({ source: "website", label: "Lichess (aktuelle Auswahl)" });
+    if (event.kind === "special") sourceOptions.push({ source: "inherit", label: "Wie Zug / Schlag" });
+    sourceOptions.push({ source: "off", label: "Aus" }, { source: "synth", label: "Klangmodul" });
+    if (event.kind === "site") {
+      for (const pack of soundCatalog.packs) {
+        if (!event.packs || event.packs.includes(pack.id)) sourceOptions.push({ source: "pack:" + pack.id, label: pack.label });
       }
+    }
+    const selectedNames = Object.values(currentSoundSettings).map(value => value?.source)
+      .filter(source => typeof source === "string" && source.startsWith("custom:")).map(source => source.slice(7));
+    for (const name of new Set([...soundCatalog.customFiles, ...customSoundNames, ...selectedNames])) {
+      sourceOptions.push({ source: "custom:" + name, label: "Eigener Sound · " + name });
+    }
+    const selected = sourceOptions.find(option => option.source === setting.source) ?? sourceOptions[0];
+    const editing = selected.source === "synth";
+    const silent = selected.source === "off" || selected.source === "inherit";
+    const row = document.createElement("section");
+    row.className = "sound-setting";
+    const actions = document.createElement("div");
+    actions.className = "sound-actions synth-row";
+    const button = (label, icon) => {
+      const control = document.createElement("button");
+      control.type = "button";
+      if (icon) control.append(LichessIcons.create(icon, 11));
+      control.append(label);
+      return control;
+    };
+    const trigger = button("▾  " + selected.label);
+    trigger.title = selected.label;
+    trigger.className = "sound-select-trigger";
+    trigger.setAttribute("aria-haspopup", "listbox");
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.setAttribute("aria-label", "Quelle für " + event.label + " · " + selected.label);
+    const options = document.createElement("div");
+    options.className = "sound-option-list";
+    options.id = "sound-options-" + event.key;
+    options.setAttribute("role", "listbox");
+    options.hidden = true;
+    trigger.setAttribute("aria-controls", options.id);
+    const edit = button("Klang", "wave");
+    edit.title = editing ? "Zur vorherigen Klangquelle zurückkehren" : "Klangmodul für " + event.label + " verwenden";
+    edit.setAttribute("aria-pressed", String(editing));
+    edit.onclick = () => {
+      if (!editing) useSynth({ ...eventPatch(event), enabled: true });
+      else {
+        saveSound({ source: setting.previousSource ?? sourceOptions[0].source });
+        renderSoundSettings();
+      }
+      soundSettingsElement.querySelector("[aria-pressed]").focus();
+    };
+    playButton = button("Abspielen", "play");
+    playButton.disabled = silent || (editing && (eventPatch(event).enabled === false || !eventPatch(event).volume));
+    playButton.onclick = () => previewSound(event, selected.source, volume.value);
+    actions.append(trigger, edit, playButton);
+    row.append(actions, options);
 
-      trigger.addEventListener("click", () => {
-        if (!options.hidden) {
-          closeOptions();
+    function closeOptions() {
+      options.hidden = true;
+      trigger.setAttribute("aria-expanded", "false");
+      openSoundList = undefined;
+    }
+    trigger.onclick = () => {
+      if (!options.hidden) return closeOptions();
+      options.hidden = false;
+      trigger.setAttribute("aria-expanded", "true");
+      openSoundList = options;
+    };
+    trigger.onkeydown = e => {
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      e.preventDefault();
+      if (options.hidden) trigger.click();
+      options.querySelector('[aria-selected="true"]').focus();
+    };
+    for (const choice of sourceOptions) {
+      const option = button(choice.label);
+      option.className = "sound-option";
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", String(choice === selected));
+      option.onpointerenter = () => previewSound(event, choice.source, volume.value);
+      option.onclick = () => {
+        closeOptions();
+        if (choice.source.startsWith("custom:") && !soundCatalog.customFiles.includes(choice.source.slice(7))
+            && !customSoundNames.includes(choice.source.slice(7))) {
+          pendingCustomSelection = { eventKey: event.key, source: choice.source };
+          soundFolderStatus.textContent = "Wähle den Ordner mit der eigenen Datei.";
+          soundFolderInput.click();
           return;
         }
-        if (openSoundList && openSoundList !== options) {
-          openSoundList.hidden = true;
-          openSoundList.previousElementSibling?.setAttribute("aria-expanded", "false");
+        if (choice.source === "synth") useSynth(eventPatch(event));
+        else {
+          saveSound({ source: choice.source, volume: Number(volume.value) });
+          renderSoundSettings();
         }
-        options.hidden = false;
-        trigger.setAttribute("aria-expanded", "true");
-        openSoundList = options;
-      });
-      trigger.addEventListener("keydown", eventKey => {
-        if (eventKey.key !== "ArrowDown" && eventKey.key !== "ArrowUp") return;
-        eventKey.preventDefault();
-        if (options.hidden) trigger.click();
-        options.querySelector("button")?.focus();
-      });
-      for (const sourceOption of sourceOptions) {
-        const option = document.createElement("button");
-        option.type = "button";
-        option.className = "sound-option";
-        option.setAttribute("role", "option");
-        option.setAttribute("aria-selected", String(sourceOption.source === selectedSource.source));
-        option.textContent = sourceOption.label;
-        option.addEventListener("pointerenter", () => previewSound(event, sourceOption.source, volume.value));
-        option.addEventListener("click", () => {
-          if (sourceOption.source.startsWith("custom:") && !soundCatalog.customFiles.includes(sourceOption.source.slice("custom:".length)) && !customSoundNames.includes(sourceOption.source.slice("custom:".length))) {
-            pendingCustomSelection = { eventKey: event.key, source: sourceOption.source };
-            soundFolderStatus.textContent = "Waehle den Ordner „sounds“, um die eigene Datei zu laden.";
-            closeOptions();
-            soundFolderInput.click();
-            return;
-          }
-          selectedSource = sourceOption;
-          currentSoundSettings[event.key] = { source: sourceOption.source, volume: Number(volume.value) };
-          currentSettings[soundSettingsKey] = currentSoundSettings;
-          for (const sibling of options.querySelectorAll("[role=option]")) {
-            sibling.setAttribute("aria-selected", String(sibling === option));
-          }
-          trigger.textContent = sourceOption.label;
-          saveStatus.textContent = "";
-          chrome.storage.local.set({ [soundSettingsKey]: currentSoundSettings }, () => {
-            saveStatus.textContent = "Soundeinstellungen gespeichert";
-          });
-          closeOptions();
-          trigger.focus();
-        });
-        option.addEventListener("keydown", eventKey => {
-          if (eventKey.key === "Escape") {
-            closeOptions();
-            trigger.focus();
-          }
-        });
-        options.append(option);
-      }
-
-      const volumeLabel = document.createElement("label");
-      volumeLabel.className = "sound-volume";
-      const volumeText = document.createElement("span");
-      volumeText.textContent = "Lautstaerke";
-      const volume = document.createElement("input");
-      volume.type = "range";
-      volume.min = "0";
-      volume.max = "100";
-      volume.step = "1";
-      volume.value = String(Math.max(0, Math.min(100, Number(setting.volume ?? 100))));
-      volume.setAttribute("aria-label", `Lautstaerke fuer ${event.label}`);
-      const output = document.createElement("output");
-      output.value = `${volume.value}%`;
-      volumeLabel.append(volumeText, volume, output);
-      row.append(heading, trigger, options, volumeLabel);
-
-      const saveVolume = () => {
-        currentSoundSettings[event.key] = { source: selectedSource.source, volume: Number(volume.value) };
-        currentSettings[soundSettingsKey] = currentSoundSettings;
-        chrome.storage.local.set({ [soundSettingsKey]: currentSoundSettings }, () => {
-          saveStatus.textContent = "Soundeinstellungen gespeichert";
-        });
+        soundSettingsElement.querySelector(".sound-select-trigger").focus();
       };
-      volume.addEventListener("input", () => {
-        output.value = `${volume.value}%`;
-        saveVolume();
-      });
-      volume.addEventListener("change", () => previewSound(event, selectedSource.source, volume.value));
-      soundSettingsElement.append(row);
+      option.onkeydown = e => {
+        if (e.key === "Escape") { closeOptions(); trigger.focus(); }
+        if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+          e.preventDefault();
+          (e.key === "ArrowUp" ? option.previousElementSibling : option.nextElementSibling)?.focus();
+        }
+      };
+      options.append(option);
     }
+
+    const volumeLabel = document.createElement("label");
+    volumeLabel.className = "sound-volume";
+    const volume = document.createElement("input");
+    volume.type = "range";
+    volume.value = setting.volume ?? 100;
+    volume.setAttribute("aria-label", "Lautstärke für " + event.label);
+    const output = document.createElement("output");
+    output.value = volume.value + "%";
+    volumeLabel.append("Lautstärke", volume, output);
+    volume.oninput = () => {
+      output.value = volume.value + "%";
+      saveSound({ source: selected.source, volume: Number(volume.value) });
+    };
+    volume.onchange = playButton.onclick;
+    if (!editing && !silent) row.append(volumeLabel);
+    if (!editing) {
+      const help = document.createElement("p");
+      help.className = "sound-help";
+      const label = globalThis.LichessFlipSound.presets[eventPatch(event).preset]?.label;
+      help.textContent = "„Klang“ aktiviert die Vorlage „" + label + "“. Ein zweiter Klick stellt die bisherige Quelle wieder her.";
+      row.append(help);
+    }
+    soundSettingsElement.append(row);
+    eventPanel.hidden = !editing;
+    showEventEditor();
   }
 
   function readAudioFile(file) {
@@ -690,9 +821,9 @@
   for (const tab of tabs) tab.addEventListener("click", () => setTab(tab.dataset.tab));
 
   document.addEventListener("pointerdown", event => {
-    if (!openSoundList || openSoundList.parentElement.contains(event.target)) return;
+    if (!openSoundList || openSoundList.contains(event.target) || event.target.closest(".sound-select-trigger")) return;
     openSoundList.hidden = true;
-    openSoundList.previousElementSibling?.setAttribute("aria-expanded", "false");
+    soundSettingsElement.querySelector(".sound-select-trigger").setAttribute("aria-expanded", "false");
     openSoundList = undefined;
   });
 
@@ -849,8 +980,8 @@
   document.getElementById("reset-settings").addEventListener("click", () => {
     hideColorPicker();
     chrome.storage.local.set(globalThis.LichessSettings.defaults, () => {
-      currentSoundSettings = {};
-      showSettings(globalThis.LichessSettings.defaults);
+      currentSoundSettings = structuredClone(globalThis.LichessSettings.defaults.soundSettings);
+      showSettings({ ...globalThis.LichessSettings.defaults, soundSettings: currentSoundSettings });
       renderSoundSettings();
       saveStatus.textContent = "Standardwerte geladen";
     });
@@ -907,6 +1038,7 @@
       chrome.storage.local.set({ threatDotGap: settings.threatDotGap });
     }
     currentSoundSettings = values[soundSettingsKey] && typeof values[soundSettingsKey] === "object" ? values[soundSettingsKey] : {};
+    currentSettings[soundSettingsKey] = currentSoundSettings;
     customSoundNames = Array.isArray(values[soundFilesKey]) ? values[soundFilesKey] : [];
     renderSoundSettings();
     if (customSoundNames.length) soundFolderStatus.textContent = `${customSoundNames.length} eigene Sounddateien verfuegbar.`;

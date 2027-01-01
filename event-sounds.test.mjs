@@ -1,0 +1,178 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import "./flip-sound.js";
+
+const script = file => readFileSync(new URL(file, import.meta.url), "utf8");
+
+function fixture() {
+  const calls = [], prepared = [], attrs = new Set();
+  const document = Object.assign(new EventTarget(), {
+    hidden: false, documentElement: { hasAttribute: key => attrs.has(key) },
+  });
+  const location = { origin: "https://lichess.org", pathname: "/analysis" };
+  const window = new EventTarget();
+  window.postMessage = data => window.dispatchEvent(Object.assign(new Event("message"), {
+    source: window, origin: location.origin, data,
+  }));
+  const sound = {
+    theme: "standard", getVolume: () => .6, resolvePath: () => null,
+    play(name, volume) { calls.push(["original", name, volume]); },
+    move(options) { calls.push(["native", options.san, options.volume]); },
+    url: path => "https://lichess.org/" + path,
+    load: (name, url) => calls.push(["load", name, url]),
+  };
+  window.site = { sound };
+  const fx = {
+    prepare(patch, site, duration, reverse, key) { prepared.push([key, patch.preset, duration]); },
+    play(patch, start, duration, reverse, site, options) {
+      assert.equal(site, sound);
+      calls.push([options.channel, patch.preset, options.volume, duration, start]);
+    },
+    cancel(key) { calls.push(["cancel", key]); },
+    cancelAll() { calls.push(["cancelAll"]); },
+  };
+  // The catalog only exists in the isolated world.
+  const isolated = { document, CustomEvent };
+  vm.runInNewContext(script("sound-catalog.js"), isolated);
+  const catalog = isolated.LichessSoundCatalog;
+  vm.runInNewContext(script("sounds-main.js"), { document, window, location, CustomEvent, URL, console,
+    performance: { now: () => 100 }, LichessFlipSound: fx });
+  const configure = (saved, enabled = true) => {
+    const settings = catalog.configure(saved, { defenseHighlightDurationMs: 480, moveAnimationDuration: 210 });
+    window.postMessage({ channel: "lfs-sound-settings", enabled, settings, files: { "test.wav": "chrome-extension://fixture/test.wav" } });
+    return settings;
+  };
+  return { document, window, sound, catalog, configure, calls, prepared, attrs, location, fx };
+}
+const synth = { source: "synth" };
+
+test("every sound has a valid independent template and a working playback route", async () => {
+  const { catalog, configure, sound, calls, window } = fixture();
+  const keys = catalog.events.map(event => event.key);
+  assert.equal(new Set(keys).size, keys.length);
+  const saved = Object.fromEntries(keys.map(key => [key, synth]));
+  configure(saved);
+  window.addEventListener("message", ({ data }) => {
+    if (data.channel !== "lfs-audio-play") return;
+    assert.equal(data.url, null);
+    assert.equal(data.volume, .6);
+    calls.push(["genericnotify"]);
+    window.postMessage({ channel: "lfs-audio-result", id: data.id, ok: true });
+  });
+  for (const event of catalog.events) {
+    assert.equal(LichessFlipSound.normalize(event.patch).preset, event.patch.preset);
+    if (event.kind === "board") catalog.emit(event.key);
+    else await sound.play(event.id);
+    assert.deepEqual(calls.splice(0).map(call => call[0]), [event.key]);
+  }
+});
+
+test("hover follows the glow duration, keeping inactive presets out of the page", () => {
+  const { catalog, configure, prepared, calls, document, attrs, location, sound } = fixture();
+  const saved = { hover: { source: "synth", patch: { preset: "tick", variants: { air: {} } } } };
+  const active = configure(saved);
+  assert.equal(active.hover.patch.variants, undefined);
+  assert.ok(saved.hover.patch.variants.air);
+  assert.deepEqual(prepared, [["hover", "tick", 480]]);
+  catalog.emit("hover", 530);
+  catalog.emit("select");
+  assert.deepEqual(calls.splice(0), [["hover", "tick", 1, 530, 100]]);
+  document.hidden = true;
+  catalog.emit("hover");
+  document.hidden = false;
+  sound.theme = "silent";
+  catalog.emit("hover");
+  sound.theme = "standard";
+  attrs.add("data-lfs-disabled");
+  catalog.emit("hover");
+  attrs.clear();
+  location.pathname = "/training/test";
+  attrs.add("data-lfs-puzzle-intro-active");
+  catalog.emit("hover");
+  attrs.clear();
+  for (const detail of ["bad", "null", '{"key":"move"}', '{"key":"unknown"}']) {
+    document.dispatchEvent(new CustomEvent("lfs-board-sound", {detail}));
+  }
+  assert.deepEqual(calls, []);
+  configure({hover:{source:"off"}});
+  catalog.emit("hover");
+  assert.deepEqual(calls, [["cancel", "hover"]]);
+});
+
+test("SAN overrides keep checks and mates separate and special moves inherit unless configured", async () => {
+  const { calls, configure, sound } = fixture();
+  const base = { move:synth, capture:synth, check:synth, checkmate:synth };
+  configure(base);
+  await sound.move({san:"exd5+", volume:.42});
+  assert.deepEqual(calls.splice(0), [["capture","impact",.42,210,100],["check","chime",.42,350,100]]);
+  await sound.move({san:"O-O-O"});
+  await sound.move({san:"fxg8=Q#"});
+  await sound.move({san:"N@d5"});
+  assert.deepEqual(calls.splice(0).map(c=>c[0]), ["move","capture","checkmate","move"]);
+  configure({...base, castle:synth, promotion:synth, drop:synth});
+  for (const san of ["O-O+", "0-0-0", "fxg8=Q#", "d1N", "N@d5", "Nxe5", "e4"]) await sound.move({san});
+  assert.deepEqual(calls.splice(0).map(c=>c[0]), ["castle","check","castle","promotion","checkmate","promotion","drop","capture","move"]);
+  await sound.move({name:"check",san:"Nxe5+"});
+  assert.deepEqual(calls.map(c=>c[0]), ["check"]);
+});
+
+test("original, muted, music-filtered and disabled events do not double-play", async () => {
+  const { calls, configure, sound } = fixture();
+  configure({ move:{source:"website",volume:30}, capture:{source:"off"}, check:synth });
+  await sound.move({san:"e4"});
+  await sound.play("move",.5);
+  await sound.move({san:"Rxf7+"});
+  await sound.move({san:"Rxf7+",filter:"music"});
+  assert.deepEqual(calls.splice(0), [["native","e4",undefined],["original","move",.15],
+    ["check","chime",1,350,100],["native","Rxf7+",undefined]]);
+  sound.theme = "music";
+  await sound.move({san:"Rxh7+",filter:"game"});
+  await sound.move({san:"Rxh7+",filter:"music"});
+  assert.deepEqual(calls.splice(0).map(c=>c[0]), ["native","check"]);
+  configure({ move:synth }, false);
+  await sound.play("move");
+  await sound.move({san:"d4"});
+  assert.deepEqual(calls.map(c=>c[0]), ["cancelAll","original","native"]);
+});
+
+test("a move resolves without waiting for a long or suspended voice", async () => {
+  const { sound, configure, fx } = fixture();
+  configure({ move: synth });
+  const pending = Promise.withResolvers();
+  fx.play = () => ({ finished: pending.promise });
+  const result = await Promise.race([sound.move({ san: "e4" }).then(() => "scheduled"),
+    new Promise(resolve => setImmediate(() => resolve("blocked")))]);
+  pending.resolve();
+  assert.equal(result, "scheduled");
+});
+
+test("custom files and pack volumes remain independent of inactive synth patches", async () => {
+  const { calls, configure, sound, catalog } = fixture();
+  configure({ hover:{source:"custom:test.wav", volume:40, patch:{preset:"chime"}},
+    move:{source:"pack:standard",volume:20}, capture:synth });
+  catalog.emit("hover");
+  await new Promise(setImmediate);
+  await sound.play("move", .5);
+  assert.deepEqual(calls, [
+    ["load","lfs:hover:custom:test.wav","chrome-extension://fixture/test.wav"],
+    ["original","lfs:hover:custom:test.wav",.4],
+    ["load","lfs:move:pack:standard","https://lichess.org/standard/Move.mp3"],
+    ["original","lfs:move:pack:standard",.1],
+  ]);
+});
+
+test("Self Play before a flip plays only assigned synth sounds, including queued results", () => {
+  const { calls, configure, window, catalog } = fixture();
+  const send = data => window.postMessage({channel:"lfs-maia-sound", ...data});
+  assert.equal(catalog.hasMoveSynth(), false);
+  send({san:"exd5+",synthOnly:true});
+  send({name:"victory"});
+  assert.deepEqual(calls, []);
+  configure({check:synth, victory:synth});
+  assert.ok(catalog.hasMoveSynth());
+  send({san:"e4",synthOnly:true});
+  send({san:"e4"});
+  assert.deepEqual(calls.map(c=>c[0]), ["check","victory","native"]);
+});

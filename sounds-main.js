@@ -10,6 +10,46 @@
 
   const pageTransitionSounds = ["genericNotify"];
   let pluginEnabled = true;
+  const synth = globalThis.LichessFlipSound;
+  const enabled = () => pluginEnabled && !document.documentElement?.hasAttribute("data-lfs-disabled");
+  const timing = (ms, fallback) => Number.isFinite(ms) ? Math.min(3000, Math.max(80, ms)) : fallback;
+  const durationFor = (event, duration) => timing(duration, timing(event.duration, 200));
+
+  function prepareEvents(sound) {
+    if (!enabled() || !soundSettingsReady || !sound) return;
+    for (const key of ["hover", "move", "capture", "select", "check"]) {
+      const event = soundSettings[key];
+      if (event?.source === "synth") {
+        synth?.prepare(event.patch, sound, durationFor(event), false, key);
+      }
+    }
+  }
+
+  function playEvent(key, sound, volume, duration) {
+    const event = soundSettings[key], patch = event.patch;
+    if (!patch || patch.enabled === false || patch.volume === 0 || sound?.theme === "silent") return;
+    if (isPageTransitionSound(key)) {
+      const level = volume * (sound?.getVolume?.() ?? 1);
+      if (level > 0) return playAcrossNavigation(null, level);
+      return;
+    }
+    return synth?.play(patch, performance.now(), durationFor(event, duration), false, sound,
+      { channel: key, volume, background: event.kind === "site" })?.finished;
+  }
+
+  // Only accept known interaction names from the isolated board scripts.
+  // Patches and volume always come from the selected sound settings.
+  document.addEventListener("lfs-board-sound", message => {
+    if (!enabled() || document.hidden || puzzleIntro() || typeof message.detail !== "string" || message.detail.length > 200) return;
+    try {
+      const { key, duration } = JSON.parse(message.detail);
+      if (typeof key !== "string" || soundSettings[key]?.kind !== "board") return;
+      const sound = window.site?.sound;
+      const source = soundSettings[key]?.source;
+      if (source === "synth") playEvent(key, sound, 1, duration);
+      else if (source?.startsWith("custom:") && sound?.theme !== "silent") void sound?.play?.(key);
+    } catch { /* Invalid page event. */ }
+  });
 
   // The pending cover starts at document_start, before the puzzle controller
   // can announce its last move. User input releases the cover/intro immediately.
@@ -68,6 +108,7 @@
 
   function soundUrl(sound, name) {
     const source = soundSettings[String(name).toLowerCase()]?.source || "website";
+    if (source === "synth" || source === "off") return;
     if (source.startsWith("custom:")) return absoluteSoundUrl(customFiles[source.slice("custom:".length)]);
     if (source.startsWith("pack:")) {
       const pack = source.slice("pack:".length);
@@ -171,11 +212,20 @@
     }
   }
 
+  function playMoveSounds(sound, names, volume = 1) {
+    // The move hook acknowledges scheduling immediately. A three-second
+    // envelope or a suspended audio device must never hold up a board update.
+    for (const name of names) {
+      sound.play(name, volume).catch(error => console.warn("Zugklang konnte nicht abgespielt werden", error));
+    }
+    return Promise.resolve();
+  }
+
   function flushLocalGameSounds(sound) {
     if (!soundSettingsReady || !sound?.play || !sound?.move) return;
-    for (const { san, name } of localGameSounds.splice(0)) {
-      if (!pluginEnabled || document.documentElement?.hasAttribute("data-lfs-disabled")) continue;
-      const playback = name ? sound.play(name) : sound.move({ san });
+    for (const { san, name, synthOnly } of localGameSounds.splice(0)) {
+      if (!enabled()) continue;
+      const playback = name ? sound.play(name) : sound.move({ san, synthOnly });
       Promise.resolve(playback).catch(error => console.warn("Lokaler Spielsound konnte nicht abgespielt werden", error));
     }
   }
@@ -184,15 +234,19 @@
     if (!sound || patchedSounds.has(sound) || typeof sound.play !== "function") return;
     patchedSounds.add(sound);
     primeFlip(sound);
+    prepareEvents(sound);
     const originalPlay = sound.play;
     const originalMove = sound.move;
 
     sound.play = async function (name, volume = 1) {
-      if (!pluginEnabled || document.documentElement?.hasAttribute("data-lfs-disabled")) return originalPlay.call(this, name, volume);
-      if (/^(move|capture|check|checkmate|castle|promotion|explosion)$/i.test(name) && puzzleIntro()) return;
-      const setting = soundSettings[String(name).toLowerCase()];
+      if (!enabled()) return originalPlay.call(this, name, volume);
+      if (/^(move|capture|check|checkmate|castle|promotion|drop|explosion)$/i.test(name) && puzzleIntro()) return;
+      const key = String(name).toLowerCase();
+      const setting = soundSettings[key];
       const multiplier = Math.max(0, Math.min(1, Number(setting?.volume ?? 100) / 100));
       const source = setting?.source || "website";
+      if (source === "off") return;
+      if (source === "synth") return playEvent(key, this, volume);
       const overrideName = `lfs:${name}:${source}`;
 
       if (isPageTransitionSound(name)) {
@@ -227,25 +281,42 @@
         }
       }
 
+      if (setting?.kind === "board" || setting?.kind === "special") return;
       return originalPlay.call(this, name, volume * multiplier);
     };
 
     if (typeof originalMove === "function") {
       sound.move = function (options) {
-        if (!pluginEnabled || document.documentElement?.hasAttribute("data-lfs-disabled")) return originalMove.call(this, options);
+        if (!enabled()) return originalMove.call(this, options);
         if (puzzleIntro()) return Promise.resolve();
-        if (this.theme !== "music" || options?.filter === "game") return originalMove.call(this, options);
-        const eventNames = options?.name
-          ? [options.name]
-          : [options?.san?.includes("x") ? "capture" : "move"];
-        if (!options?.name && options?.san?.includes("#")) eventNames.push("checkmate");
-        else if (!options?.name && options?.san?.includes("+")) eventNames.push("check");
+        const music = this.theme === "music";
+        if (options?.filter === (music ? "game" : "music")) return originalMove.call(this, options);
+        const san = typeof options?.san === "string" ? options.san : "";
+        const special = /^[O0]-[O0]/.test(san) ? "castle" : san.includes("@") ? "drop"
+          : /[18]=?[QRBNK](?:[+#?!]*$)/.test(san) ? "promotion" : null;
+        const base = options?.name || (san.includes("x") ? "capture" : "move");
+        const custom = name => {
+          const source = soundSettings[String(name).toLowerCase()]?.source;
+          return source && source !== "website" && source !== "inherit";
+        };
+        const replace = special && /^(move|capture)$/i.test(base) && custom(special);
+        const eventNames = [replace ? special : base];
+        if (!options?.name && san.includes("#")) eventNames.push("checkmate");
+        else if (!options?.name && san.includes("+")) eventNames.push("check");
 
-        const overrides = eventNames.filter(name => {
-          const setting = soundSettings[String(name).toLowerCase()];
-          return setting?.source && setting.source !== "website";
-        });
-        if (overrides.length) return Promise.all(overrides.map(name => this.play(name, options?.volume ?? 1)));
+        if (options?.synthOnly) {
+          return playMoveSounds(this, eventNames.filter(name => soundSettings[name]?.source === "synth"), options.volume);
+        }
+        if (!music) {
+          // A single throttled site call may combine two effects. Route each
+          // once when a synth is involved, preserving the check after a capture.
+          if (!replace && !eventNames.some(name => ["synth", "off"].includes(soundSettings[String(name).toLowerCase()]?.source))) {
+            return originalMove.call(this, options);
+          }
+          return playMoveSounds(this, eventNames, options?.volume);
+        }
+        const overrides = eventNames.filter(custom);
+        if (overrides.length) return playMoveSounds(this, overrides, options?.volume);
 
         const setting = soundSettings[String(eventNames[0]).toLowerCase()];
         const multiplier = Math.max(0, Math.min(1, Number(setting?.volume ?? 100) / 100));
@@ -295,14 +366,24 @@
     if (event.source !== window || event.origin !== location.origin) return;
     if (event.data?.channel === channel) {
       pluginEnabled = event.data.enabled !== false;
+      const previous = soundSettings;
       soundSettings = event.data.settings && typeof event.data.settings === "object" ? event.data.settings : {};
+      if (!pluginEnabled) synth?.cancelAll?.();
+      else {
+        for (const [key, setting] of Object.entries(previous)) {
+          if (setting?.source !== "synth") continue;
+          const next = soundSettings[key];
+          if (next?.source !== "synth" || next.patch?.enabled === false || next.patch?.volume === 0) synth?.cancel(key);
+        }
+      }
       customFiles = { ...customFiles, ...(event.data.files && typeof event.data.files === "object" ? event.data.files : {}) };
       soundSettingsReady = true;
+      prepareEvents(window.site?.sound);
       if (window.site?.sound) preloadPageTransitionSounds(window.site.sound);
       flushLocalGameSounds(window.site?.sound);
     } else if (event.data?.channel === "lfs-maia-sound") {
       const { san, name } = event.data;
-      if (typeof san === "string") localGameSounds.push({ san });
+      if (typeof san === "string") localGameSounds.push({ san, synthOnly: event.data.synthOnly === true });
       else if (["victory", "defeat", "draw"].includes(name)) localGameSounds.push({ name });
       flushLocalGameSounds(window.site?.sound);
     } else if (event.data?.channel === "lfs-sound-preview" && typeof event.data.name === "string") {

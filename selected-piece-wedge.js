@@ -3068,7 +3068,12 @@
     }
   }
 
-  function startHighlightCascades(board, entry, position, root, blackOrientation, preview = null) {
+  function playHighlightSound(board, key) {
+    if (!key || board.closest?.("[data-lfs-puzzle-intro], [data-lfs-self-play-flipping]")) return;
+    globalThis.LichessSoundCatalog?.emit(key, settings.defenseHighlightDurationMs);
+  }
+
+  function startHighlightCascades(board, entry, position, root, blackOrientation, preview = null, soundKey = null) {
     const cascades = [];
     if (settings.hoverPieceOnly) cascades.push({ layers: [[root]], isAttack: false });
     if (settings.highlightCascadesEnabled && settings.defenseHighlightEnabled) {
@@ -3079,6 +3084,8 @@
     }
     const activeCascades = cascades.filter(cascade => cascade.layers.length);
     if (!activeCascades.length) {
+      // An isolated piece may have neither attackers nor defenders.
+      playHighlightSound(board, soundKey);
       if (settings.highlightCascadeLinesHoldEnabled) endPreviousDefenseWaves(entry, performance.now(), false);
       return false;
     }
@@ -3169,6 +3176,11 @@
       }
     }
     if (!nodes.length && !lines.length) return false;
+    // One sound for the root, never one per highlighted attacker or defender.
+    // A reversed wave may retire before it reaches the root. Wait for its
+    // actual frame so moving on to another piece cannot leave a delayed ping.
+    const delayed = soundKey && nodeWave(0) > 0 && settings.defenseHighlightWaveIntervalMs > 0;
+    if (!delayed) playHighlightSound(board, soundKey);
     entry.defenseHighlightRuns ??= [];
     const previousRunCount = entry.defenseHighlightRuns.length;
     entry.defenseHighlightRuns.push({
@@ -3177,6 +3189,7 @@
       lineGroup,
       lineMask,
       root: { row: root.row, col: root.col },
+      onRoot: delayed ? () => playHighlightSound(board, soundKey) : null,
       held: false,
       reverse,
       maxDepth,
@@ -3228,6 +3241,11 @@
       run.holding = holdLines;
       let keepRun = timestamp < run.endAt;
       for (const node of run.nodes) {
+        if (run.onRoot && !node.depth && !run.retiring && timestamp < run.endAt &&
+            timestamp >= run.startedAt + node.wave * settings.defenseHighlightWaveIntervalMs) {
+          run.onRoot();
+          run.onRoot = null;
+        }
         const mix = getDefenseNodeMix(node, run, timestamp);
         if (mix <= 0) continue;
         if (node.previewRoot) previewMix = Math.max(previewMix, mix);
@@ -3286,14 +3304,14 @@
   }
 
   function updateDefenseHighlight(board, entry, parsed, preview) {
-    if (!settings?.enabled || (!settings.hoverPieceOnly && (!settings.highlightCascadesEnabled
-      || (!settings.defenseHighlightEnabled && !settings.attackHighlightEnabled)))
-      || settings.disableAnimations || !parsed) {
+    const soundOnly = settings?.disableAnimations || (!settings?.hoverPieceOnly &&
+      (!settings?.highlightCascadesEnabled || (!settings.defenseHighlightEnabled && !settings.attackHighlightEnabled)));
+    if (!settings?.enabled || !parsed || (soundOnly && !globalThis.LichessSoundCatalog?.assigned("hover"))) {
       clearDefenseHighlights(entry);
       return;
     }
     const highlightSettingsKey = [
-      settings.hoverPieceOnly,
+      soundOnly, settings.hoverPieceOnly,
       settings.highlightCascadesEnabled,
       settings.defenseHighlightEnabled,
       settings.attackHighlightEnabled,
@@ -3307,8 +3325,9 @@
     entry.defenseHighlightSettingsKey = highlightSettingsKey;
 
     const selectedPosition = parsed.position;
-    if (settings.hoverPieceOnly) preview = null;
-    const selectedRoot = settings.hoverPieceOnly ? null : parsed.selected;
+    const hoverOnly = soundOnly || settings.hoverPieceOnly;
+    if (hoverOnly) preview = null;
+    const selectedRoot = hoverOnly ? null : parsed.selected;
     const selectedPiece = selectedRoot && selectedPosition[selectedRoot.row]?.[selectedRoot.col];
     const selectedKey = selectedPiece
       ? `selected:${selectedRoot.row},${selectedRoot.col}:${selectedPiece.color}${selectedPiece.type}`
@@ -3339,7 +3358,7 @@
       }
     } else {
       entry.defenseSelectedKey = null;
-      const square = entry.hoveredSquare;
+      const square = soundOnly && parsed.selected ? null : entry.hoveredSquare;
       const piece = square && parsed.position[square.row]?.[square.col];
       const key = piece && square ? `hover:${square.row},${square.col}:${piece.color}${piece.type}` : null;
       if (key !== entry.defenseHoverKey) {
@@ -3368,12 +3387,13 @@
           clearDefenseHoverTimer(entry);
           entry.defenseHoverStartedKey = key;
           setDefenseCascadeContext(entry, key);
-          startHighlightCascades(board, entry, parsed.position, square, parsed.blackOrientation);
+          if (soundOnly) playHighlightSound(board, "hover");
+          else startHighlightCascades(board, entry, parsed.position, square, parsed.blackOrientation, null, "hover");
         }
       }
     }
 
-    if (settings.hoverPieceOnly) return;
+    if (hoverOnly) return;
     if (!preview?.isHoverPreview || !preview.legal) {
       clearDefensePreviewTimer(entry);
       entry.defensePreviewSourceKey = null;
@@ -3454,7 +3474,7 @@
     setDefenseLineHoldRoot(entry, entry.defenseLineHoldPendingRoot ?? nextHoldRoot);
     entry.defenseLineHoldPendingRoot = null;
     setDefenseCascadeContext(entry, `preview:${targetKey}`);
-    if (startHighlightCascades(board, entry, parsed.position, parsed.selected, parsed.blackOrientation, preview)) {
+    if (startHighlightCascades(board, entry, parsed.position, parsed.selected, parsed.blackOrientation, preview, "target")) {
       markPreviewMovePlayed(entry, preview);
     }
   }
@@ -4182,6 +4202,14 @@
       && !board.querySelector(":scope > piece.dragging, :scope > piece.anim") ? parsed : null;
     if (shouldSkipCandidateAnimationRender(board, entry, parsed)) return;
     clearMoveDestinationMarkers(board);
+    // A selected piece keeps its identity while the preview target moves.
+    const source = movePreview ? logicalToScreen(movePreview.source, movePreview.blackOrientation) : parsed?.selected;
+    const selection = source ? source.row * 8 + source.col : null;
+    if (settings?.enabled && selection !== null && entry.soundSelection !== selection &&
+        !board.closest?.("[data-lfs-puzzle-intro], [data-lfs-self-play-flipping]")) {
+      globalThis.LichessSoundCatalog?.emit("select");
+    }
+    entry.soundSelection = selection;
     updateDefenseHighlight(board, entry, parsed, movePreview);
     const selectedPiece = parsed?.selected && parsed.position[parsed.selected.row]?.[parsed.selected.col];
     const selectedColor = settings?.enabled && settings.moveDotsPlayerColor ? selectedPiece?.color : null;

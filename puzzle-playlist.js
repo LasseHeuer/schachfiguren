@@ -1360,10 +1360,10 @@
       maiaFrame.hidden = localGameMode !== "self-play";
     } else if (event.data?.type === "lfs-maia-sound") {
       const { san, name } = event.data;
-      if (event.data.beforeFlip && localGameMode === "self-play" && maiaBoard &&
-          flipSettings.boardFlipEnabled && !flipSettings.disableAnimations && !document.hidden &&
-          !reducedMotion()) return;
-      window.postMessage({ channel: "lfs-maia-sound", san, name }, location.origin);
+      const synthOnly = !!(event.data.beforeFlip && localGameMode === "self-play" && maiaBoard &&
+        flipSettings.boardFlipEnabled && !flipSettings.disableAnimations && !document.hidden && !reducedMotion());
+      if (synthOnly && !globalThis.LichessSoundCatalog?.hasMoveSynth()) return;
+      window.postMessage({ channel: "lfs-maia-sound", san, name, synthOnly }, location.origin);
     } else if (event.data?.type === "lfs-maia-task-saved") {
       if (!maiaTaskDialog?.open) return;
       if (!event.data.error) maiaTaskDialog.close();
