@@ -2316,7 +2316,8 @@ function startFlipSound(settings, start4, duration, canDefer = false) {
   const reverse = !!settings.boardFlipReverse;
   if (globalThis.LichessFlipSound) return LichessFlipSound.play(patch, start4, duration, reverse);
   const id = ++soundSequence;
-  const { variants, ...active } = patch;
+  const primeId = globalThis.LichessSoundCatalog?.preparedFlipId(patch);
+  const active = primeId ? void 0 : { ...patch, variants: void 0 };
   const stop2 = () => document.dispatchEvent(new CustomEvent("lfs-flip-cancel", { detail: id }));
   function clock(event) {
     if (typeof event.detail !== "string" || event.detail.length > 128) return;
@@ -2330,7 +2331,7 @@ function startFlipSound(settings, start4, duration, canDefer = false) {
   try {
     const request = new CustomEvent("lfs-flip-sound", {
       cancelable: canDefer,
-      detail: JSON.stringify({ id, patch: active, start: start4, duration, reverse })
+      detail: JSON.stringify({ id, primeId, patch: active, start: start4, duration, reverse })
     });
     document.dispatchEvent(request);
     if (request.defaultPrevented) return false;

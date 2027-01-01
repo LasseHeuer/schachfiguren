@@ -156,6 +156,7 @@
     moveAnimationDuration: 150,
     boardFlipEnabled: true,
     boardFlipSound: {},
+    soundReverb: {},
     boardFlipDurationMs: 510,
     boardFlipReplayMoves: 3,
     boardFlipReplayPlyMs: 150,
@@ -610,8 +611,8 @@
     result.threatSquareCornerRadiusPercent = Math.round(result.threatSquareCornerRadiusPercent);
 
     result.boardFlipSwings = Math.round(result.boardFlipSwings);
-    if (!result.boardFlipSound || typeof result.boardFlipSound !== "object" || Array.isArray(result.boardFlipSound)) {
-      result.boardFlipSound = {};
+    for (const key of ["boardFlipSound", "soundReverb"]) {
+      if (!result[key] || typeof result[key] !== "object" || Array.isArray(result[key])) result[key] = {};
     }
     result.boardFlipReplayMoves = Math.round(result.boardFlipReplayMoves);
     const flipCurve = values.boardFlipCurve;

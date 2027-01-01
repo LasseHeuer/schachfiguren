@@ -63,6 +63,7 @@
   group("Countdown", Array.from({ length: 11 }, (_, i) => [`countDown${i}`, `Countdown ${i}`, "tick", 130, 34]));
 
   let active = {};
+  let flipPatch, primeId = 0;
   const durationFor = (event, settings) => event.sync === "glow" ? settings.defenseHighlightDurationMs
     : event.sync === "move" ? Math.max(80, settings.moveAnimationDuration) : null;
 
@@ -91,6 +92,16 @@
 
   globalThis.LichessSoundCatalog = Object.freeze({
     events, configure, durationFor, assigned,
+    // The isolated board can reuse this snapshot after MAIN acknowledges
+    // it synchronously. An unprimed or changed patch still travels in full.
+    primeFlip(patch, duration, reverse) {
+      const prime = new CustomEvent("lfs-flip-prime", { cancelable: true,
+        detail: JSON.stringify({ primeId: ++primeId, patch: { ...patch, variants: undefined }, duration, reverse }),
+      });
+      document.dispatchEvent(prime);
+      flipPatch = prime.defaultPrevented ? patch : undefined;
+    },
+    preparedFlipId(patch) { return patch && patch === flipPatch ? primeId : undefined; },
     hasMoveSynth() {
       return ["move", "capture", "check", "checkmate", "promotion", "castle", "drop"]
         .some(key => active[key]?.source === "synth");

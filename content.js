@@ -2676,6 +2676,7 @@
         channel: "lfs-sound-settings",
         enabled: settings.enabled,
         settings: soundSettings,
+        reverb: settings.soundReverb,
         files: Object.fromEntries(pendingNames.flatMap(name => {
           const fileKey = `lfsCustomSound:${name}`;
           const source = files[fileKey] || (globalThis.LichessSoundCatalog.customFiles.includes(name)
@@ -2710,6 +2711,10 @@
     if (area !== "local") return;
     if (changes.lfsZenByMode) zenModePreferences = changes.lfsZenByMode.newValue ?? {};
     const changedKeys = Object.keys(changes);
+    if (changes.soundReverb) {
+      settings.soundReverb = changes.soundReverb.newValue ?? {};
+      window.postMessage({ channel: "lfs-reverb", reverb: settings.soundReverb }, location.origin);
+    }
     if (changedKeys.some(key => ["soundSettings", "enabled", "moveAnimationDuration", "defenseHighlightDurationMs",
         "lfsCustomSoundFiles"].includes(key) || key.startsWith("lfsCustomSound:"))) {
       for (const key of changedKeys.filter(key => key.startsWith("lfsCustomSound:"))) {
@@ -2717,7 +2722,7 @@
       }
       syncSoundSettings();
     }
-    if (!changedKeys.some(key => key !== "soundSettings" && key !== "boardFlipSound" && Object.prototype.hasOwnProperty.call(defaults, key))) return;
+    if (!changedKeys.some(key => key !== "soundSettings" && key !== "soundReverb" && key !== "boardFlipSound" && Object.prototype.hasOwnProperty.call(defaults, key))) return;
     for (const [key, change] of Object.entries(changes)) {
       if (key !== "lfsZenByMode") settings[key] = change.newValue;
     }

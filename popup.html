@@ -573,23 +573,45 @@
       </section>
 
       <section class="panel sound-panel" id="panel-sounds" role="tabpanel" aria-labelledby="tab-sounds" data-panel="sounds" hidden>
-        <div class="sound-navigation synth-row">
-          <button type="button" id="sound-prev" title="Vorheriges Ereignis" aria-label="Vorheriges Ereignis"></button>
-          <select id="sound-event" aria-label="Ereignis" disabled></select>
-          <button type="button" id="sound-next" title="Nächstes Ereignis" aria-label="Nächstes Ereignis"></button>
+        <div class="sound-pages synth-row" role="group" aria-label="Klangbereich">
+          <button type="button" id="sound-events-page" aria-pressed="true" aria-controls="sound-events">Ereignisse</button>
+          <button type="button" id="sound-room-page" aria-pressed="false" aria-controls="sound-room">Gemeinsamer Hall</button>
         </div>
-        <div id="sound-settings" class="sound-settings"></div>
-        <div id="sound-editor"></div>
-        <div class="sound-utilities synth-row">
-          <button type="button" id="open-flip-synth">Drehton bearbeiten</button>
-          <select id="sound-copy" aria-label="Klang von einem anderen Ereignis kopieren" title="Als eigenständige Kopie übernehmen"></select>
+        <div id="sound-events" class="sound-panel">
+          <div class="sound-navigation synth-row">
+            <button type="button" id="sound-prev" title="Vorheriges Ereignis" aria-label="Vorheriges Ereignis"></button>
+            <select id="sound-event" aria-label="Ereignis" disabled></select>
+            <button type="button" id="sound-next" title="Nächstes Ereignis" aria-label="Nächstes Ereignis"></button>
+          </div>
+          <div id="sound-settings" class="sound-settings"></div>
+          <div id="sound-editor"></div>
+          <div class="sound-utilities synth-row">
+            <button type="button" id="open-flip-synth">Drehton bearbeiten</button>
+            <select id="sound-copy" aria-label="Klang von einem anderen Ereignis kopieren" title="Als eigenständige Kopie übernehmen"></select>
+          </div>
+          <div class="sound-import">
+            <span><strong>Eigene Sounds</strong><small>Weitere Audiodateien vom Computer laden</small></span>
+            <button id="sound-folder-button" type="button">Ordner wählen</button>
+            <input id="sound-folder-input" type="file" accept="audio/*,.wav,.mp3,.ogg,.opus" webkitdirectory multiple hidden>
+          </div>
+          <p id="sound-folder-status" class="sound-note" role="status">12 eigene Sounds direkt verfügbar.</p>
         </div>
-        <div class="sound-import">
-          <span><strong>Eigene Sounds</strong><small>Weitere Audiodateien vom Computer laden</small></span>
-          <button id="sound-folder-button" type="button">Ordner wählen</button>
-          <input id="sound-folder-input" type="file" accept="audio/*,.wav,.mp3,.ogg,.opus" webkitdirectory multiple hidden>
+        <div id="sound-room" hidden>
+          <div class="synth-row room-title">
+            <label><input id="room-enabled" type="checkbox" role="switch">Hall aktiv</label>
+            <span>Für alle Klänge</span>
+          </div>
+          <div class="room-presets synth-row" role="group" aria-label="Raumvorlagen"></div>
+          <div class="room-view">
+            <div class="room-legend"><span>Direktsignal</span><span>Hall links / rechts</span><strong id="room-length"></strong></div>
+            <canvas id="room-response" width="912" height="336" role="img"></canvas>
+          </div>
+          <div class="room-controls"></div>
+          <div class="room-audition synth-row">
+            <button type="button" id="room-play" title="Klangvorlagen für Auswahl, Schlag und Drehung zusammen anhören">Probehören</button>
+            <span>Auswahl · Schlag · Drehung</span>
+          </div>
         </div>
-        <p id="sound-folder-status" class="sound-note" role="status">12 eigene Sounds direkt verfügbar.</p>
       </section>
 
       <section class="color-picker" id="color-picker" aria-labelledby="color-picker-title" hidden>
@@ -610,7 +632,9 @@
     <script src="sound-catalog.js"></script>
     <script src="highlight-line-preview.js"></script>
     <script src="bezier-editor.js"></script>
+    <script src="sound-reverb.js"></script>
     <script src="flip-sound.js"></script>
+    <script src="sound-reverb-editor.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

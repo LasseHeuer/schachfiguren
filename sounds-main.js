@@ -17,15 +17,19 @@
 
   function prepareEvents(sound) {
     if (!enabled() || !soundSettingsReady || !sound) return;
-    for (const key of ["hover", "move", "capture", "select", "check"]) {
+    for (const key of ["hover", "move", "capture", "select", "check", "target"]) {
       const event = soundSettings[key];
       if (event?.source === "synth") {
         synth?.prepare(event.patch, sound, durationFor(event), false, key);
+      } else if (sound.ctxPromise && (event?.source?.startsWith("custom:") || event?.source?.startsWith("pack:"))) {
+        // Start decoding before the player points at a piece.
+        try { assignedSample(sound, key, key, event.source)?.catch?.(() => {}); }
+        catch { /* Playback can retry and fall back to the site. */ }
       }
     }
   }
 
-  function playEvent(key, sound, volume, duration) {
+  function playEvent(key, sound, volume, duration, start = performance.now()) {
     const event = soundSettings[key], patch = event.patch;
     if (!patch || patch.enabled === false || patch.volume === 0 || sound?.theme === "silent") return;
     if (isPageTransitionSound(key)) {
@@ -33,7 +37,7 @@
       if (level > 0) return playAcrossNavigation(null, level);
       return;
     }
-    return synth?.play(patch, performance.now(), durationFor(event, duration), false, sound,
+    return synth?.play(patch, start, durationFor(event, duration), false, sound,
       { channel: key, volume, background: event.kind === "site" })?.finished;
   }
 
@@ -74,13 +78,18 @@
       if (!Number.isFinite(data?.duration) || data.duration < 150 || data.duration > 1800) return;
       pendingFlip = data;
       primeFlip(window.site?.sound);
+      if (event.cancelable) event.preventDefault();
     } catch { /* Invalid page event. */ }
   });
   document.addEventListener("lfs-flip-sound", event => {
     if (!pluginEnabled || document.documentElement?.hasAttribute("data-lfs-disabled") ||
         typeof event.detail !== "string" || event.detail.length > 20000) return;
     try {
-      const { id, patch, start, duration, reverse } = JSON.parse(event.detail);
+      const request = JSON.parse(event.detail);
+      const { id, primeId, start, duration, reverse } = request;
+      if (primeId != null && primeId !== pendingFlip?.primeId) return;
+      const patch = primeId != null ? pendingFlip.patch : request.patch ?? {};
+      if (!patch || typeof patch !== "object") return;
       if (!Number.isFinite(start) || !(duration > 0 && duration <= 1801) || !Number.isFinite(duration) ||
           start > performance.now() + 15000) return;
       const sound = window.site?.sound;
@@ -152,60 +161,64 @@
     return bytes.buffer;
   }
 
-  function dataUrlHash(dataUrl) {
-    let hash = 2166136261;
-    for (let index = 0; index < dataUrl.length; index++) hash = Math.imul(hash ^ dataUrl.charCodeAt(index), 16777619);
-    return (hash >>> 0).toString(16);
+  // Decode each file once. Simultaneous events share the immutable samples,
+  // never their volume or playback cursor.
+  const assignedSamples = new Map();
+  function assignedSample(sound, name, key, source) {
+    const overrideName = `lfs:${name}:${source}`;
+    const fileName = source.startsWith("custom:") ? source.slice(7) : null;
+    const url = fileName === null ? sound.url(`${source.slice(5)}/${name[0].toUpperCase()}${name.slice(1)}.mp3`)
+      : Object.hasOwn(customFiles, fileName) && customFiles[fileName];
+    if (!url) return;
+    const cached = assignedSamples.get(key);
+    if (cached?.sound === sound && cached.url === url) return cached.sample ?? cached.job;
+    const entry = { sound, url };
+    const load = url.startsWith("data:")
+      ? sound.ctxPromise.then(async ctx => ({ buffer: await ctx.decodeAudioData(dataUrlBytes(url)) }))
+      : sound.load(overrideName, url);
+    entry.job = Promise.resolve(load).then(sample => {
+      if (sample?.buffer) entry.sample = sample;
+      else if (assignedSamples.get(key) === entry) assignedSamples.delete(key);
+      return sample;
+    }, error => {
+      if (assignedSamples.get(key) === entry) assignedSamples.delete(key);
+      throw error;
+    });
+    assignedSamples.set(key, entry);
+    return entry.job;
   }
 
-  function makeSound(context, buffer) {
-    let audioContext;
-    let gain;
-    const result = {
-      play(volume = 1) {
-        gain.gain.setValueAtTime(volume, audioContext.currentTime);
-        const source = audioContext.createBufferSource();
-        source.buffer = buffer;
-        source.connect(gain);
-        return new Promise(resolve => {
-          source.onended = () => {
-            source.disconnect();
-            resolve();
-          };
-          source.start(0);
-        });
-      },
-      rewire(nextContext) {
-        gain?.disconnect();
-        audioContext = nextContext;
-        gain = audioContext.createGain();
-        gain.connect(audioContext.destination);
-      }
+  // Keep the site's own theme, volume and autoplay logic for native samples.
+  // Its loader returns a cached Sound with a gain connected to the speakers.
+  function routeSiteSamples(sound) {
+    const reverb = globalThis.LichessReverb;
+    if (!reverb || !sound.ctxPromise || typeof sound.load !== "function") return;
+    const load = sound.load, routed = new WeakSet();
+    sound.ctxPromise.then(ctx => reverb.input(ctx)).catch(() => {});
+    sound.load = async function (...args) {
+      const sample = await load.apply(this, args);
+      const node = sample?.node, ctx = node?.context;
+      if (!enabled() || !ctx?.destination || routed.has(node)) return sample;
+      try {
+        const input = reverb.input(ctx);
+        if (input === ctx.destination) return sample;
+        node.disconnect(ctx.destination);
+        try { node.connect(input); }
+        catch { node.connect(ctx.destination); return sample; }
+        routed.add(node);
+      } catch { /* Leave unfamiliar site output graphs intact. */ }
+      return sample;
     };
-    result.rewire(context);
-    return result;
   }
 
-  async function loadCustomSound(sound, name, fileName, dataUrl) {
-    if (dataUrl.startsWith("chrome-extension://")) {
-      await sound.load(name, dataUrl);
-      return;
-    }
-    const cacheKey = `lfs-custom:${fileName}:${dataUrl.length}:${dataUrlHash(dataUrl)}`;
-    let customSound = sound.sounds.get(cacheKey);
-    if (!customSound) {
-      const context = await sound.ctxPromise;
-      const buffer = await context.decodeAudioData(dataUrlBytes(dataUrl));
-      customSound = makeSound(context, buffer);
-      sound.sounds.set(cacheKey, customSound);
-    }
-    sound.paths.set(name, cacheKey);
-  }
-
-  function playOverride(sound, originalPlay, name, volume) {
+  function playOverride(sound, originalPlay, name, volume, sample, channel, start) {
     const previousTheme = sound.theme;
     if (previousTheme === "silent") sound.theme = "standard";
     try {
+      if (sample?.buffer && synth) {
+        return synth.play(undefined, start, 0, false, sound, { channel, volume,
+          buffer: sample.buffer, background: true })?.finished;
+      }
       return originalPlay.call(sound, name, volume);
     } finally {
       sound.theme = previousTheme;
@@ -215,17 +228,28 @@
   function playMoveSounds(sound, names, volume = 1) {
     // The move hook acknowledges scheduling immediately. A three-second
     // envelope or a suspended audio device must never hold up a board update.
+    const start = performance.now();
     for (const name of names) {
-      sound.play(name, volume).catch(error => console.warn("Zugklang konnte nicht abgespielt werden", error));
+      sound.play(name, volume, start).catch(error => console.warn("Zugklang konnte nicht abgespielt werden", error));
     }
     return Promise.resolve();
   }
 
+  document.addEventListener("lfs-local-sound", message => {
+    if (typeof message.detail !== "string" || message.detail.length > 200 || document.hidden || !enabled()) return;
+    try {
+      const data = JSON.parse(message.detail);
+      if (typeof data?.san !== "string") return;
+      localGameSounds.push({ san: data.san, assignedOnly: data.assignedOnly === true });
+      flushLocalGameSounds(window.site?.sound);
+    } catch { /* Invalid page event. */ }
+  });
+
   function flushLocalGameSounds(sound) {
     if (!soundSettingsReady || !sound?.play || !sound?.move) return;
-    for (const { san, name, synthOnly } of localGameSounds.splice(0)) {
+    for (const { san, name, synthOnly, assignedOnly } of localGameSounds.splice(0)) {
       if (!enabled()) continue;
-      const playback = name ? sound.play(name) : sound.move({ san, synthOnly });
+      const playback = name ? sound.play(name) : sound.move({ san, synthOnly, assignedOnly });
       Promise.resolve(playback).catch(error => console.warn("Lokaler Spielsound konnte nicht abgespielt werden", error));
     }
   }
@@ -233,12 +257,13 @@
   function installSoundHook(sound) {
     if (!sound || patchedSounds.has(sound) || typeof sound.play !== "function") return;
     patchedSounds.add(sound);
+    routeSiteSamples(sound);
     primeFlip(sound);
     prepareEvents(sound);
     const originalPlay = sound.play;
     const originalMove = sound.move;
 
-    sound.play = async function (name, volume = 1) {
+    sound.play = async function (name, volume = 1, start = performance.now()) {
       if (!enabled()) return originalPlay.call(this, name, volume);
       if (/^(move|capture|check|checkmate|castle|promotion|drop|explosion)$/i.test(name) && puzzleIntro()) return;
       const key = String(name).toLowerCase();
@@ -246,7 +271,7 @@
       const multiplier = Math.max(0, Math.min(1, Number(setting?.volume ?? 100) / 100));
       const source = setting?.source || "website";
       if (source === "off") return;
-      if (source === "synth") return playEvent(key, this, volume);
+      if (source === "synth") return playEvent(key, this, volume, undefined, start);
       const overrideName = `lfs:${name}:${source}`;
 
       if (isPageTransitionSound(name)) {
@@ -258,26 +283,15 @@
         }
       }
 
-      if (source.startsWith("custom:")) {
-        const fileName = source.slice("custom:".length);
-        const dataUrl = Object.hasOwn(customFiles, fileName) ? customFiles[fileName] : undefined;
-        if (dataUrl) {
-          try {
-            await loadCustomSound(this, overrideName, fileName, dataUrl);
-            return await playOverride(this, originalPlay, overrideName, volume * multiplier);
-          } catch (error) {
-            console.warn("Eigener Lichess-Sound konnte nicht geladen werden", error);
-          }
-        }
-      } else if (source.startsWith("pack:")) {
-        const pack = source.slice("pack:".length);
-        const file = `${String(name)[0].toUpperCase()}${String(name).slice(1)}.mp3`;
-        const path = this.url(`${pack}/${file}`);
+      if (source.startsWith("custom:") || source.startsWith("pack:")) {
         try {
-          await this.load(overrideName, path);
-          return await playOverride(this, originalPlay, overrideName, volume * multiplier);
+          const loaded = assignedSample(this, name, key, source);
+          if (loaded) {
+            const sample = loaded.buffer ? loaded : await loaded;
+            return await playOverride(this, originalPlay, overrideName, volume * multiplier, sample, key, start);
+          }
         } catch (error) {
-          console.warn(`Lichess-Soundpack ${pack} konnte nicht geladen werden`, error);
+          console.warn("Zugewiesener Lichess-Klang konnte nicht geladen werden", error);
         }
       }
 
@@ -304,13 +318,16 @@
         if (!options?.name && san.includes("#")) eventNames.push("checkmate");
         else if (!options?.name && san.includes("+")) eventNames.push("check");
 
+        if (options?.assignedOnly) {
+          return playMoveSounds(this, eventNames.filter(custom), options.volume);
+        }
         if (options?.synthOnly) {
           return playMoveSounds(this, eventNames.filter(name => soundSettings[name]?.source === "synth"), options.volume);
         }
         if (!music) {
           // A single throttled site call may combine two effects. Route each
-          // once when a synth is involved, preserving the check after a capture.
-          if (!replace && !eventNames.some(name => ["synth", "off"].includes(soundSettings[String(name).toLowerCase()]?.source))) {
+          // once for assigned sounds, preserving the check after a capture.
+          if (!replace && !eventNames.some(custom)) {
             return originalMove.call(this, options);
           }
           return playMoveSounds(this, eventNames, options?.volume);
@@ -366,6 +383,7 @@
     if (event.source !== window || event.origin !== location.origin) return;
     if (event.data?.channel === channel) {
       pluginEnabled = event.data.enabled !== false;
+      globalThis.LichessReverb?.configure(pluginEnabled ? event.data.reverb : { enabled: false });
       const previous = soundSettings;
       soundSettings = event.data.settings && typeof event.data.settings === "object" ? event.data.settings : {};
       if (!pluginEnabled) synth?.cancelAll?.();
@@ -377,10 +395,15 @@
         }
       }
       customFiles = { ...customFiles, ...(event.data.files && typeof event.data.files === "object" ? event.data.files : {}) };
+      for (const key of assignedSamples.keys()) {
+        if (!pluginEnabled || previous[key]?.source !== soundSettings[key]?.source) assignedSamples.delete(key);
+      }
       soundSettingsReady = true;
       prepareEvents(window.site?.sound);
       if (window.site?.sound) preloadPageTransitionSounds(window.site.sound);
       flushLocalGameSounds(window.site?.sound);
+    } else if (event.data?.channel === "lfs-reverb" && pluginEnabled) {
+      globalThis.LichessReverb?.configure(event.data.reverb);
     } else if (event.data?.channel === "lfs-maia-sound") {
       const { san, name } = event.data;
       if (typeof san === "string") localGameSounds.push({ san, synthOnly: event.data.synthOnly === true });

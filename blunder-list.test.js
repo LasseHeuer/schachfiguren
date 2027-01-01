@@ -401,6 +401,26 @@ test("stops importing after 500 new blunders", async () => {
   assert.match(api.getMessage(), /500/);
 });
 
+test("Self Play emits a capture when the board applies the move, including a deferred update", () => {
+  const { api, dispatched } = loadList("puzzle-playlist.js", `
+    send() {
+      localGameMode = "self-play";
+      flipSettings = { boardFlipEnabled: true };
+      maiaFrame = { contentWindow: {} };
+      maiaBoard = { update(state, apply) { globalThis.land = () => apply(state); } };
+      handleMaiaMessage({ source: maiaFrame.contentWindow, origin: extensionOrigin(),
+        data: { type: "lfs-maia-board-state", soundSan: "exd5+", beforeFlip: true } });
+    },
+    land() { globalThis.land(); }
+  `, { CustomEvent, URL, chrome: { runtime: { getURL: path => "chrome-extension://fixture/" + path } } });
+  api.send();
+  assert.equal(dispatched.length, 0);
+  api.land();
+  assert.equal(dispatched.length, 1);
+  assert.equal(dispatched[0].type, "lfs-local-sound");
+  assert.deepEqual(JSON.parse(dispatched[0].detail), { san:"exd5+", assignedOnly:true });
+});
+
 test("Self Play skips only the move sound preceding an enabled flip", () => {
   const messages = [];
   const { api } = loadList("puzzle-playlist.js", `

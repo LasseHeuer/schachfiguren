@@ -31,7 +31,7 @@
     },
     {
       "matches": ["https://lichess.org/*"],
-      "js": ["round-guard.js", "colors.js", "graph.js", "move-animation-main.js", "flip-sound.js", "sounds-main.js", "move-preview-main.js", "blunder-training-main.js", "dist/bot-analysis-main.js"],
+      "js": ["round-guard.js", "colors.js", "graph.js", "move-animation-main.js", "sound-reverb.js", "flip-sound.js", "sounds-main.js", "move-preview-main.js", "blunder-training-main.js", "dist/bot-analysis-main.js"],
       "run_at": "document_start",
       "world": "MAIN"
     },

@@ -145,14 +145,14 @@
       [2.53, .42, .34, .55], [1.26, .6, .43, .56], [3.77, .35, .59, .25], [2.01, .63, .67, .64]],
   };
 
-  function synthesize(ctx, patch, clock, duration, master = 1, reverse = false, onEnd) {
+  function synthesize(ctx, patch, clock, duration, master = 1, reverse = false, onEnd, destination = ctx.destination) {
     const sources = [];
     function gain(target) {
       const node = ctx.createGain();
       node.connect(target);
       return node;
     }
-    const output = gain(ctx.destination);
+    const output = gain(destination);
     const safety = gain(output);
     const pan = ctx.createStereoPanner();
     pan.connect(safety);
@@ -232,13 +232,12 @@
     };
   }
 
-  // Keep the prepared flip separate. Frequent short events share a bounded
-  // cache so even a fully customized countdown cannot evict the flip.
-  const clips = new Map(), voices = new Map();
-  const flip = "flip";
+  // Protect board cues from unrelated notifications and countdowns.
+  const clips = new Map(), voices = new Set();
+  const flip = "flip", frequent = new Set([flip, "select", "move", "capture", "check", "hover", "target"]);
   let context;
   const rate = 48000;
-  const clipKey = (patch, length, reverse) => JSON.stringify([patch, Math.round(length * 1000), !!reverse]);
+  const destination = ctx => globalThis.LichessReverb?.input(ctx) ?? ctx.destination;
 
   function quietLead(buffer) {
     // Look only at the first 100 ms. Reserve at most the fade below -60 dBFS
@@ -256,16 +255,46 @@
     const buffer = await offline.startRendering();
     clip.lead = quietLead(buffer);
     clip.buffer = buffer;
+    fillPlayers(clip);
   }
 
-  function cacheClip(patch, length, reverse, channel) {
-    if (!globalThis.OfflineAudioContext) return;
-    const key = clipKey(patch, length, reverse);
-    if (clips.get(channel)?.key === key) return;
-    const clip = { key };
-    clips.delete(channel);
-    if (channel !== flip && clips.size - Number(clips.has(flip)) >= 8) {
-      clips.delete([...clips.keys()].find(id => id !== flip));
+  // Settings are snapshots. On the common path both the validated curves
+  // and the rendered buffer are found by identity, with no serialization.
+  function findClip(value, duration, reverse, channel) {
+    const clip = clips.get(channel);
+    if (!clip || clip.reverse !== reverse || (clip.patch.sync && Math.abs(clip.length - duration) > .001)) return;
+    if (clip.value !== value) {
+      // The flip arrives as a new object through a cross-world DOM event.
+      if (clip.key !== JSON.stringify(value)) return;
+      clip.value = value;
+    }
+    return clip;
+  }
+
+  function discardPlayers(clip) {
+    for (const { source, gain } of clip.players) {
+      source.onended = null;
+      source.disconnect();
+      gain.disconnect();
+    }
+    clip.players.length = 0;
+  }
+
+  function cacheClip(value, duration, reverse, channel) {
+    if (!globalThis.OfflineAudioContext || findClip(value, duration, reverse, channel)) return;
+    const patch = normalize(value), length = patch.sync ? duration : patch.duration;
+    const clip = { channel, value, patch, length, reverse, key: JSON.stringify(value), players: [] };
+    if (clips.has(channel)) {
+      discardPlayers(clips.get(channel));
+      clips.delete(channel);
+    }
+    if (clips.size >= 16) {
+      for (const id of clips.keys()) {
+        if (frequent.has(id)) continue;
+        discardPlayers(clips.get(id));
+        clips.delete(id);
+        break;
+      }
     }
     clips.set(channel, clip);
     renderClip(patch, length, reverse, clip).catch(() => {
@@ -293,33 +322,89 @@
   // Translate the first writable audio frame into the same time coordinates
   // as document.timeline. currentTime alone describes rendering, not output.
   const lastOutput = new WeakMap();
-  function outputPlan(ctx, requested, lead = 0, display = refresh) {
+  function firstFrame(ctx, now, clock, display) {
     const stamp = ctx.getOutputTimestamp?.();
-    const now = performance.now(), clock = ctx.currentTime;
     const quantum = 128 / ctx.sampleRate;
     // At startup Chrome clamps contextTime near zero while filling the
     // output queue. That first timestamp would underestimate the latency.
     const measured = stamp?.contextTime > quantum && stamp.performanceTime > 0 &&
       Math.abs(now - stamp.performanceTime) < 250
       ? stamp.performanceTime - now + (clock - stamp.contextTime) * 1000 : NaN;
-    const fallback = ((ctx.baseLatency || 0) + (ctx.outputLatency || lastOutput.get(ctx) || 0)) * 1000;
-    const latency = measured >= 0 && measured <= 500 ? measured : clamp(fallback, 0, 500);
-    const first = now + latency + quantum * 1000 - display;
-    const start = Math.max(requested, now, first - lead);
-    return { start, when: clock + quantum + Math.max(0, start - first) / 1000,
+    const latency = measured >= 0 && measured <= 500 ? measured :
+      clamp(((ctx.baseLatency || 0) + (ctx.outputLatency || lastOutput.get(ctx) || 0)) * 1000, 0, 500);
+    return { first: now + latency + quantum * 1000 - display, when: clock + quantum };
+  }
+
+  // Voices dispatched in the same render quantum use one clock reading.
+  // Refresh after a resume even if currentTime did not advance.
+  let frame;
+  function outputPlan(ctx, requested, lead = 0, display = refresh, shared = false) {
+    const now = performance.now(), clock = ctx.currentTime;
+    let base;
+    if (!shared) base = firstFrame(ctx, now, clock, display);
+    else {
+      if (frame?.ctx !== ctx || clock !== frame.clock || now - frame.now > 3) {
+        frame = { ctx, now, clock, requested, ...firstFrame(ctx, now, clock, display) };
+      }
+      base = frame;
+    }
+    const first = base.first;
+    const start = Math.max(requested, shared && base.requested === requested ? base.now : now, first - lead);
+    return { start, when: base.when + Math.max(0, start - first) / 1000,
       offset: Math.max(0, first - start) / 1000 };
   }
 
-  function playClip(ctx, buffer, plan, master, onEnd) {
+  function createPlayer(ctx, buffer, level = 1) {
     const source = ctx.createBufferSource(), gain = ctx.createGain();
     source.buffer = buffer;
-    source.connect(gain).connect(ctx.destination);
-    gain.gain.setValueAtTime(master, plan.when);
-    source.onended = () => { source.disconnect(); gain.disconnect(); onEnd(); };
+    source.connect(gain).connect(destination(ctx));
+    if (level !== 1) gain.gain.value = level;
+    const player = { source, gain, level };
+    source.onended = () => {
+      source.disconnect();
+      gain.disconnect();
+      player.onEnd();
+      if (player.clip) fillPlayers(player.clip);
+    };
+    return player;
+  }
+
+  // Buffer sources are single use. Connect a small reserve outside pointer
+  // handling; a burst beyond the reserve is still scheduled immediately.
+  function fillPlayers(clip) {
+    if (!context || context.state === "closed" || !clip.buffer || !frequent.has(clip.channel)
+        || clips.get(clip.channel) !== clip) return;
+    if (clip.context !== context) {
+      discardPlayers(clip);
+      clip.context = context;
+    }
+    if (clip.players.length >= 8) return;
+    const level = clamp(clip.site?.getVolume?.() ?? 1, 0, 1);
+    while (clip.players.length < 8) clip.players.push(createPlayer(context, clip.buffer, level));
+  }
+
+  let pendingFill = false;
+  function refill() {
+    pendingFill = false;
+    for (const clip of clips.values()) fillPlayers(clip);
+  }
+
+  function playClip(ctx, clip, plan, master, onEnd) {
+    const ready = clip.context === ctx && clip.players?.pop();
+    // Usually the end of one voice replenishes the pool. Refill earlier
+    // only during a sustained burst that could exhaust it before then.
+    if (ready && clip.players.length <= 2 && !pendingFill && globalThis.setTimeout) {
+      pendingFill = true;
+      setTimeout(refill, 0);
+    }
+    const player = ready || createPlayer(ctx, clip.buffer, master);
+    const { source, gain } = player;
+    player.onEnd = onEnd;
+    if (ready) player.clip = clip;
+    if (master !== player.level) gain.gain.value = master;
     source.start(plan.when, plan.offset);
     return () => {
       const now = ctx.currentTime;
-      gain.gain.cancelScheduledValues(now);
       gain.gain.setValueAtTime(master, now);
       gain.gain.linearRampToValueAtTime(0, now + .004);
       source.stop(now + .004);
@@ -329,6 +414,7 @@
   // Resolve the site's context before the click. Keep its volume, autostart
   // permissions and output device, and avoid constructing a second one.
   function getContext(siteSound) {
+    if (siteSound?.ctx && siteSound.ctx.state !== "closed") return siteSound.ctx;
     if (context && context.state !== "closed") return context;
     const shared = siteSound?.ctxPromise;
     if (shared) return shared;
@@ -355,14 +441,18 @@
   function prepare(value, siteSound, duration = 510, reverse = false, channel = flip) {
     if (value?.enabled === false || value?.volume === 0 || siteSound?.theme === "silent") return;
     measureRefresh();
-    const patch = normalize(value);
-    cacheClip(patch, patch.sync ? duration : patch.duration, reverse, channel);
+    cacheClip(value, duration, reverse, channel);
+    const clip = clips.get(channel);
+    if (clip) clip.site = siteSound;
     // At document_start Lichess may still be loading. Its sound hook calls
     // prepare again once we can share its context. Popup passes null.
     if (siteSound === undefined) return;
     if (context && context.state !== "closed") return unlock();
     const warm = async () => {
-      context = await getContext(siteSound);
+      const ctx = await getContext(siteSound);
+      context = ctx;
+      destination(ctx);
+      refill();
       unlock();
     };
     if (siteSound?.ctxPromise) warm().catch(() => {});
@@ -370,78 +460,83 @@
   }
 
   function cancel(channel = flip) {
-    const voice = voices.get(channel);
-    if (!voice) return;
-    voice.finish();
-    voice.stop?.();
+    for (const stop of voices) if (stop.channel === channel) stop();
   }
 
   function cancelAll() {
-    for (const channel of voices.keys()) cancel(channel);
+    for (const stop of voices) stop();
   }
 
-  function play(value, startMs, durationMs, reverse, siteSound, { channel = flip, volume = 1, background = false } = {}) {
-    cancel(channel);
-    const patch = normalize(value);
+  function play(value, startMs, durationMs, reverse = false, siteSound,
+      { channel = flip, volume = 1, background = false, buffer } = {}) {
+    // Preview edits replace each other. Real game events, including two
+    // captures on the same channel, get independent lifetimes and gains.
+    if (channel === "preview") cancel(channel);
     const master = clamp(siteSound?.getVolume?.() ?? 1, 0, 1) * clamp(volume, 0, 1);
-    if (!patch.enabled || !patch.volume || !master || siteSound?.theme === "silent") return;
-    const length = patch.sync ? durationMs : patch.duration;
-    const key = clipKey(patch, length, reverse);
-    const voice = {};
-    voices.set(channel, voice);
-    const active = () => voices.get(channel) === voice;
-    const stop = () => { if (active()) cancel(channel); };
-    stop.finished = new Promise(resolve => {
-      voice.finish = () => {
-        if (active()) voices.delete(channel);
-        resolve();
-      };
-    });
+    if (!master || siteSound?.theme === "silent" || value?.enabled === false || value?.volume === 0) return;
+    const clip = buffer ? { buffer, length: buffer.duration * 1000 } : findClip(value, durationMs, reverse, channel);
+    const patch = clip ? clip.patch : normalize(value);
+    const length = clip ? clip.length : patch.sync ? durationMs : patch.duration;
+    if (voices.size >= 32) {
+      const oldest = voices.values().next().value;
+      oldest();
+    }
+    let halt, resolve;
+    function finish() {
+      if (voices.delete(stop)) resolve();
+    }
+    function stop() {
+      if (!voices.has(stop)) return;
+      finish();
+      halt?.();
+    }
+    stop.channel = channel;
+    stop.finished = new Promise(done => { resolve = done; });
+    voices.add(stop);
     function schedule(ctx, synchronous) {
-      if (!active() || !ctx || (document.hidden && !background)) return voice.finish();
+      if (!voices.has(stop) || !ctx || (document.hidden && !background)) return finish();
       context = ctx;
-      const clip = clips.get(channel);
-      const cached = clip?.buffer && clip.key === key ? clip : null;
+      const cached = clip?.buffer ? clip : null;
       const target = stop.startTime ?? startMs;
       function planStart() {
-        const plan = outputPlan(ctx, target, cached?.lead);
+        const plan = outputPlan(ctx, target, cached?.lead, refresh, synchronous && ctx.state === "running");
         if (synchronous) stop.startTime = plan.start;
         return plan;
       }
       if (ctx.state === "suspended") {
         if (synchronous) planStart();
-        ctx.resume().then(() => ctx.state === "running" ? schedule(ctx, false) : voice.finish()).catch(voice.finish);
+        ctx.resume().then(() => ctx.state === "running" ? schedule(ctx, false) : finish()).catch(finish);
         return;
       }
-      if (ctx.state !== "running") return voice.finish();
+      if (ctx.state !== "running") return finish();
       const plan = cached || !synchronous ? planStart() : null;
       if (!synchronous && channel === flip) {
         // A late unlock cannot move an already visible board. Seek into a
         // prepared clip, or stay silent if the transition has already passed.
         const late = Math.max(0, plan.start - target);
-        if (late >= Math.min(150, length)) return voice.finish();
+        if (late >= Math.min(150, length)) return finish();
         plan.offset += late / 1000;
-        if (plan.offset >= length / 1000) return voice.finish();
+        if (plan.offset >= length / 1000) return finish();
       } else if (!synchronous && performance.now() - target > 150) {
-        return voice.finish();
+        return finish();
       }
-      if (cached) voice.stop = playClip(ctx, cached.buffer, plan, master, voice.finish);
+      if (cached) halt = playClip(ctx, cached, plan, master, finish);
       else {
-        voice.stop = synthesize(ctx, patch, () => planStart().when, length / 1000, master, reverse, voice.finish);
-        globalThis.requestIdleCallback?.(() => {
-          if (active()) cacheClip(patch, length, reverse, channel);
+        halt = synthesize(ctx, patch, () => planStart().when, length / 1000, master, reverse, finish, destination(ctx));
+        if (!clip) globalThis.requestIdleCallback?.(() => {
+          if (voices.has(stop)) cacheClip(value, durationMs, reverse, channel);
         });
       }
     }
     try {
       const ctx = getContext(siteSound);
-      if (ctx?.then) ctx.then(resolved => schedule(resolved, false)).catch(voice.finish);
+      if (ctx?.then) ctx.then(resolved => schedule(resolved, false)).catch(finish);
       else schedule(ctx, true);
-    } catch { return voice.finish(); } // A failed device must never block the board.
+    } catch { return finish(); } // A failed device must never block the board.
     return stop;
   }
 
-  globalThis.LichessFlipSound = { lanes, presets, normalize, sample, toUnit, fromUnit, synthesize, prepare, play, cancel, cancelAll, warming, outputPlan, quietLead };
+  globalThis.LichessFlipSound = { lanes, presets, normalize, sample, toUnit, fromUnit, synthesize, getContext, prepare, play, cancel, cancelAll, warming, outputPlan, quietLead };
   for (const type of ["pointerdown", "keydown"]) globalThis.addEventListener?.(type, unlock, true);
   globalThis.addEventListener?.("pagehide", cancelAll);
   globalThis.document?.addEventListener("visibilitychange", () => { if (document.hidden) cancelAll(); });

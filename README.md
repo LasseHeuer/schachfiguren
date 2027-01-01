@@ -26,6 +26,19 @@ Mit **←** und **→** gehst du in der aktuellen Partie jeweils einen Halbzug z
 
 Auf dem Brett gelten die Lichess-Lautstärke und die Stummschaltung für die erzeugten Klänge. Falls der Browser die Audioausgabe beim ersten Hover sperrt, klicke einmal auf die Seite. Die Erweiterung bleibt bei laufenden eigenen Onlinepartien wie bisher auf die Brettgestaltung beschränkt.
 
+## Gemeinsamer Hall
+
+Unter **Sounds → Gemeinsamer Hall** spielt **Probehören** die Klangvorlagen für Auswahl, Schlag und Drehung kurz hintereinander. Schalte **Hall aktiv** zum Vergleichen aus und wieder ein. Die vier Vorlagen **Studio**, **Kammer**, **Saal** und **Wolke** reichen vom kurzen Raum bis zum langen Ausklang. Beim ersten Start ist **Kammer** mit 15 % Hallanteil aktiv.
+
+- **Hallanteil** regelt die Mischung aus direktem und verhalltem Signal.
+- **Nachhallzeit** legt fest, in welcher Zeit der Hall um etwa 60 dB abklingt.
+- **Vorverzögerung** lässt vor den ersten Reflexionen Platz für den Anschlag. Das Direktsignal bleibt unverzögert.
+- **Dämpfung** nimmt hohe Frequenzen aus dem Hall.
+
+Die Grafik zeigt die berechnete Stereo-Impulsantwort. Die goldene Linie markiert das Direktsignal. Die grünen Flächen darüber und darunter zeigen die Pegelspitzen des linken und rechten Kanals auf einer logarithmischen Skala. Die Zeitachse passt sich an den Raum an.
+
+Die Brettklänge, eigenen Dateien, Soundpacks und regulären Lichess-Samples teilen sich auf der Seite einen Hall. Popup und seitenübergreifende Benachrichtigungen nutzen dieselben Einstellungen in ihrer eigenen Audioausgabe. Der Hall klingt nach dem Ende einzelner Stimmen weiter. Bis zu 32 Stimmen des Klangmoduls können gleichzeitig spielen. In Self Play startet ein zugewiesener Zugklang mit der angezeigten Stellung, auch wenn der Spielstand noch gespeichert wird.
+
 ## Drehton für Rätsel und Self Play
 
 Im Popup unter **Brettdrehung → Klang** oder **Sounds → Drehton bearbeiten** öffnest du den Synthesizer. **Abspielen** zeigt das Brett mit Ton. **Mit Drehung** übernimmt die Dauer einschließlich Nachwippen. Nach einem Partieende setzt der Ton erst beim Eindrehen ein. Ohne Kopplung kannst du 80 bis 3000 ms einstellen.
@@ -62,7 +75,9 @@ Der Build kopiert die unveränderte WASM-Ausgabe von `fairy-stockfish-nnue.wasm@
 
 Gezielte Tests laufen mit `node --test deployment-chess.test.mjs self-play.test.mjs`.
 
-Die Klangtests laufen mit `node --test event-sounds.test.mjs flip-sound.test.mjs`. Für den optionalen Browsertest lädt `node scripts/check-event-sounds.cjs` die Erweiterung in einem temporären Chromium-Profil. Der Test verwendet ein lokales Testbrett, prüft die Speicherung im Popup und rendert alle acht Vorlagen mit Web Audio. `CHROME_PATH` und `PLAYWRIGHT_CORE` funktionieren wie beim folgenden Leistungstest.
+Die Klangtests laufen mit `node --test event-sounds.test.mjs flip-sound.test.mjs sound-reverb.test.mjs`. Für den optionalen Browsertest lädt `node scripts/check-event-sounds.cjs` die Erweiterung in einem temporären Chromium-Profil. Der Test verwendet ein lokales Testbrett, prüft die Speicherung im Popup und rendert alle acht Vorlagen sowie die Hallantwort mit Web Audio. Außerdem löst er sechs überlappende Stimmen aus und prüft das Abspielen eigener Dateien. `CHROME_PATH` und `PLAYWRIGHT_CORE` funktionieren wie beim folgenden Leistungstest.
+
+Mit `node scripts/sound-performance.cjs 0edf55f` vergleichst du den früheren Stand mit deinem Arbeitsverzeichnis. Ohne Commit-Angabe misst das Skript nur die aktuelle Engine. Es gibt Median und 95. Perzentil in Mikrosekunden je Folge aus Auswahl, Schlag und Drehung aus. Gemessen wird die synchrone Arbeit beim Start der Klänge im Browser. Vorberechnung, späteres Auffüllen der Abspielquellen, laufende Audioverarbeitung und Gerätelatenz liegen außerhalb dieses Messfensters. Die Messung umfasst eine einzelne Folge, acht direkt aufeinanderfolgende Wiederholungen, Kurven mit 24 Punkten pro Spur und die erste Folge nach zehn Countdown-Klängen.
 
 ## Laufzeit der Zugvorschau prüfen
 

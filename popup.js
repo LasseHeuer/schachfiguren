@@ -40,8 +40,8 @@
   let customSoundNames = [];
   let pendingCustomSelection;
   let openSoundList;
-  let previewAudio;
   const customSoundCache = new Map();
+  let previewFile;
   globalThis.LichessSettings.bindFineInputs([...controls, ...colorPickerRanges]);
 
   const uiStateKey = "popupUiState";
@@ -305,6 +305,7 @@
   function showSettings(values) {
     const settings = globalThis.LichessSettings.normalize(values);
     currentSettings = settings;
+    reverbEditor.show(settings.soundReverb);
     setCurveTab(activeCurveKey);
     for (const control of controls) {
       const value = settings[control.dataset.setting];
@@ -436,12 +437,20 @@
       soundFolderStatus.textContent = "Ordner „sounds“ waehlen, um diese Datei zu laden und vorzuspielen.";
       return;
     }
-    previewAudio?.pause();
-    previewAudio = new Audio(url);
-    previewAudio.volume = Math.max(0, Math.min(1, Number(volume) / 100));
-    previewAudio.play().catch(() => {
-      soundFolderStatus.textContent = "Soundvorschau konnte nicht abgespielt werden.";
-    });
+    try {
+      const fx = globalThis.LichessFlipSound;
+      const ctx = fx.getContext(null);
+      if (previewFile?.url !== url) {
+        const job = fetch(url).then(response => response.arrayBuffer()).then(bytes => ctx.decodeAudioData(bytes));
+        previewFile = { url, job };
+        job.catch(() => { if (previewFile?.job === job) previewFile = undefined; });
+      }
+      const buffer = await previewFile.job;
+      if (revision !== previewRevision) return;
+      fx.play(undefined, performance.now(), 0, false, null, { buffer, channel: "preview", volume: Number(volume) / 100 });
+    } catch {
+      if (revision === previewRevision) soundFolderStatus.textContent = "Soundvorschau konnte nicht abgespielt werden.";
+    }
   }
 
   const soundEvent = document.getElementById("sound-event");
@@ -486,9 +495,34 @@
   const eventDuration = event => soundCatalog.durationFor(event, currentSettings);
   const eventPatch = event => currentSoundSettings[event.key]?.patch ?? event.patch;
 
+  const reverbEditor = createReverbEditor({
+    save(soundReverb) {
+      currentSettings.soundReverb = soundReverb;
+      chrome.storage.local.set({ soundReverb }, () => {
+        saveStatus.textContent = chrome.runtime.lastError ? "Speichern fehlgeschlagen" : "Hall gespeichert";
+      });
+    },
+    stop: stopSoundPreview,
+    async audition() {
+      stopSoundPreview();
+      const fx = globalThis.LichessFlipSound, revision = previewRevision;
+      const ctx = fx.getContext(null);
+      if (ctx.state === "suspended") await ctx.resume();
+      if (revision !== previewRevision) return;
+      globalThis.LichessReverb.input(ctx);
+      const start = performance.now() + 40;
+      for (const [key, offset] of [["select", 0], ["capture", 115], ["flip", 175]]) {
+        const event = soundCatalog.events.find(item => item.key === key);
+        const patch = event ? { ...event.patch, ...eventPatch(event) } : currentSettings.boardFlipSound;
+        const duration = event ? eventDuration(event) ?? patch.duration : currentSettings.boardFlipDurationMs;
+        fx.play({ ...patch, enabled: true }, start + offset, duration, false, null, { channel: "room-demo" });
+      }
+    },
+  });
+
   function stopSoundPreview() {
     previewRevision++;
-    previewAudio?.pause();
+    globalThis.LichessFlipSound.cancel("room-demo");
     globalThis.LichessFlipSound.cancel("preview");
     eventEditor?.stop();
   }

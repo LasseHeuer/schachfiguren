@@ -361,7 +361,8 @@ function startFlipSound(settings, start, duration, canDefer = false) {
   const reverse = !!settings.boardFlipReverse;
   if (globalThis.LichessFlipSound) return LichessFlipSound.play(patch, start, duration, reverse);
   const id = ++soundSequence;
-  const { variants, ...active } = patch;
+  const primeId = globalThis.LichessSoundCatalog?.preparedFlipId(patch);
+  const active = primeId ? undefined : { ...patch, variants: undefined };
   const stop = () => document.dispatchEvent(new CustomEvent("lfs-flip-cancel", { detail: id }));
   // Synchronous round trip between isolated and MAIN worlds. Never block on
   // a response, and never move a running board after this task has ended.
@@ -377,7 +378,7 @@ function startFlipSound(settings, start, duration, canDefer = false) {
   try {
     const request = new CustomEvent("lfs-flip-sound", {
       cancelable: canDefer,
-      detail: JSON.stringify({ id, patch: active, start, duration, reverse }),
+      detail: JSON.stringify({ id, primeId, patch: active, start, duration, reverse }),
     });
     document.dispatchEvent(request);
     if (request.defaultPrevented) return false;

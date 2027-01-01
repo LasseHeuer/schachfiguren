@@ -77,6 +77,40 @@ piece, square {display:block;position:absolute;width:12.5%;height:12.5%}</style>
     assert.deepEqual((await storage()).hover.patch.points, edited.points);
     assert.ok((await storage()).hover.patch.variants.air);
     console.log("Popup, patch editing, presets, copy, file switch, reload and independent flip passed");
+    await popup.click("#sound-room-page");
+    await popup.waitForSelector("#room-response[aria-label]");
+    await popup.getByRole("button", {name:"Saal", exact:true}).click();
+    await popup.locator("#room-mix").press("ArrowRight");
+    await popup.locator("#room-decay").press("ArrowRight");
+    await popup.waitForSelector('#room-response[aria-label*="2,16 s"]');
+    await popup.click("#room-play");
+    if (process.env.SOUND_SCREENSHOT) await popup.screenshot({path:process.env.SOUND_SCREENSHOT.replace(".png", "-room.png")});
+    assert.ok(await popup.evaluate(() => document.documentElement.scrollWidth <= 340));
+    const ir = await popup.evaluate(async () => {
+      const room = LichessReverb, { soundReverb } = await chrome.storage.local.get("soundReverb");
+      const dry = await room.response({enabled:false});
+      const wet = await room.response(soundReverb);
+      const samples = wet.getChannelData(0), right = wet.getChannelData(1);
+      const power = data => data.reduce((p,x) => p+x*x, 0);
+      return { soundReverb, dry: power(dry.getChannelData(0)), direct:samples[0],
+        silence:power(samples.subarray(1,1250)), wet:power(samples.subarray(1400)),
+        early:power(samples.subarray(5000,10000)), late:power(samples.subarray(75000,80000)),
+        stereo:power(samples.map((v,i) => v-right[i])) };
+    });
+    console.log("Impulse response", ir);
+    assert.deepEqual(ir.soundReverb, {enabled:true, mix:24, decay:2160, predelay:27, damping:37});
+    assert.equal(ir.dry, 1);
+    assert.ok(ir.direct > .9 && ir.direct < 1 && ir.silence < 1e-10);
+    assert.ok(ir.wet > .005 && ir.stereo > .005 && ir.early > 100 * ir.late && ir.late > 0);
+    await popup.click("#room-enabled");
+    await popup.waitForSelector('#room-response[aria-label*="kein Hall"]');
+    await popup.reload();
+    await popup.click("#sound-room-page");
+    await popup.waitForSelector('#room-response[aria-label*="kein Hall"]');
+    assert.equal(await popup.isChecked("#room-enabled"), false);
+    assert.equal(await popup.inputValue("#room-mix"), "24");
+    await popup.click("#room-enabled");
+    await popup.click("#sound-events-page");
     const levels = await popup.evaluate(async () => {
       const fx = LichessFlipSound;
       const levels = {};
@@ -105,7 +139,20 @@ piece, square {display:block;position:absolute;width:12.5%;height:12.5%}</style>
         return voice;
       };
       const ctx = new AudioContext();
-      window.site = { sound: { ctxPromise:Promise.resolve(ctx), getVolume:()=>.65, theme:"standard",
+      const convolver = ctx.createConvolver.bind(ctx);
+      window.rooms = 0;
+      ctx.createConvolver = () => { rooms++; return convolver(); };
+      const node = ctx.createGain(), connect = node.connect.bind(node);
+      node.connect(ctx.destination);
+      window.siteConnections = 0;
+      node.connect = dest => {
+        if (dest === LichessReverb.input(ctx)) siteConnections++;
+        return connect(dest);
+      };
+      window.fileLoads = [];
+      const sample = { node, buffer: ctx.createBuffer(1, ctx.sampleRate / 5, ctx.sampleRate) };
+      window.site = { sound: { ctx, ctxPromise:Promise.resolve(ctx), getVolume:()=>.65, theme:"standard",
+        load: async name => { fileLoads.push(name); return sample; },
         resolvePath:()=>null, play:name => calls.push(["original", name]), move:opts => calls.push(["native move",opts.san]) } };
     });
     await page.mouse.click(10, 10);
@@ -168,6 +215,62 @@ piece, square {display:block;position:absolute;width:12.5%;height:12.5%}</style>
     const notified = await page.evaluate(() => site.sound.play("genericNotify"));
     assert.equal(notified, true);
     console.log("Across-navigation notification accepted");
+
+    const burst = await page.evaluate(async () => {
+      const fx = LichessFlipSound, original = fx.play;
+      const voices = [], starts = [];
+      fx.play = (...args) => {
+        const voice = original(...args);
+        voices.push(voice);
+        starts.push(args[1]);
+        return voice;
+      };
+      const emit = (key, data) => document.dispatchEvent(new CustomEvent(key, {detail:JSON.stringify(data)}));
+      emit("lfs-flip-prime", {patch:{preset:"air"},duration:510,reverse:false,primeId:7});
+      await new Promise(resolve => setTimeout(resolve, 120));
+      calls.length = starts.length = voices.length = 0;
+      emit("lfs-board-sound", { key:"select" });
+      emit("lfs-local-sound", { san:"exd5+", assignedOnly:true });
+      emit("lfs-local-sound", { san:"Qxf7+", assignedOnly:true });
+      emit("lfs-flip-sound", {id:123, primeId:7, start:performance.now(), duration:510, reverse:false});
+      const completed = [];
+      voices.forEach((v,i) => v.finished.then(() => completed.push(i)));
+      await Promise.resolve();
+      const early = completed.slice();
+      fx.play = original;
+      const keys = calls.map(c=>c[0] ?? "flip");
+      const scheduled = voices.map(v=>v.startTime);
+      await Promise.all(voices.map(v=>v.finished));
+      await site.sound.load("victory");
+      await site.sound.load("victory");
+      return { keys, early, scheduled, starts, rooms, siteConnections };
+    });
+    console.log("Rapid board voices", burst);
+    assert.deepEqual(burst.keys, ["select","capture","check","capture","check","flip"]);
+    assert.deepEqual(burst.early, []);
+    assert.ok(burst.scheduled.every(Number.isFinite));
+    assert.equal(burst.starts[1], burst.starts[2]);
+    assert.equal(burst.starts[3], burst.starts[4]);
+    assert.equal(burst.rooms, 1);
+    assert.equal(burst.siteConnections, 1);
+
+    await popup.evaluate(async () => {
+      const { soundSettings } = await chrome.storage.local.get("soundSettings");
+      soundSettings.move = { source:"custom:choose.wav", volume:50 };
+      await chrome.storage.local.set({soundSettings});
+    });
+    await page.waitForFunction(() => fileLoads.some(name => name.includes("choose.wav")));
+    const samples = await page.evaluate(async () => {
+      calls.length = 0;
+      await Promise.all([site.sound.play("move"), site.sound.play("move")]);
+      return [calls, fileLoads.filter(name=>name.includes("choose.wav")).length, rooms];
+    });
+    assert.deepEqual(samples, [[["move",0,true],["move",0,true]],1,1]);
+    const file = await popup.evaluate(() => chrome.runtime.sendMessage({
+      type:"lfs-audio-play", url:chrome.runtime.getURL("sounds/choose.wav"), volume:.1,
+    }));
+    assert.equal(file.ok, true);
+    console.log("Native output, cached file voices and offscreen playback passed");
 
     assert.deepEqual(errors, []);
   } finally {

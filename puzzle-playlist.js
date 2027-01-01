@@ -363,10 +363,7 @@
     const patch = flipSettings.boardFlipSound;
     if (!pluginEnabled || !flipSettings.boardFlipEnabled || flipSettings.disableAnimations ||
         patch?.enabled === false || patch?.volume === 0 || reducedMotion()) return;
-    const { variants, ...active } = patch ?? {};
-    document.dispatchEvent(new CustomEvent("lfs-flip-prime", {
-      detail: JSON.stringify({ patch: active, duration: flipSettings.boardFlipDurationMs, reverse: flipSettings.boardFlipReverse }),
-    }));
+    globalThis.LichessSoundCatalog?.primeFlip(patch, flipSettings.boardFlipDurationMs, flipSettings.boardFlipReverse);
   }
   const timelinePieceElements = new Map();
   const timelineStartPx = 40;
@@ -1025,6 +1022,15 @@
   }
 
   function renderMaiaBoardDetails(state) {
+    // The board may defer an update until a previous flip has landed.
+    // Trigger at application time, not when the iframe message arrives.
+    if (typeof state.soundSan === "string") {
+      const assignedOnly = !!(state.beforeFlip && localGameMode === "self-play" &&
+        flipSettings.boardFlipEnabled && !flipSettings.disableAnimations && !document.hidden && !reducedMotion());
+      document.dispatchEvent(new CustomEvent("lfs-local-sound", {
+        detail: JSON.stringify({ san: state.soundSan, assignedOnly }),
+      }));
+    }
     const app = maiaPage?.querySelector(".round__app");
     if (app && typeof state.fen === "string") app.dataset.fen = state.fen;
     if (app && localGameMode === "self-play") {

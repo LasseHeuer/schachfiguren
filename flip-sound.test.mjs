@@ -155,7 +155,7 @@ test("prepared playback only queues one stereo clip, reuses it and honours a lat
   assert.equal(ctx.sources.length, 2);
 });
 
-test("overlapping event channels preserve the flip, restart only themselves and release on end", async () => {
+test("repeated events overlap each other and the flip, and release independently", async () => {
   const ctx = audioContext();
   const isolated = { document: { hidden: false, addEventListener() {} }, performance: { now: () => 10 } };
   vm.runInNewContext(readFileSync(new URL("./flip-sound.js", import.meta.url), "utf8"), isolated);
@@ -167,13 +167,12 @@ test("overlapping event channels preserve the flip, restart only themselves and 
   const [a, b, c] = [ctx.sources[0], ctx.sources[2], ctx.sources[4]];
   const end = a.endTime;
   const next = play("hover");
-  await hover.finished;
-  assert.equal(c.endTime, 10.004);
+  assert.equal(c.endTime, end, "retriggering does not truncate the previous voice");
   assert.equal(a.endTime, end);
   assert.equal(b.endTime, end);
   const d = ctx.sources[6];
   for (const source of ctx.sources.slice(2, 6)) source.onended();
-  await check.finished;
+  await Promise.all([check.finished, hover.finished]);
   fx.cancel();
   await flip.finished;
   assert.equal(a.endTime, 10.004);

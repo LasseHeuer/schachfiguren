@@ -163,6 +163,34 @@ test("custom files and pack volumes remain independent of inactive synth patches
   ]);
 });
 
+test("local captures use one synchronous timestamp, even when followed by a flip", () => {
+  const { calls, configure, document, catalog, fx, prepared } = fixture();
+  configure({capture:synth, check:synth});
+  const capture = () => document.dispatchEvent(new CustomEvent("lfs-local-sound", {
+    detail: JSON.stringify({san:"exd5+", assignedOnly:true}),
+  }));
+  capture();
+  assert.deepEqual(calls.splice(0), [["capture","impact",1,210,100],["check","chime",1,350,100]]);
+  configure({capture:{source:"website"}, check:synth});
+  assert.deepEqual(calls.splice(0), [["cancel","capture"]]);
+  capture();
+  assert.deepEqual(calls.splice(0).map(call => call[0]), ["check"]);
+  const patch = LichessFlipSound.normalize({preset:"wood"});
+  catalog.primeFlip(patch, 510, false);
+  assert.equal(prepared.at(-1)[1], "wood");
+  const primeId = catalog.preparedFlipId(patch);
+  assert.ok(primeId);
+  assert.equal(catalog.preparedFlipId({...patch}), undefined);
+  const play = id => document.dispatchEvent(new CustomEvent("lfs-flip-sound", {
+    detail: JSON.stringify({id:3, primeId:id, start:100, duration:510, reverse:false}),
+  }));
+  const played = [];
+  fx.play = value => { played.push(value.preset); };
+  play(primeId);
+  play(primeId + 1);
+  assert.deepEqual(played, ["wood"]);
+});
+
 test("Self Play before a flip plays only assigned synth sounds, including queued results", () => {
   const { calls, configure, window, catalog } = fixture();
   const send = data => window.postMessage({channel:"lfs-maia-sound", ...data});

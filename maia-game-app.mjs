@@ -442,10 +442,15 @@ function saveStrength() {
   return chrome.storage.local.set({ [STORAGE_KEY]: strength });
 }
 
+chrome.storage.onChanged?.addListener((changes, area) => {
+  if (area === "local" && changes.soundReverb) globalThis.LichessReverb?.configure(changes.soundReverb.newValue);
+});
+
 async function loadSettings() {
   const keys = Object.keys(globalThis.LichessSettings?.defaults ?? {});
   const stored = await chrome.storage.local.get([...(selfPlay ? [SELF_PLAY_KEY] : [STORAGE_KEY, SETUP_KEY, ...Object.values(BOT_STYLE_KEYS), BOT_LEVEL_KEY, ...Object.keys(LC0_MODELS).map(id => "lc0FigureOdds:" + id)]), ...keys]);
   if (globalThis.LichessSettings) pieceSettings = globalThis.LichessSettings.normalize(stored);
+  globalThis.LichessReverb?.configure(stored.soundReverb);
   if (selfPlay) return loadSelfPlay(stored[SELF_PLAY_KEY]);
   strength = stored[STORAGE_KEY] ? ratings.normalizeState(stored[STORAGE_KEY]) : ratings.createState();
   unlockedBotElo = readUnlockedBotElo(stored[BOT_LEVEL_KEY]);
@@ -495,7 +500,7 @@ function selectReserveRole(role) {
 
 let stopLocalFlip;
 
-function renderBoard({ flip = false, entering = false, committedMove, finishedTransition = false } = {}) {
+function renderBoard({ flip = false, entering = false, committedMove, soundSan, finishedTransition = false } = {}) {
   if (!game) return;
   stopLocalFlip?.();
   const snapshot = game.history[game.view];
@@ -524,7 +529,10 @@ function renderBoard({ flip = false, entering = false, committedMove, finishedTr
       if (!dests.has(from)) dests.set(from, []);
       if (!dests.get(from).includes(to)) dests.get(from).push(to);
     }
+    // Send SAN with the first displayed position. Persistence can complete
+    // many frames later, when the next board is already ready to turn.
     window.parent.postMessage({ type: "lfs-maia-board-state", flip, entering, finishedTransition,
+      soundSan: committedMove ? makeSan(source, committedMove) : soundSan, beforeFlip: !!committedMove,
       clockId: gameClock && !savingSelfPlay ? clockId : null, fen: positionToFen(position).replace(/\[.*\]/, ""),
       replay: selfPlay && flip ? game.history.slice(-11, -1).map(entry => ({
         fen: positionToFen(entry.position).replace(/\[.*\]/, ""),
@@ -540,6 +548,7 @@ function renderBoard({ flip = false, entering = false, committedMove, finishedTr
       promotionSquare: promotion && squareName(promotion.moves[0].to), reserve, dropTargets: dropTargets.map(squareName) }, "https://lichess.org");
     return;
   }
+  if (soundSan || committedMove) notifyParent("sound", { san: soundSan ?? makeSan(source, committedMove), beforeFlip: !!committedMove });
   const reserveElement = document.querySelector("#self-play-reserve");
   reserveElement.hidden = !reserve;
   reserveElement.replaceChildren();
@@ -1226,7 +1235,6 @@ async function saveSelfPlayMove(move, resign = false) {
       notifyParent("timeout", { message: gameResultText(selfPlayState.lastResult) });
     } else if (resign && result) notifyResultSound("loss");
     if (playedMove) {
-      notifyParent("sound", { san: result, beforeFlip: !!selfPlayState.active });
       const outcome = selfPlayState.lastResult;
       if (outcome) notifyResultSound(outcome.winner ? "win" : "draw");
     }
@@ -1673,7 +1681,6 @@ function playMove(move, analysis = false) {
   const from = move.from;
   const to = moveDestination(position, move);
   currentGame.position.play(move);
-  notifyParent("sound", { san });
   currentGame.moves.push({ san });
   currentGame.lastMove = { from, to };
   currentGame.history.push({ position: position.clone(), lastMove: currentGame.lastMove });
@@ -1682,7 +1689,7 @@ function playMove(move, analysis = false) {
   ui.promotionChoices.hidden = true;
   ui.moveChoices.hidden = true;
   renderMoves();
-  renderBoard();
+  renderBoard({ soundSan: san });
 
   const key = positionKey(position);
   const repetitions = (currentGame.repetition.get(key) ?? 0) + 1;

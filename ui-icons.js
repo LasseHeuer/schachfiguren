@@ -6,6 +6,7 @@
   const star = "M12 1.8l3.1 6.5 7.1 1-5.2 5 .9 7.1-5.9-3.2-5.9 3.2.9-7.1-5.2-5 7.1-1Z";
   const shapes = {
     play: "M5 2.8 21 12 5 21.2Z",
+    reverb: "M2 2h2v20H2Zm4 3h2v14H6Zm4 2h2v10h-2Zm4 2h2v6h-2Zm4 1.5h2v3h-2Z",
     wave: "M2 9h2v6H2Zm4-4h2v14H6Zm5-3h2v20h-2Zm5 5h2v10h-2Zm4 3h2v4h-2Z",
     preview: ring(5.5, 18.5, 3.7) + ring(5.5, 18.5, 1.6)
       + "M9 13l7.6-7.6h-5.8l2.4-2.6H21v7.8L18.4 13V7.2L11 14.8Z",

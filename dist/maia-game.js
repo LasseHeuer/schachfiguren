@@ -334,7 +334,8 @@
     const reverse = !!settings.boardFlipReverse;
     if (globalThis.LichessFlipSound) return LichessFlipSound.play(patch, start, duration, reverse);
     const id = ++soundSequence;
-    const { variants, ...active } = patch;
+    const primeId = globalThis.LichessSoundCatalog?.preparedFlipId(patch);
+    const active = primeId ? void 0 : { ...patch, variants: void 0 };
     const stop = () => document.dispatchEvent(new CustomEvent("lfs-flip-cancel", { detail: id }));
     function clock(event) {
       if (typeof event.detail !== "string" || event.detail.length > 128) return;
@@ -348,7 +349,7 @@
     try {
       const request = new CustomEvent("lfs-flip-sound", {
         cancelable: canDefer,
-        detail: JSON.stringify({ id, patch: active, start, duration, reverse })
+        detail: JSON.stringify({ id, primeId, patch: active, start, duration, reverse })
       });
       document.dispatchEvent(request);
       if (request.defaultPrevented) return false;
@@ -3091,10 +3092,14 @@
   function saveStrength() {
     return chrome.storage.local.set({ [STORAGE_KEY]: strength });
   }
+  chrome.storage.onChanged?.addListener((changes, area) => {
+    if (area === "local" && changes.soundReverb) globalThis.LichessReverb?.configure(changes.soundReverb.newValue);
+  });
   async function loadSettings() {
     const keys = Object.keys(globalThis.LichessSettings?.defaults ?? {});
     const stored = await chrome.storage.local.get([...selfPlay ? [SELF_PLAY_KEY] : [STORAGE_KEY, SETUP_KEY, ...Object.values(BOT_STYLE_KEYS), BOT_LEVEL_KEY, ...Object.keys(LC0_MODELS).map((id) => "lc0FigureOdds:" + id)], ...keys]);
     if (globalThis.LichessSettings) pieceSettings = globalThis.LichessSettings.normalize(stored);
+    globalThis.LichessReverb?.configure(stored.soundReverb);
     if (selfPlay) return loadSelfPlay(stored[SELF_PLAY_KEY]);
     strength = stored[STORAGE_KEY] ? ratings.normalizeState(stored[STORAGE_KEY]) : ratings.createState();
     unlockedBotElo = readUnlockedBotElo(stored[BOT_LEVEL_KEY]);
@@ -3140,7 +3145,7 @@
     renderBoard();
   }
   var stopLocalFlip;
-  function renderBoard({ flip = false, entering = false, committedMove, finishedTransition = false } = {}) {
+  function renderBoard({ flip = false, entering = false, committedMove, soundSan, finishedTransition = false } = {}) {
     if (!game) return;
     stopLocalFlip?.();
     const snapshot = game.history[game.view];
@@ -3169,6 +3174,8 @@
         flip,
         entering,
         finishedTransition,
+        soundSan: committedMove ? makeSan(source, committedMove) : soundSan,
+        beforeFlip: !!committedMove,
         clockId: gameClock && !savingSelfPlay ? clockId : null,
         fen: positionToFen(position).replace(/\[.*\]/, ""),
         replay: selfPlay && flip ? game.history.slice(-11, -1).map((entry) => ({
@@ -3195,6 +3202,7 @@
       }, "https://lichess.org");
       return;
     }
+    if (soundSan || committedMove) notifyParent("sound", { san: soundSan ?? makeSan(source, committedMove), beforeFlip: !!committedMove });
     const reserveElement = document.querySelector("#self-play-reserve");
     reserveElement.hidden = !reserve;
     reserveElement.replaceChildren();
@@ -3866,7 +3874,6 @@
         notifyParent("timeout", { message: gameResultText(selfPlayState.lastResult) });
       } else if (resign && result) notifyResultSound("loss");
       if (playedMove) {
-        notifyParent("sound", { san: result, beforeFlip: !!selfPlayState.active });
         const outcome = selfPlayState.lastResult;
         if (outcome) notifyResultSound(outcome.winner ? "win" : "draw");
       }
@@ -4317,7 +4324,6 @@
     const from = move.from;
     const to = moveDestination(position, move);
     currentGame.position.play(move);
-    notifyParent("sound", { san });
     currentGame.moves.push({ san });
     currentGame.lastMove = { from, to };
     currentGame.history.push({ position: position.clone(), lastMove: currentGame.lastMove });
@@ -4326,7 +4332,7 @@
     ui.promotionChoices.hidden = true;
     ui.moveChoices.hidden = true;
     renderMoves();
-    renderBoard();
+    renderBoard({ soundSan: san });
     const key = positionKey2(position);
     const repetitions = (currentGame.repetition.get(key) ?? 0) + 1;
     currentGame.repetition.set(key, repetitions);

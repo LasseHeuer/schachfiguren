@@ -89,16 +89,16 @@ async function ensureOffscreenDocument() {
 
 async function preloadSound(url) {
   try {
-    await ensureOffscreenDocument();
-    await chrome.runtime.sendMessage({ type: "lfs-offscreen-preload", url });
+    const [, { soundReverb }] = await Promise.all([ensureOffscreenDocument(), chrome.storage.local.get("soundReverb")]);
+    await chrome.runtime.sendMessage({ type: "lfs-offscreen-preload", url, soundReverb });
   } catch (error) {
     console.warn("Lichess-Sound konnte nicht vorgeladen werden", error);
   }
 }
 
 async function playSound(url, volume, patch) {
-  await ensureOffscreenDocument();
-  return chrome.runtime.sendMessage({ type: "lfs-offscreen-play", url, volume, patch });
+  const [, { soundReverb }] = await Promise.all([ensureOffscreenDocument(), chrome.storage.local.get("soundReverb")]);
+  return chrome.runtime.sendMessage({ type: "lfs-offscreen-play", url, volume, patch, soundReverb });
 }
 
 chrome.tabs.onRemoved.addListener(tabId => {
