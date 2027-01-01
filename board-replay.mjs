@@ -55,7 +55,8 @@ export function playBoardTransition(outgoing, incoming, settings, finish, { prev
   const from = previousTurn ?? outgoing.dataset.lfsPuzzleTurn;
   const to = incoming.face.dataset.lfsPuzzleTurn;
   const colors = from && to ? { from: turnColor(from), to: turnColor(to) } : null;
-  return animateBufferedBoardFlip(outgoing, incoming.face, settings, finish, incoming.replay, { ...options, colors });
+  return animateBufferedBoardFlip(outgoing, incoming.face, settings, finish, incoming.replay,
+    { waitForPaint: true, ...options, colors });
 }
 
 function coordinates(orientation) {

@@ -14,6 +14,16 @@ Beim Aufgeben bestätigt ein zweiter Klick auf die Flagge innerhalb von drei Sek
 
 Mit **←** und **→** gehst du in der aktuellen Partie jeweils einen Halbzug zurück oder vor. Die Brettausrichtung bleibt dabei erhalten. In einer aktiven Vorschau bewegen sich die Pfeiltasten nur durch die Vorschauzüge.
 
+## Drehton für Rätsel und Self Play
+
+Im Popup unter **Brettdrehung → Klang** oder **Sounds → Drehton bearbeiten** öffnest du den Synthesizer. **Abspielen** zeigt das Brett mit Ton. **Mit Drehung** übernimmt die Dauer einschließlich Nachwippen. Nach einem Partieende setzt der Ton erst beim Eindrehen ein. Ohne Kopplung kannst du 80 bis 3000 ms einstellen.
+
+Vorschau und Spiel verwenden dieselben Klangkurven und dasselbe Rauschmuster. Der Drehton wird vorab berechnet. Sobald beide Brettseiten bereit sind, stimmt die Erweiterung den Start auf die Audioausgabe und den gemessenen Bildtakt ab. Deine gespeicherten Punkte bleiben dabei unverändert.
+
+**Luftzug**, **Glitzer** und **Glocke** behalten jeweils ihre eigenen Kurven und Klangquellen. **Vorlage** setzt den gewählten Klang zurück. **Tonanteil** mischt Rauschen (0 %) und Ton (100 %). Für einen breiten Luftzug ziehst du zum Beispiel den Hochpass in der Mitte nach unten und an beiden Enden nach oben.
+
+Wähle eine Spur und klicke in die Kurve, um Punkte einzufügen. Verschiebe sie mit der Maus oder den Pfeiltasten. **Bild auf/ab** wählt den nächsten oder vorherigen Punkt. Die Zahlenfelder ändern Zeitpunkt und Wert direkt. **Weich/Linear** schaltet die Interpolation der Spur um. Rechtsklick oder **Entf** entfernt einen inneren Punkt.
+
 ## Rechtsklick-Vorschau
 
 **AltGr** schaltet die dauerhafte Vorschau ein und aus. **P** wechselt zwischen Zugvorschau und Wegeanalyse.

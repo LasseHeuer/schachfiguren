@@ -1,0 +1,387 @@
+// Web Audio schedules the whole sound once. No per-frame or per-sample JS
+// on the playback path. Time coordinates stay relative to the flip duration.
+(() => {
+  const lanes = {
+    level: { label: "Pegel", min: 0, max: 100, unit: "%" },
+    high: { label: "Hochpass", min: 20, max: 16000, unit: "Hz", log: true },
+    low: { label: "Tiefpass", min: 20, max: 18000, unit: "Hz", log: true },
+    pitch: { label: "Tonhöhe", min: 45, max: 2400, unit: "Hz", log: true },
+    pan: { label: "Panorama", min: -100, max: 100, unit: "%" },
+    mix: { label: "Tonanteil", min: 0, max: 100, unit: "%" },
+  };
+  const flat = value => [[0, value], [1, value]];
+  const presets = {
+    air: {
+      label: "Luftzug", noise: "pink", tone: "sine",
+      level: [[0, 0], [.15, 20], [.48, 96], [.74, 46], [1, 0]],
+      high: [[0, 2800], [.46, 105], [1, 1800]],
+      low: [[0, 900], [.46, 4800], [1, 620]],
+      pitch: [[0, 120], [.46, 185], [1, 64]],
+      pan: [[0, -55], [.5, 0], [1, 55]], mix: [[0, 0], [.53, 12], [1, 0]],
+    },
+    sparkle: {
+      label: "Glitzer", noise: "white", tone: "sparkle",
+      level: [[0, 0], [.11, 72], [.4, 95], [.8, 63], [1, 0]],
+      high: [[0, 780], [.55, 460], [1, 1900]],
+      low: [[0, 2800], [.5, 12500], [1, 7500]],
+      pitch: [[0, 1010], [.65, 1035], [1, 1024]],
+      pan: [[0, -70], [.37, 45], [.68, -30], [1, 55]], mix: flat(98),
+    },
+    chime: {
+      label: "Glocke", noise: "brown", tone: "bell",
+      level: [[0, 0], [.025, 95], [.21, 60], [.55, 27], [1, 0]],
+      high: flat(130), low: [[0, 15000], [.32, 4900], [1, 1400]],
+      pitch: flat(659), pan: flat(0), mix: flat(100),
+    },
+  };
+  const clamp = (n, min, max, fallback = min) => Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+  const toUnit = (lane, v) => lane.log ? Math.log(v / lane.min) / Math.log(lane.max / lane.min)
+    : (v - lane.min) / (lane.max - lane.min);
+  const fromUnit = (lane, y) => lane.log ? lane.min * (lane.max / lane.min) ** y : lane.min + (lane.max - lane.min) * y;
+
+  function normalize(value) {
+    const preset = typeof value?.preset === "string" && Object.hasOwn(presets, value.preset) ? value.preset : "air";
+    const source = presets[preset];
+    const patch = {
+      preset, enabled: value?.enabled !== false, sync: value?.sync !== false,
+      duration: Math.round(clamp(value?.duration, 80, 3000, 510)),
+      volume: Math.round(clamp(value?.volume, 0, 100, 54)),
+      noise: ["white", "pink", "brown"].includes(value?.noise) ? value.noise : source.noise,
+      tone: ["sine", "bell", "sparkle"].includes(value?.tone) ? value.tone : source.tone,
+      linear: {}, points: {},
+    };
+    for (const [key, lane] of Object.entries(lanes)) {
+      patch.linear[key] = value?.linear?.[key] === true;
+      const points = value?.points?.[key];
+      const valid = Array.isArray(points) && points.length >= 2 && points.length <= 24 &&
+        points[0]?.[0] === 0 && points.at(-1)?.[0] === 1 &&
+        points.every((pair, i) => Array.isArray(pair) && Number.isFinite(pair[0]) && Number.isFinite(pair[1])
+          && (!i || pair[0] - points[i - 1][0] >= .003));
+      patch.points[key] = (valid ? points : source[key]).map(([t, v]) => [t, clamp(v, lane.min, lane.max)]);
+    }
+    return patch;
+  }
+
+  // Interpolate on the same axis the editor draws (logarithmic for Hz).
+  // Zero slopes at the handles prevent overshoot, even on very short segments.
+  function sample(patch, key, time) {
+    const lane = lanes[key], points = patch.points[key];
+    let i = 1;
+    while (i < points.length - 1 && points[i][0] < time) i++;
+    const [a, u] = points[i - 1], [b, v] = points[i];
+    const f = clamp((time - a) / (b - a), 0, 1);
+    const k = patch.linear[key] ? f : f * f * (3 - 2 * f);
+    return fromUnit(lane, toUnit(lane, u) * (1 - k) + toUnit(lane, v) * k);
+  }
+
+  // One short mono buffer per colour and audio context, shared by every flip.
+  const buffers = new WeakMap();
+  function noiseBuffer(ctx, color) {
+    if (!buffers.has(ctx)) buffers.set(ctx, new Map());
+    const bank = buffers.get(ctx);
+    if (bank.has(color)) return bank.get(color);
+    const buffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * .63), ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    // Repeat the same texture in the popup and on every new puzzle page.
+    let a = 0, b = 0, c = 0, seed = 19373;
+    for (let i = 0; i < data.length; i++) {
+      seed ^= seed << 13;
+      seed ^= seed >>> 17;
+      seed ^= seed << 5;
+      const w = seed / 2147483648;
+      if (color === "brown") {
+        a = .985 * a + .09 * w;
+        data[i] = a;
+      } else if (color === "pink") {
+        a = .998 * a + .04 * w;
+        b = .96 * b + .2 * w;
+        c = .57 * c + .53 * w;
+        data[i] = (a + b + c + .26 * w) * .46;
+      } else data[i] = w * .55;
+    }
+    bank.set(color, buffer);
+    return buffer;
+  }
+
+  // Each partial is [frequency ratio, amplitude, onset, decay length].
+  const partials = {
+    sine: [[1, 1, 0, 0]],
+    bell: [[1, .52, 0, 0], [1.009, .24, 0, .95], [2.01, .29, 0, 1.5],
+      [2.73, .24, 0, .82], [4.16, .15, 0, .58], [5.43, .065, 0, .3]],
+    sparkle: [[1, .72, .04, .63], [3.01, .33, .09, .27], [1.51, .65, .21, .53],
+      [2.53, .42, .34, .55], [1.26, .6, .43, .56], [3.77, .35, .59, .25], [2.01, .63, .67, .64]],
+  };
+
+  function synthesize(ctx, patch, clock, duration, master = 1, reverse = false) {
+    const sources = [];
+    function gain(target) {
+      const node = ctx.createGain();
+      node.connect(target);
+      return node;
+    }
+    const output = gain(ctx.destination);
+    const safety = gain(output);
+    const pan = ctx.createStereoPanner();
+    pan.connect(safety);
+    const low = ctx.createBiquadFilter(), high = ctx.createBiquadFilter();
+    high.type = "highpass";
+    low.type = "lowpass";
+    high.Q.value = low.Q.value = -3;
+    high.connect(low).connect(pan);
+    const noise = gain(high), tone = gain(high);
+    const count = 257;
+    const curves = Object.fromEntries([...Object.keys(lanes), "noise"].map(k => [k, new Float32Array(count)]));
+    for (let i = 0; i < count; i++) {
+      const time = i / (count - 1);
+      const mix = sample(patch, "mix", time) / 100;
+      curves.level[i] = sample(patch, "level", time) * patch.volume * master * .000068;
+      curves.high[i] = sample(patch, "high", time);
+      curves.low[i] = sample(patch, "low", time);
+      curves.pitch[i] = sample(patch, "pitch", time);
+      curves.pan[i] = sample(patch, "pan", time) * (reverse ? -.01 : .01);
+      curves.mix[i] = .45 * mix;
+      curves.noise[i] = 1 - mix;
+    }
+    const automation = [];
+    const automate = (param, values) => automation.push([param, values]);
+    automate(pan.pan, curves.pan);
+    automate(high.frequency, curves.high);
+    automate(low.frequency, curves.low);
+    automate(safety.gain, curves.level);
+    if (curves.noise.some(v => v > 0)) {
+      automate(noise.gain, curves.noise);
+      const source = ctx.createBufferSource();
+      source.buffer = noiseBuffer(ctx, patch.noise);
+      source.loop = true;
+      source.connect(noise);
+      sources.push(source);
+    }
+    if (curves.mix.some(v => v > 0)) {
+      automate(tone.gain, curves.mix);
+      for (const [ratio, level, onset, decay] of partials[patch.tone]) {
+        const osc = ctx.createOscillator(), envelope = gain(tone);
+        const amplitude = curves.mix.map((_, i) => {
+          const t = i / (count - 1) - onset;
+          return !decay ? level : t <= 0 ? 0 : level * Math.min(1, t / .012) * Math.exp(-4 * t / decay);
+        });
+        automate(envelope.gain, amplitude);
+        automate(osc.frequency, curves.pitch.map(hz => hz * ratio));
+        osc.connect(envelope);
+        sources.push(osc);
+      }
+    }
+    // On a fresh edit the clip may not exist yet. Take the live timestamp
+    // only after creating the voices, noise samples and automation curves.
+    const start = typeof clock === "function" ? clock() : clock;
+    const end = start + duration;
+    const ramp = Math.min(.005, duration / 4);
+    output.gain.setValueAtTime(0, start).linearRampToValueAtTime(1, start + ramp)
+      .setValueAtTime(1, end - ramp).linearRampToValueAtTime(0, end);
+    for (const [param, values] of automation) param.setValueCurveAtTime(values, start, duration);
+    let remaining = sources.length;
+    for (const source of sources) {
+      source.onended = () => {
+        source.disconnect();
+        if (!--remaining) output.disconnect();
+      };
+      source.start(start);
+      source.stop(end);
+    }
+    return () => {
+      const now = ctx.currentTime;
+      if (now >= end) return;
+      output.gain.cancelAndHoldAtTime(now);
+      output.gain.linearRampToValueAtTime(0, now + .004);
+      for (const source of sources) source.stop(now + .004);
+    };
+  }
+
+  // One stereo clip per document. Render off the playback thread while the
+  // position is being prepared. Never wait for rendering on a board click.
+  let clip, context, current;
+  const rate = 48000;
+  const clipKey = (patch, length, reverse) => JSON.stringify([patch, Math.round(length * 1000), !!reverse]);
+
+  function quietLead(buffer) {
+    // Look only at the first 100 ms. Reserve at most the fade below -60 dBFS
+    // for the device queue. Never cut into a transient, even on one channel.
+    const left = buffer.getChannelData(0), right = buffer.getChannelData(1);
+    const limit = Math.min(buffer.length / 2, buffer.sampleRate * .1);
+    let i = 0;
+    while (i < limit && Math.abs(left[i]) < .001 && Math.abs(right[i]) < .001) i++;
+    return Math.max(0, i * 1000 / buffer.sampleRate - 1);
+  }
+
+  async function renderClip(patch, length, reverse, key) {
+    const offline = new OfflineAudioContext(2, Math.ceil(rate * length / 1000), rate);
+    synthesize(offline, patch, 0, length / 1000, 1, reverse);
+    const buffer = await offline.startRendering();
+    if (clip?.key === key) clip = { key, buffer, lead: quietLead(buffer) };
+  }
+
+  function cacheClip(patch, length, reverse) {
+    if (!globalThis.OfflineAudioContext) return;
+    const key = clipKey(patch, length, reverse);
+    if (clip?.key === key) return;
+    clip = { key };
+    renderClip(patch, length, reverse, key).catch(() => {
+      if (clip?.key === key) clip = null;
+    });
+  }
+
+  // The screen normally presents a sampled animation at the next refresh.
+  // Measure that interval during preparation, ignoring dropped frames.
+  let refresh = 0, measuring = false;
+  function measureRefresh() {
+    if (measuring || !globalThis.requestAnimationFrame) return;
+    measuring = true;
+    let previous, best = Infinity, remaining = 5;
+    function tick(time) {
+      const step = time - previous;
+      if (step > 2 && step < 35) refresh = best = Math.min(best, step);
+      previous = time;
+      if (--remaining) requestAnimationFrame(tick);
+      else measuring = false;
+    }
+    requestAnimationFrame(tick);
+  }
+
+  // Translate the first writable audio frame into the same time coordinates
+  // as document.timeline. currentTime alone describes rendering, not output.
+  const lastOutput = new WeakMap();
+  function outputPlan(ctx, requested, lead = 0, display = refresh) {
+    const stamp = ctx.getOutputTimestamp?.();
+    const now = performance.now(), clock = ctx.currentTime;
+    const quantum = 128 / ctx.sampleRate;
+    // At startup Chrome clamps contextTime near zero while filling the
+    // output queue. That first timestamp would underestimate the latency.
+    const measured = stamp?.contextTime > quantum && stamp.performanceTime > 0 &&
+      Math.abs(now - stamp.performanceTime) < 250
+      ? stamp.performanceTime - now + (clock - stamp.contextTime) * 1000 : NaN;
+    const fallback = ((ctx.baseLatency || 0) + (ctx.outputLatency || lastOutput.get(ctx) || 0)) * 1000;
+    const latency = measured >= 0 && measured <= 500 ? measured : clamp(fallback, 0, 500);
+    const first = now + latency + quantum * 1000 - display;
+    const start = Math.max(requested, now, first - lead);
+    return { start, when: clock + quantum + Math.max(0, start - first) / 1000,
+      offset: Math.max(0, first - start) / 1000 };
+  }
+
+  function playClip(ctx, buffer, plan, master) {
+    const source = ctx.createBufferSource(), gain = ctx.createGain();
+    source.buffer = buffer;
+    source.connect(gain).connect(ctx.destination);
+    gain.gain.setValueAtTime(master, plan.when);
+    source.onended = () => { source.disconnect(); gain.disconnect(); };
+    source.start(plan.when, plan.offset);
+    return () => {
+      const now = ctx.currentTime;
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setValueAtTime(master, now);
+      gain.gain.linearRampToValueAtTime(0, now + .004);
+      source.stop(now + .004);
+    };
+  }
+
+  // Resolve the site's context before the click. Keep its volume, autostart
+  // permissions and output device, and avoid constructing a second one.
+  function getContext(siteSound) {
+    if (context && context.state !== "closed") return context;
+    const shared = siteSound?.ctxPromise;
+    if (shared) return shared;
+    return context = new AudioContext({ latencyHint: "interactive" });
+  }
+
+  function unlock() {
+    if (context?.state !== "suspended") return;
+    if (context.outputLatency) lastOutput.set(context, context.outputLatency);
+    context.resume().catch(() => {});
+  }
+
+  // Immediately after resume Chrome can report a running device but zero
+  // output latency and no timestamp until the first hardware buffer arrives.
+  function warming() {
+    if (!context?.getOutputTimestamp || context.state === "closed") return false;
+    if (context.state === "suspended") {
+      unlock();
+      return true;
+    }
+    return context.outputLatency === 0 && !lastOutput.has(context) && !context.getOutputTimestamp().performanceTime;
+  }
+
+  function prepare(value, siteSound, duration = 510, reverse = false) {
+    if (value?.enabled === false || value?.volume === 0 || siteSound?.theme === "silent") return;
+    measureRefresh();
+    const patch = normalize(value);
+    cacheClip(patch, patch.sync ? duration : patch.duration, reverse);
+    // At document_start Lichess may still be loading. Its sound hook calls
+    // prepare again once we can share its context. Popup passes null.
+    if (siteSound === undefined) return;
+    if (context && context.state !== "closed") return unlock();
+    const warm = async () => {
+      context = await getContext(siteSound);
+      unlock();
+    };
+    if (siteSound?.ctxPromise) warm().catch(() => {});
+    else globalThis.requestIdleCallback?.(() => warm().catch(() => {}), { timeout: 150 });
+  }
+
+  function cancel() {
+    current?.stop?.();
+    current = null;
+  }
+
+  function play(value, startMs, durationMs, reverse, siteSound) {
+    cancel();
+    const patch = normalize(value);
+    const master = clamp(siteSound?.getVolume?.() ?? 1, 0, 1);
+    if (!patch.enabled || !patch.volume || !master || siteSound?.theme === "silent") return;
+    const length = patch.sync ? durationMs : patch.duration;
+    const key = clipKey(patch, length, reverse);
+    const voice = current = {};
+    const stop = () => { if (current === voice) cancel(); };
+    function schedule(ctx, synchronous) {
+      if (current !== voice || !ctx || document.hidden) return;
+      context = ctx;
+      const cached = clip?.buffer && clip.key === key ? clip : null;
+      const target = stop.startTime ?? startMs;
+      function planStart() {
+        const plan = outputPlan(ctx, target, cached?.lead);
+        if (synchronous) stop.startTime = plan.start;
+        return plan;
+      }
+      if (ctx.state === "suspended") {
+        if (synchronous) planStart();
+        ctx.resume().then(() => { if (ctx.state === "running") schedule(ctx, false); }).catch(() => {});
+        return;
+      }
+      if (ctx.state !== "running") return;
+      const plan = cached || !synchronous ? planStart() : null;
+      if (!synchronous) {
+        // A late unlock cannot move an already visible board. Seek into a
+        // prepared clip, or stay silent if the transition has already passed.
+        const late = Math.max(0, plan.start - target);
+        if (late >= Math.min(150, length)) return;
+        plan.offset += late / 1000;
+        if (plan.offset >= length / 1000) return;
+      }
+      if (cached) voice.stop = playClip(ctx, cached.buffer, plan, master);
+      else {
+        voice.stop = synthesize(ctx, patch, () => planStart().when, length / 1000, master, reverse);
+        globalThis.requestIdleCallback?.(() => {
+          if (current === voice) cacheClip(patch, length, reverse);
+        });
+      }
+    }
+    try {
+      const ctx = getContext(siteSound);
+      if (ctx?.then) ctx.then(resolved => schedule(resolved, false)).catch(() => {});
+      else schedule(ctx, true);
+    } catch { return; } // A failed device must never block the board.
+    return stop;
+  }
+
+  globalThis.LichessFlipSound = { lanes, presets, normalize, sample, toUnit, fromUnit, synthesize, prepare, play, cancel, warming, outputPlan, quietLead };
+  for (const type of ["pointerdown", "keydown"]) globalThis.addEventListener?.(type, unlock, true);
+  globalThis.addEventListener?.("pagehide", cancel);
+  globalThis.document?.addEventListener("visibilitychange", () => { if (document.hidden) cancel(); });
+})();

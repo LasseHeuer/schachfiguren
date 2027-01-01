@@ -1,4 +1,4 @@
-import { animateBoardFlip, rewindSettings, replayDistance, replayTiming, replaySchedule } from "./board-flip.mjs";
+import { animateBufferedBoardFlip, rewindSettings, replayDistance, replayTiming, replaySchedule } from "./board-flip.mjs";
 
 export { replayTiming };
 
@@ -35,16 +35,26 @@ export function createFlipPreview(panel) {
     return board;
   }
 
-  function play() {
+  function play(silent = false) {
     cancel?.();
-    cancel = animateBoardFlip(board, settings, () => {
-      side = 1 - side;
-      return paint();
-    }, () => { cancel = null; }, { from: board.style.color, to: side ? settings.whitePieceColor : settings.blackPieceColor });
+    const first = board.cloneNode(true);
+    first.style.position = "absolute";
+    first.style.inset = "0";
+    board.before(first);
+    side = 1 - side;
+    paint();
+    function finish() { first.remove(); cancel = null; }
+    const stop = animateBufferedBoardFlip(first, board, silent ? { ...settings, boardFlipSound: null } : settings,
+      finish, [], { colors: { from: first.style.color, to: board.style.color } });
+    cancel = () => { stop(); finish(); };
+    return stop.startTime;
   }
 
   return {
-    stop: () => cancel?.(),
+    stop() {
+      cancel?.();
+      globalThis.LichessFlipSound?.cancel();
+    },
     play,
     show(values) {
       settings = values;
@@ -57,7 +67,7 @@ export function createFlipPreview(panel) {
         : settings.disableAnimations ? "Animationen sind unter Effekte deaktiviert."
         : reduced ? "Das System reduziert Bewegungen."
         : "Regler bewegen, um die Drehung zu testen.";
-      if (enabled) play();
+      if (enabled) play(true);
     },
   };
 }

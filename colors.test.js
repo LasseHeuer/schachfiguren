@@ -6046,6 +6046,11 @@ ${marker}`));
           root.toggleAttribute("data-lfs-zen-mode", zen);
           await playlistFixture.startPuzzleIntro("AbC12", board, fixture);
           const waitingLayer = previous.closest("[data-lfs-puzzle-intro]");
+          // Give the hidden replay time to prepare during Zen measurement.
+          for (let i = 0; i < 10 && waitingLayer.querySelectorAll("cg-container").length !== 2; i++) {
+            await new Promise(requestAnimationFrame);
+          }
+          const prepared = waitingLayer.querySelector("cg-container");
           const waiting = !!waitingLayer && !fixture.querySelector("[data-lfs-puzzle-playing]");
           root.removeAttribute(key);
           await playlistFixture.startPuzzleIntro("AbC12", board, fixture);
@@ -6054,7 +6059,7 @@ ${marker}`));
           const [away] = outgoing.getAnimations();
           const [back] = incoming.getAnimations();
           const cut = back.effect.getTiming().delay;
-          const clocks = away.startTime === back.startTime && cut === away.effect.getTiming().duration;
+          const clocks = prepared === incoming && away.startTime === back.startTime && cut === away.effect.getTiming().duration;
           const bishop = outgoing.querySelector("piece.white.bishop");
           const oldPosition = bishop.style.transform === "translate(150%, 250%)" &&
             Math.abs((parseFloat(bishop.style.rotate) + 360) % 360 - 45) < .01 &&
@@ -6134,13 +6139,16 @@ ${marker}`));
             zenTesting.roundOutline(front);
             zenTesting.roundOutline(back);
             cancel = animateBufferedBoardFlip(front, back, { ...settings, boardFlipReverse:reverse }, () => {});
-            const edge = mount.querySelector('.lfs-board-edge');
-            edge.style.pointerEvents = 'auto';
-            const motion = edge.getAnimations()[0];
-            motion.pause();
-            const hits = (x, y) => document.elementFromPoint(x,y) === edge;
+            const rim = mount.querySelector('.lfs-board-rim');
+            const strips = [...rim.children];
+            const motions = strips.map(strip => strip.getAnimations()[0]);
+            results.push(strips.length > 3 && motions.every(m => m.startTime === cancel.startTime &&
+              m.effect.getKeyframes().every(k => k.transform && !k.clipPath)));
+            for (const strip of strips) strip.style.pointerEvents = 'auto';
+            for (const motion of motions) motion.pause();
+            const hits = (x, y) => strips.includes(document.elementFromPoint(x, y));
             for (const time of [250, 500, 750]) {
-              motion.currentTime = time;
+              for (const motion of motions) motion.currentTime = time;
               const side = (reverse ? -1 : 1) * Math.sign(time - 500);
               // At 45 degrees the 25px corner curves inward. The same row
               // just outside the curve must stay empty. At 90 it spans both tips.
@@ -6148,13 +6156,17 @@ ${marker}`));
               for (const y of [58,454]) {
                 results.push(hits(x - side * 10, y) && (!side || !hits(x + side * 5, y)));
               }
+              // At the pivot there must be one solid surface from tip to tip,
+              // including every seam between the corner facets and the body.
+              if (!side) results.push(Array.from({ length: 400 }, (_, i) => hits(256, 56.5 + i)).every(Boolean));
             }
             cancel();
+            results.push(!rim.isConnected && motions.every(m => m.playState === 'idle'));
           }
           return results;
         } finally { cancel?.(); mount.remove(); }
       })()`);
-      assert.deepEqual(result, Array(12).fill(true));
+      assert.deepEqual(result, Array(18).fill(true));
     });
 
     await t.test("Self Play measures a hidden board before rotating it in", async () => {

@@ -377,6 +377,38 @@
           <button type="button" class="bounce-curve-tab" data-flip-tab="wobble" aria-pressed="false">Nachwippen</button>
           <button type="button" class="bounce-curve-tab" data-flip-tab="curve" aria-pressed="false">Kurve</button>
           <button type="button" class="bounce-curve-tab" data-flip-tab="wobble-curve" aria-pressed="false">Nachwippkurve</button>
+          <button type="button" class="bounce-curve-tab" data-flip-tab="sound" aria-pressed="false">Klang</button>
+        </div>
+        <div class="flip-synth" data-flip-group="sound" hidden>
+          <div class="synth-row">
+            <label><input id="synth-enabled" type="checkbox" role="switch">Drehton</label>
+            <select id="synth-preset" aria-label="Klangvorlage"></select>
+            <label title="Gesamtlautstärke des Drehtons"><input id="synth-volume" type="range" min="0" max="100" aria-label="Gesamtlautstärke"><output id="synth-percent"></output></label>
+          </div>
+          <div class="synth-row">
+            <select id="synth-noise" aria-label="Rauschfarbe"><option value="pink">Rosa Rauschen</option><option value="white">Weißes Rauschen</option><option value="brown">Braunes Rauschen</option></select>
+            <select id="synth-tone" aria-label="Tonquelle"><option value="sine">Sinus</option><option value="sparkle">Glitzer</option><option value="bell">Glocke</option></select>
+            <button type="button" id="synth-reset" title="Aktuelle Klangvorlage zurücksetzen">Vorlage</button>
+          </div>
+          <div class="synth-row">
+            <label title="Klangdauer folgt der tatsächlichen Brettdrehung"><input id="synth-sync" type="checkbox" role="switch">Mit Drehung</label>
+            <input id="synth-duration" type="range" min="80" max="3000" step="1" aria-label="Klangdauer in Millisekunden">
+            <output id="synth-ms"></output>
+          </div>
+          <div class="synth-lanes" role="group" aria-label="Automationsspur"></div>
+          <svg class="synth-graph" viewBox="0 0 320 100" tabindex="0" role="group" aria-label="Klangkurve. Pfeiltasten bewegen, Bild auf und ab wechseln den Punkt. Einfügen und Entf bearbeiten Punkte.">
+            <path class="synth-grid" d="M8 8H312M8 50H312M8 92H312M84 8V92M160 8V92M236 8V92"/>
+            <path class="synth-fill"/><path class="synth-line"/><g></g>
+            <path class="synth-head" d="M8 4V96"/>
+          </svg>
+          <div class="synth-row synth-tools">
+            <label><input id="synth-time" type="number" step="1" aria-label="Zeitpunkt in Millisekunden">ms</label>
+            <label><input id="synth-value" type="number" step="1" aria-label="Wert"><span id="synth-unit"></span></label>
+            <button id="synth-shape" title="Interpolation der Spur umschalten" type="button"></button>
+            <button id="synth-add" title="Punkt einfügen" aria-label="Punkt einfügen" type="button">+</button>
+            <button id="synth-delete" title="Punkt entfernen" aria-label="Punkt entfernen" type="button">−</button>
+          </div>
+          <small>Klicken setzt Punkte. Ziehen verschiebt sie. Rechtsklick löscht.</small>
         </div>
         <div class="flip-sliders" data-flip-group="turn">
           <label class="range-setting" title="Dauer des Verblassens nach Partieende"><span>Verblassen nach Partieende</span><output data-value-for="boardFlipEndFadeMs"></output><input type="range" min="100" max="3000" step="50" data-setting="boardFlipEndFadeMs"></label>
@@ -541,6 +573,7 @@
       </section>
 
       <section class="panel sound-panel" id="panel-sounds" role="tabpanel" aria-labelledby="tab-sounds" data-panel="sounds" hidden>
+        <button type="button" id="open-flip-synth">Drehton bearbeiten</button>
         <div class="sound-import">
           <span><strong>Eigene Sounds</strong><small>Sounds aus „sounds“ sind enthalten. Weitere Dateien laden:</small></span>
           <button id="sound-folder-button" type="button">Ordner waehlen</button>
@@ -568,6 +601,7 @@
     <script src="sound-catalog.js"></script>
     <script src="highlight-line-preview.js"></script>
     <script src="bezier-editor.js"></script>
+    <script src="flip-sound.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

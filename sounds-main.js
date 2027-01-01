@@ -11,6 +11,56 @@
   const pageTransitionSounds = ["genericNotify"];
   let pluginEnabled = true;
 
+  // The pending cover starts at document_start, before the puzzle controller
+  // can announce its last move. User input releases the cover/intro immediately.
+  function puzzleIntro() {
+    const root = document.documentElement;
+    return /^\/training(?:\/|$)/.test(location.pathname) && !globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches &&
+      (root?.hasAttribute("data-lfs-playlist-flip") ||
+      root?.hasAttribute("data-lfs-playlist-waiting") || root?.hasAttribute("data-lfs-puzzle-intro-active"));
+  }
+
+  let activeFlip;
+  let pendingFlip;
+  function primeFlip(sound) {
+    if (!pendingFlip) return;
+    const { patch, duration, reverse } = pendingFlip;
+    globalThis.LichessFlipSound?.prepare(patch, sound, duration, reverse);
+  }
+  document.addEventListener("lfs-flip-prime", event => {
+    if (!pluginEnabled || typeof event.detail !== "string" || event.detail.length > 20000) return;
+    try {
+      const data = JSON.parse(event.detail);
+      if (!Number.isFinite(data?.duration) || data.duration < 150 || data.duration > 1800) return;
+      pendingFlip = data;
+      primeFlip(window.site?.sound);
+    } catch { /* Invalid page event. */ }
+  });
+  document.addEventListener("lfs-flip-sound", event => {
+    if (!pluginEnabled || document.documentElement?.hasAttribute("data-lfs-disabled") ||
+        typeof event.detail !== "string" || event.detail.length > 20000) return;
+    try {
+      const { id, patch, start, duration, reverse } = JSON.parse(event.detail);
+      if (!Number.isFinite(start) || !(duration > 0 && duration <= 1801) || !Number.isFinite(duration) ||
+          start > performance.now() + 15000) return;
+      const sound = window.site?.sound;
+      if (event.cancelable && sound?.theme !== "silent" && sound?.getVolume?.() !== 0 &&
+          globalThis.LichessFlipSound?.warming?.()) {
+        event.preventDefault();
+        return;
+      }
+      activeFlip = { id, stop: globalThis.LichessFlipSound?.play(patch, start, duration, reverse, sound) };
+      if (Number.isFinite(activeFlip.stop?.startTime)) {
+        document.dispatchEvent(new CustomEvent("lfs-flip-clock", {
+          detail: JSON.stringify({ id, start: activeFlip.stop.startTime }),
+        }));
+      }
+    } catch { /* Ignore malformed events from the page. */ }
+  });
+  document.addEventListener("lfs-flip-cancel", event => {
+    if (activeFlip && event.detail === activeFlip.id) activeFlip.stop?.();
+  });
+
   function absoluteSoundUrl(url) {
     if (!url || /^(?:data:|chrome-extension:)/i.test(url)) return url;
     return new URL(url, location.href).href;
@@ -133,11 +183,13 @@
   function installSoundHook(sound) {
     if (!sound || patchedSounds.has(sound) || typeof sound.play !== "function") return;
     patchedSounds.add(sound);
+    primeFlip(sound);
     const originalPlay = sound.play;
     const originalMove = sound.move;
 
     sound.play = async function (name, volume = 1) {
       if (!pluginEnabled || document.documentElement?.hasAttribute("data-lfs-disabled")) return originalPlay.call(this, name, volume);
+      if (/^(move|capture|check|checkmate|castle|promotion|explosion)$/i.test(name) && puzzleIntro()) return;
       const setting = soundSettings[String(name).toLowerCase()];
       const multiplier = Math.max(0, Math.min(1, Number(setting?.volume ?? 100) / 100));
       const source = setting?.source || "website";
@@ -181,6 +233,7 @@
     if (typeof originalMove === "function") {
       sound.move = function (options) {
         if (!pluginEnabled || document.documentElement?.hasAttribute("data-lfs-disabled")) return originalMove.call(this, options);
+        if (puzzleIntro()) return Promise.resolve();
         if (this.theme !== "music" || options?.filter === "game") return originalMove.call(this, options);
         const eventNames = options?.name
           ? [options.name]

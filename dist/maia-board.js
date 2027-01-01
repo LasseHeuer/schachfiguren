@@ -1983,76 +1983,71 @@ function splitFlipCurve([x1, v1, x2, v2]) {
   return { cut: x[4], out: easing2(0), back: easing2(2) };
 }
 var stripWidth = 1 / 16;
-function edgeFrame(side, angle, roll, pitch, size, offset, depth, camera, rim, segments) {
+function edgeFrame(side, angle, roll, pitch, size, offset, depth, perspective, rim, segments, width) {
+  const overlap = 0.8 / width;
   const rad = Math.PI / 180;
   const sine = Math.abs(Math.sin(angle * rad));
   const cosine = Math.abs(angle) === 90 ? 0 : -side * Math.cos(angle * rad);
   const c = Math.cos(pitch * rad), s = Math.sin(pitch * rad);
-  const halfDepth = sine * size * depth / 2;
+  const scale = sine * size * depth / stripWidth;
   const radius = rim.radius || 0;
-  function project(end3, inset, rise) {
+  function point(end3, inset, rise) {
     const u = size * (rim.width / 2 - inset * radius);
     const v = end3 * size * (rim.height / 2 - rise * radius);
     const z = sine * u;
-    const k = 1 / Math.max(0.05, 1 - (z * c + v * s) / camera);
-    return { x: cosine * u * k, y: (v * c - z * s) * k, half: halfDepth * k };
+    return { x: cosine * u, y: v * c - z * s, z: z * c + v * s };
   }
-  if (!radius) {
-    const top2 = project(-1, 0, 0), bottom2 = project(1, 0, 0);
-    const height2 = bottom2.y - top2.y;
-    const skew = Math.atan2(bottom2.x - top2.x, height2);
-    const dx2 = (top2.x + bottom2.x) * 50 / stripWidth;
-    const dy2 = (top2.y + bottom2.y) * 50;
-    const scale = 2 * Math.max(top2.half, bottom2.half) / stripWidth;
-    return { transform: `rotate(${roll}deg) translate(${dx2}%, ${dy2}%) skewX(${skew}rad) scale(${scale}, ${height2})`, offset };
+  function band(top2, bottom2, extendTop = 0, extendBottom = 0) {
+    const height = bottom2.y - top2.y + extendBottom + extendTop;
+    const rise = bottom2.z - top2.z;
+    const length = Math.hypot(height, rise);
+    const skew = Math.atan2(bottom2.x - top2.x, length);
+    const tilt = Math.atan2(rise, height);
+    const dx = (top2.x + bottom2.x) * 50 / stripWidth;
+    const dy = (top2.y + bottom2.y + extendBottom - extendTop) * 50;
+    const dz = (top2.z + bottom2.z) * width / 2;
+    const transform2 = `perspective(${perspective}px) rotateZ(${roll}deg) translate3d(${dx}%, ${dy}%, ${dz}px) rotateX(${tilt}rad) skewX(${skew}rad) scale(${scale}, ${length})`;
+    return { transform: transform2, offset };
   }
+  if (!radius) return [band(point(-1, 0, 0), point(1, 0, 0))];
   function corner(end3) {
-    if (!rim.rounded) return [project(end3, 0, 1), project(end3, 1, 0)];
-    const k = sine * size / camera;
+    if (!rim.rounded) return [point(end3, 0, 1), point(end3, 1, 0)];
+    const k = sine * size * width / perspective;
     const a = c - k * (rim.width / 2 - radius);
     const b = end3 * sine * s - k * (rim.height / 2 - radius);
     const r = k * radius;
     const tangent = Math.atan2(b, a) + Math.acos(Math.min(1, r / Math.hypot(a, b)));
     const step2 = Math.max(0, Math.min(Math.PI / 2, tangent)) / segments;
-    const points2 = [];
+    const points = [];
     for (let i = 0; i <= segments; i++) {
-      points2.push(project(end3, 1 - Math.cos(step2 * i), 1 - Math.sin(step2 * i)));
+      points.push(point(end3, 1 - Math.cos(step2 * i), 1 - Math.sin(step2 * i)));
     }
-    return points2;
+    return points;
   }
-  const points = corner(-1).reverse().concat(corner(1));
-  let left = Infinity, right = -Infinity;
-  for (const point of points) {
-    left = Math.min(left, point.x - point.half);
-    right = Math.max(right, point.x + point.half);
+  const top = corner(-1), bottom = corner(1);
+  const bands = [band(top[0], bottom[0])];
+  for (let i = 1; i < top.length; i++) {
+    const seam = Math.max(0, Math.min(overlap, (top[i - 1].y - top[i].y) * 0.35, (bottom[i].y - bottom[i - 1].y) * 0.35));
+    bands.push(band(top[i], top[i - 1], 0, seam), band(bottom[i - 1], bottom[i], seam, 0));
   }
-  const top = points[0].y, bottom = points.at(-1).y;
-  const width = Math.max(1e-8, right - left), height = Math.max(1e-8, bottom - top);
-  const dx = (left + right) * 50 / stripWidth;
-  const dy = (top + bottom) * 50;
-  const percent = (value) => Math.round(value * 1e5) / 1e3 + "%";
-  const polygon = new Array(2 * points.length);
-  points.forEach(({ x, y, half }, i) => {
-    const row = " " + percent((y - top) / height);
-    polygon[i] = percent((x - half - left) / width) + row;
-    polygon[polygon.length - 1 - i] = percent((x + half - left) / width) + row;
-  });
-  return {
-    transform: `rotate(${roll}deg) translate(${dx}%, ${dy}%) scale(${width / stripWidth}, ${height})`,
-    clipPath: "polygon(" + polygon.join(",") + ")",
-    offset
-  };
+  return bands;
+}
+function edgeTracks(rows) {
+  if (!rows.length) return null;
+  const [spine, ...caps] = rows[0].map((_, i) => ({ frames: rows.map((row) => row[i]) }));
+  return { ...spine, caps };
 }
 function boardFlipFrames(settings, width, edgeAngle = 90, rim = { width: 1, height: 1 }) {
+  width = Math.max(1, width);
   const duration = settings.boardFlipDurationMs;
   const curve = splitFlipCurve(settings.boardFlipCurve);
   const direction = settings.boardFlipReverse ? -1 : 1;
   const wobble = settings.boardFlipWobblePercent / 100;
   const tilt = settings.boardFlipTiltDeg;
   const scale = 1 - settings.boardFlipShrinkPercent / 100;
-  const perspective = settings.boardFlipPerspectivePercent ? Math.max(1, width) * 112.5 / settings.boardFlipPerspectivePercent : 1e6;
+  const perspective = settings.boardFlipPerspectivePercent ? width * 112.5 / settings.boardFlipPerspectivePercent : 1e6;
   const depth = (settings.boardFlipThicknessPercent ?? 0) / 100;
-  const faceDepth = Math.max(0, depth - (rim.radius ? 2 : 1) / Math.max(1, width));
+  const faceDepth = Math.max(0, depth - (rim.radius ? 2 : 1) / width);
   const pose = (angle, roll, pitch, size, easing2 = "ease-in-out", shift = 0) => {
     const inset = depth ? "translateX(" + shift + "%) " : "";
     return {
@@ -2074,7 +2069,7 @@ function boardFlipFrames(settings, width, edgeAngle = 90, rim = { width: 1, heig
     }
     return bezier(y1 / -90, y2 / -90, (lo + hi) / 2);
   };
-  const segments = rim.rounded ? Math.max(2, Math.min(16, Math.ceil(Math.sqrt(1.5 * width * rim.radius)))) : 1;
+  const segments = rim.rounded ? Math.max(2, Math.min(16, Math.ceil(Math.sqrt(0.8 * width * rim.radius)))) : 1;
   const front = [], back = [];
   const mainPose = (angle, offset, edge) => {
     const envelope = Math.sin(Math.PI * Math.abs(angle) / 180);
@@ -2082,7 +2077,7 @@ function boardFlipFrames(settings, width, edgeAngle = 90, rim = { width: 1, heig
     const size = 1 + (scale - 1) * envelope;
     if (depth) {
       const side = edge === front ? direction : -direction;
-      edge.push(edgeFrame(side, angle, roll, pitch, size, offset, depth, perspective / Math.max(1, width), rim, segments));
+      edge.push(edgeFrame(side, angle, roll, pitch, size, offset, depth, perspective, rim, segments, width));
     }
     const shift = direction * Math.sign(angle) * faceDepth * size * envelope * 50;
     return { ...pose(angle, roll, pitch, size, "linear", shift), offset };
@@ -2121,10 +2116,10 @@ function boardFlipFrames(settings, width, edgeAngle = 90, rim = { width: 1, heig
       }
     }
   }
-  if (depth && landing < 1) back.push({ ...back.at(-1), offset: 1 });
+  if (depth && landing < 1) back.push(back.at(-1).map((frame) => ({ ...frame, offset: 1 })));
   return {
-    outgoing: { duration: away, frames: outgoing, edge: depth ? { frames: front } : null },
-    incoming: { duration: duration - away, frames: incoming, edge: depth ? { frames: back } : null }
+    outgoing: { duration: away, frames: outgoing, edge: edgeTracks(front) },
+    incoming: { duration: duration - away, frames: incoming, edge: edgeTracks(back) }
   };
 }
 var lastGeometry;
@@ -2202,10 +2197,12 @@ function bufferedFrames(geometry) {
   const closing = outgoing.frames.at(-1), opening = incoming.frames[0];
   const duration = outgoing.duration + incoming.duration;
   const cut = outgoing.duration / duration;
-  const edge = outgoing.edge && { frames: [
-    ...outgoing.edge.frames.map((frame) => ({ ...frame, offset: frame.offset * cut })),
-    ...incoming.edge.frames.slice(1).map((frame) => ({ ...frame, offset: cut + frame.offset * (1 - cut) }))
-  ] };
+  const join = (first, second) => ({ frames: [
+    ...first.frames.map((frame) => ({ ...frame, offset: frame.offset * cut })),
+    ...second.frames.slice(1).map((frame) => ({ ...frame, offset: cut + frame.offset * (1 - cut) }))
+  ] });
+  const edge = outgoing.edge && join(outgoing.edge, incoming.edge);
+  if (edge) edge.caps = outgoing.edge.caps.map((cap, i) => join(cap, incoming.edge.caps[i]));
   return geometry.buffer = {
     edge,
     duration,
@@ -2224,36 +2221,47 @@ function outlineColors(colors2, outgoing, incoming) {
   const edge = "color-mix(in oklab, " + colors2.from + " " + percent + "%, " + colors2.to + ")";
   return [[colors2.from, edge], [edge, colors2.to]];
 }
-function animateLine(face, color, duration, start4, cleanup) {
+function animateLine(face, color, duration, schedule, cleanup) {
   if (!color) return;
   const line = face.classList?.contains("flip-board") ? face : face.querySelector?.(".lfs-self-play-turn-outline");
   if (!line) return;
   const animation = line.animate({ color }, { duration, fill: "both" });
-  if (start4 != null) animation.startTime = start4;
+  schedule?.(animation);
   cleanup.push(() => animation.cancel());
 }
-function animateEdge(face, part, color, start4, cleanup) {
+function animateEdge(face, part, color, schedule, cleanup) {
   if (!part.edge || !face.parentElement || face.localName === "iframe") return;
-  const strip = document.createElement("div");
-  strip.className = "lfs-board-edge";
-  strip.setAttribute("aria-hidden", "true");
+  const layer = document.createElement("div");
+  layer.className = "lfs-board-rim";
+  layer.setAttribute("aria-hidden", "true");
   const width = face.style.width?.endsWith("px") ? face.style.width : "100%";
   const height = face.style.height?.endsWith("px") ? face.style.height : "100%";
-  strip.style.cssText = `position:absolute;pointer-events:none;top:0;z-index:21;transform:scaleX(0);height:${height};width:calc(${width} * ${stripWidth});left:calc(${width} * ${(1 - stripWidth) / 2})`;
+  layer.style.cssText = "position:absolute;pointer-events:none;top:0;left:0;z-index:21;width:" + width + ";height:" + height;
   const line = face.querySelector?.(".lfs-self-play-turn-outline");
-  strip.style.backgroundColor = line?.style.color || face.style.color || color?.[0] || "currentColor";
-  face.parentElement.append(strip);
-  cleanup.push(() => strip.remove());
-  const timing = { duration: part.duration, fill: start4 == null ? "both" : "none" };
-  if (start4 == null) {
-    const motion = strip.animate(part.edge.frames, timing);
-    cleanup.push(() => motion.cancel());
-  } else playPart(strip, part.edge, timing, cleanup).startTime = start4;
+  layer.style.color = line?.style.color || face.style.color || color?.[0] || "currentColor";
+  const timing = { duration: part.duration, fill: schedule ? "none" : "both" };
+  const style = `position:absolute;top:0;height:100%;background-color:currentColor;transform:scaleX(0);width:${stripWidth * 100}%;left:${(1 - stripWidth) * 50}%`;
+  face.parentElement.append(layer);
+  cleanup.push(() => {
+    layer.remove();
+    layer.replaceChildren();
+  });
+  for (const track of [part.edge, ...part.edge.caps]) {
+    const strip = document.createElement("div");
+    strip.className = track === part.edge ? "lfs-board-edge" : "lfs-board-edge-cap";
+    strip.style.cssText = style;
+    layer.append(strip);
+    if (schedule) schedule(playPart(strip, track, timing, cleanup));
+    else {
+      const motion = strip.animate(track.frames, timing);
+      cleanup.push(() => motion.cancel());
+    }
+  }
   if (color && color[0] !== color.at(-1)) {
-    const frames = { backgroundColor: color };
+    const frames = { color };
     if (part.cut) frames.offset = [0, part.cut, 1];
-    const tint = strip.animate(frames, timing);
-    if (start4 != null) tint.startTime = start4;
+    const tint = layer.animate(frames, timing);
+    schedule?.(tint);
     cleanup.push(() => tint.cancel());
   }
 }
@@ -2301,7 +2309,37 @@ function fadeBoard(face, settings, fade, effects, highlighted) {
     { delay, duration: settings.boardFlipEndFadeMs ?? 700, easing: "ease-in-out", fill: "both" }
   );
 }
-function animateBufferedBoardFlip(first, second, settings, finish, replay = [], { colors: colors2, onEdge, width, fade } = {}) {
+var soundSequence = 0;
+function startFlipSound(settings, start4, duration, canDefer = false) {
+  const patch = settings.boardFlipSound;
+  if (!patch || patch.enabled === false || patch.volume === 0 || !globalThis.document?.dispatchEvent) return;
+  const reverse = !!settings.boardFlipReverse;
+  if (globalThis.LichessFlipSound) return LichessFlipSound.play(patch, start4, duration, reverse);
+  const id = ++soundSequence;
+  const { variants, ...active } = patch;
+  const stop2 = () => document.dispatchEvent(new CustomEvent("lfs-flip-cancel", { detail: id }));
+  function clock(event) {
+    if (typeof event.detail !== "string" || event.detail.length > 128) return;
+    try {
+      const reply = JSON.parse(event.detail);
+      if (reply?.id === id && Number.isFinite(reply.start) && reply.start >= start4 && reply.start <= Math.max(performance.now(), start4) + 510) stop2.startTime = reply.start;
+    } catch {
+    }
+  }
+  document.addEventListener("lfs-flip-clock", clock);
+  try {
+    const request = new CustomEvent("lfs-flip-sound", {
+      cancelable: canDefer,
+      detail: JSON.stringify({ id, patch: active, start: start4, duration, reverse })
+    });
+    document.dispatchEvent(request);
+    if (request.defaultPrevented) return false;
+  } finally {
+    document.removeEventListener("lfs-flip-clock", clock);
+  }
+  return stop2;
+}
+function animateBufferedBoardFlip(first, second, settings, finish, replay = [], { colors: colors2, onEdge, width, fade, waitForPaint } = {}) {
   const geometry = rotationFrames(settings, width ?? second.offsetWidth, second);
   const { outgoing, incoming } = geometry;
   const parts = bufferedFrames(geometry);
@@ -2328,17 +2366,18 @@ function animateBufferedBoardFlip(first, second, settings, finish, replay = [], 
     { delay: cut, duration: incoming.duration, fill: "forwards" },
     cleanup
   );
-  const start4 = document.timeline.currentTime;
-  away.startTime = back.startTime = start4;
-  if (!fade) animateLine(first, blend?.[0], cut, start4, cleanup);
-  animateLine(second, blend?.[1], incoming.duration, start4 + cut, cleanup);
+  const tracks = [[away, 0], [back, 0]];
+  const fromStart = (animation) => tracks.push([animation, 0]);
+  const fromEdge = (animation) => tracks.push([animation, cut]);
+  if (!fade) animateLine(first, blend?.[0], cut, fromStart, cleanup);
+  animateLine(second, blend?.[1], incoming.duration, fromEdge, cleanup);
   const tint = blend && (fade ? blend[1] : [...blend[0], colors2.to]);
-  animateEdge(second, fade ? incoming : parts, tint ?? (colors2 && [colors2.to]), fade ? start4 + cut : start4, cleanup);
+  animateEdge(second, fade ? incoming : parts, tint ?? (colors2 && [colors2.to]), fade ? fromEdge : fromStart, cleanup);
   let end3 = back;
   let duration = incoming.duration;
   for (const effect of replay) {
     const animation = new Animation(effect, document.timeline);
-    animation.startTime = start4 + cut;
+    fromEdge(animation);
     cleanup.push(() => animation.cancel());
     const length = effect.getComputedTiming().endTime;
     if (length > duration) {
@@ -2346,10 +2385,11 @@ function animateBufferedBoardFlip(first, second, settings, finish, replay = [], 
       duration = length;
     }
   }
-  let stopped = false;
-  const cancel3 = () => {
+  let stopped = false, start4, stopSound;
+  const cancel3 = (completed = false) => {
     if (stopped) return;
     stopped = true;
+    if (!completed) stopSound?.();
     away.onfinish = null;
     end3.onfinish = null;
     for (const dispose of cleanup) dispose();
@@ -2362,10 +2402,33 @@ function animateBufferedBoardFlip(first, second, settings, finish, replay = [], 
   };
   end3.onfinish = () => {
     if (stopped) return;
-    cancel3();
+    cancel3(true);
     finish();
   };
-  return cancel3;
+  const stop2 = () => cancel3();
+  let deadline;
+  function launch() {
+    if (stopped) return;
+    const epoch = document.timeline.currentTime;
+    const delay = fade ? cut : 0;
+    deadline ??= performance.now() + 32;
+    const canDefer = waitForPaint && !fade && !document.hidden && performance.now() < deadline;
+    const sound = startFlipSound(settings, epoch + delay, fade ? incoming.duration : parts.duration, canDefer);
+    if (sound === false) return new Promise(requestAnimationFrame).then(launch);
+    stopSound = sound;
+    stop2.startTime = start4 = stopSound?.startTime == null ? epoch : stopSound.startTime - delay;
+    for (const [motion, offset] of tracks) motion.startTime = start4 + offset;
+  }
+  if (waitForPaint && !fade) {
+    for (const [motion] of tracks) motion.pause();
+    stop2.ready = Promise.all([away.ready, back.ready, waitForPaint]).then(launch, () => {
+      if (!stopped) {
+        cancel3();
+        finish();
+      }
+    });
+  } else launch();
+  return stop2;
 }
 function animateBoardFlip(face, settings, swap, finish, colors2 = null, fade = false, entering = false) {
   const { outgoing, incoming } = rotationFrames(settings, face.offsetWidth, face);
@@ -2373,22 +2436,32 @@ function animateBoardFlip(face, settings, swap, finish, colors2 = null, fade = f
   const effects = [];
   const highlighted = [];
   const rimCleanup = [];
-  function rotate(target, part, fill) {
+  function rotate(target, part, fill, start4) {
     const tint = blend?.[part === outgoing ? 0 : 1];
-    animateLine(target, tint, part.duration, null, rimCleanup);
-    animateEdge(target, part, tint ?? (colors2 && [colors2.to]), null, rimCleanup);
-    return target.animate(part.frames, { duration: part.duration, fill });
+    const schedule = start4 == null ? null : (motion2) => {
+      motion2.startTime = start4;
+    };
+    animateLine(target, tint, part.duration, schedule, rimCleanup);
+    animateEdge(target, part, tint ?? (colors2 && [colors2.to]), schedule, rimCleanup);
+    const motion = target.animate(part.frames, { duration: part.duration, fill });
+    if (start4 != null) motion.startTime = start4;
+    return motion;
   }
   function clearEffects() {
     rimCleanup.splice(0).forEach((dispose) => dispose());
     effects.splice(0).forEach((effect) => effect.cancel());
     highlighted.splice(0).forEach((piece) => piece.removeAttribute("data-lfs-finale"));
   }
-  let animation = entering ? null : fade ? fadeBoard(face, settings, fade, effects, highlighted) : rotate(face, outgoing, "forwards");
+  let stopSound;
+  if (!entering && !fade) {
+    stopSound = startFlipSound(settings, globalThis.document?.timeline?.currentTime, outgoing.duration + incoming.duration);
+  }
+  let animation = entering ? null : fade ? fadeBoard(face, settings, fade, effects, highlighted) : rotate(face, outgoing, "both", stopSound?.startTime);
   let finished = false;
-  function cancel3() {
+  function cancel3(completed = false) {
     if (finished) return;
     finished = true;
+    if (!completed) stopSound?.();
     clearEffects();
     if (animation) {
       animation.onfinish = null;
@@ -2402,8 +2475,10 @@ function animateBoardFlip(face, settings, swap, finish, colors2 = null, fade = f
       animation = null;
       clearEffects();
       const next = swap(incoming.duration);
-      animation = rotate(next, incoming, "both");
-      animation.onfinish = cancel3;
+      if (entering || fade) stopSound = startFlipSound(settings, globalThis.document?.timeline?.currentTime, incoming.duration);
+      const start4 = stopSound?.startTime == null ? null : stopSound.startTime + (entering || fade ? 0 : outgoing.duration);
+      animation = rotate(next, incoming, "both", start4);
+      animation.onfinish = () => cancel3(true);
     } catch (error) {
       cancel3();
       throw error;
@@ -2411,7 +2486,7 @@ function animateBoardFlip(face, settings, swap, finish, colors2 = null, fade = f
   }
   if (entering) openFace();
   else animation.onfinish = openFace;
-  return cancel3;
+  return () => cancel3();
 }
 function replayDistance(squares) {
   const [from, to] = squares ?? [];
@@ -2494,7 +2569,14 @@ function playBoardTransition(outgoing, incoming, settings, finish, { previousTur
   const from = previousTurn ?? outgoing.dataset.lfsPuzzleTurn;
   const to = incoming.face.dataset.lfsPuzzleTurn;
   const colors2 = from && to ? { from: turnColor(from), to: turnColor(to) } : null;
-  return animateBufferedBoardFlip(outgoing, incoming.face, settings, finish, incoming.replay, { ...options, colors: colors2 });
+  return animateBufferedBoardFlip(
+    outgoing,
+    incoming.face,
+    settings,
+    finish,
+    incoming.replay,
+    { waitForPaint: true, ...options, colors: colors2 }
+  );
 }
 function coordinates(orientation) {
   return (key) => {

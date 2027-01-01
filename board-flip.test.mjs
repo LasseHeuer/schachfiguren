@@ -22,7 +22,12 @@ test("popup and full board share timing, angles and relative perspective", () =>
   const board = boardFlipFrames(defaults, 800);
   for (const phase of ["outgoing", "incoming"]) {
     assert.equal(preview[phase].duration, board[phase].duration);
-    assert.deepEqual(preview[phase].edge.frames, board[phase].edge.frames);
+    // Both perspective and z are expressed in CSS pixels. Their ratios
+    // to the board width must be identical across the two projections.
+    const relative = (part, width) => part.edge.frames.map(({ offset, transform }) => ({
+      offset, transform: transform.replace(/([-+.\de]+)px/g, (_, px) => (Number(px) / width).toFixed(9)),
+    }));
+    assert.deepEqual(relative(preview[phase], 168), relative(board[phase], 800));
     const angles = frame => frame.transform.split(" rotateZ")[1].replace(/translateX\([^)]+\) /, "");
     assert.deepEqual(preview[phase].frames.map(angles), board[phase].frames.map(angles));
     // Both sizes leave half a pixel of overlap on each side at the pivot.
@@ -54,8 +59,8 @@ test("the strip meets at the pivot, mirrors with direction and stays collapsed a
   assert.match(front[0].transform, /scale\(0, /);
   assert.equal(back.at(-1).offset, 1);
   assert.match(back.at(-1).transform, /scale\(0, /);
-  assert.match(front[16].transform, /translate\(-/);
-  assert.match(reversed.outgoing.edge.frames[16].transform, /translate\(\d/);
+  assert.match(front[16].transform, /translate3d\(-/);
+  assert.match(reversed.outgoing.edge.frames[16].transform, /translate3d\(\d/);
   for (const frame of [...front, ...back]) assert.doesNotMatch(frame.transform, /NaN|Infinity/);
 });
 
@@ -65,18 +70,23 @@ test("rounded and beveled rims meet without a contour jump at maximum perspectiv
     const settings = normalize({ boardFlipPitchDeg: -12, boardFlipReverse: true,
       boardFlipThicknessPercent: 5, boardFlipShrinkPercent: 0, boardFlipPerspectivePercent: 100 });
     const { outgoing, incoming } = boardFlipFrames(settings, 720, 90, rim);
-    const front = outgoing.edge.frames, back = incoming.edge.frames;
-    const pivot = front.at(-1);
-    assert.equal(pivot.transform, back[0].transform);
-    assert.equal(pivot.clipPath, back[0].clipPath);
-    const count = pivot.clipPath.split(",").length;
-    assert.ok(rounded ? count > 8 : count === 8);
-    for (const frame of [...front, ...back]) {
-      assert.equal(frame.clipPath.split(",").length, count);
-      assert.doesNotMatch(frame.transform + frame.clipPath, /NaN|Infinity/);
+    const front = [outgoing.edge, ...outgoing.edge.caps], back = [incoming.edge, ...incoming.edge.caps];
+    assert.equal(front.length, back.length);
+    assert.ok(rounded ? front.length > 3 : front.length === 3);
+    for (const [i, track] of front.entries()) {
+      assert.equal(track.frames.at(-1).transform, back[i].frames[0].transform);
+      assert.match(track.frames[0].transform, /scale\(0, /);
+      assert.match(back[i].frames.at(-1).transform, /scale\(0, /);
+      for (const side of [front, back]) {
+        assert.deepEqual(side[i].frames.map(f => f.offset), side[0].frames.map(f => f.offset));
+        for (const frame of side[i].frames) {
+          assert.deepEqual(Object.keys(frame).sort(), ["offset", "transform"]);
+          assert.doesNotMatch(frame.transform, /NaN|Infinity/);
+        }
+      }
     }
     const straight = boardFlipFrames(settings, 720, 90, { ...rim, radius: 0 });
-    assert.equal(straight.outgoing.edge.frames.at(-1).clipPath, undefined);
+    assert.equal(straight.outgoing.edge.caps.length, 0);
   }
 });
 

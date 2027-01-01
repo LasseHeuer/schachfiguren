@@ -867,7 +867,7 @@
 
   function scheduleZenCenter() {
     cancelAnimationFrame(zenCenterFrame);
-    if (restorePlaylistZenMode) {
+    if (restorePlaylistZenMode && !document.documentElement.hasAttribute("data-lfs-playlist-flip")) {
       zenRestoreLayoutSnapshot = undefined;
       zenRestoreStableFrames = 0;
     }
@@ -876,7 +876,11 @@
 
   function centerZenBoard(flatBoard) {
     if (!zenBoard || !document.documentElement.hasAttribute("data-lfs-zen-mode")) return;
-    if (restorePlaylistZenMode && !zenRestorePageLoaded) return;
+    // A buffered puzzle already has a sized cover. Unrelated page resources
+    // (avatars, etc.) need not hold up measuring the actual playing surface.
+    const buffered = restorePlaylistZenMode && document.documentElement.hasAttribute("data-lfs-playlist-flip")
+      && document.documentElement.hasAttribute("data-lfs-playlist-waiting");
+    if (restorePlaylistZenMode && !zenRestorePageLoaded && !buffered) return;
     const board = zenBoard.querySelector("cg-board");
     if (!board || (board !== flatBoard && isFlippingBoard(board))) return;
     syncBoardAnchoredElements();
@@ -910,7 +914,11 @@
         && zenRestoreLayoutSnapshot.every((value, index) => Math.abs(value - snapshot[index]) < 0.5);
       zenRestoreStableFrames = stable ? zenRestoreStableFrames + 1 : 0;
       zenRestoreLayoutSnapshot = snapshot;
-      if (zenRestoreStableFrames < 6) {
+      // Require matching board AND material bounds across three paints, with
+      // the real fonts loaded. A geometry change restarts the measurement.
+      const ready = buffered && document.readyState !== "loading" && document.fonts?.status !== "loading" &&
+        Math.abs(deltaX) < .5 && Math.abs(deltaY) < .5;
+      if ((!zenRestorePageLoaded && !ready) || zenRestoreStableFrames < (ready ? 2 : 6)) {
         zenCenterFrame = requestAnimationFrame(centerZenBoard);
         return;
       }
@@ -2701,7 +2709,7 @@
       }
       syncSoundSettings();
     }
-    if (!changedKeys.some(key => key !== "soundSettings" && Object.prototype.hasOwnProperty.call(defaults, key))) return;
+    if (!changedKeys.some(key => key !== "soundSettings" && key !== "boardFlipSound" && Object.prototype.hasOwnProperty.call(defaults, key))) return;
     for (const [key, change] of Object.entries(changes)) {
       if (key !== "lfsZenByMode") settings[key] = change.newValue;
     }

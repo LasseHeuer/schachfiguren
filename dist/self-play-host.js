@@ -1745,15 +1745,19 @@ function boardMoveDestination(position, move, variant) {
 
 // self-play.mjs
 function selfPlayLine(game, nodeId) {
+  return buildLine(game, nodeId);
+}
+function buildLine(game, nodeId, prefix) {
   if (game?.awaitingVariant) throw new Error("Bitte zuerst eine Schachvariante ausw\xE4hlen.");
   if (!game?.nodes[nodeId]) throw new Error("Diese Self-Play-Stellung gibt es nicht mehr.");
   const path = [];
-  for (let id = nodeId; id !== 0; id = game.nodes[id].parent) path.push(id);
-  const position = game.variant === "deploymentchess" ? Deployment.fromFen(game.fen) : game.variant === "chess960" ? positionFromFen(game.fen) : Chess.default();
-  let captures = { white: [], black: [] };
-  const history = [{ nodeId: 0, position: position.clone(), lastMove: null, captures }];
-  const moves = [];
-  const repetition = /* @__PURE__ */ new Map([[positionKey(position), 1]]);
+  const base = prefix?.history.at(-1);
+  for (let id = nodeId; id !== (base?.nodeId ?? 0); id = game.nodes[id].parent) path.push(id);
+  const position = base ? base.position.clone() : game.variant === "deploymentchess" ? Deployment.fromFen(game.fen) : game.variant === "chess960" ? positionFromFen(game.fen) : Chess.default();
+  let captures = base?.captures ?? { white: [], black: [] };
+  const history = prefix ? prefix.history.slice() : [{ nodeId: 0, position: position.clone(), lastMove: null, captures }];
+  const moves = prefix ? prefix.moves.slice() : [];
+  const repetition = new Map(prefix?.repetition ?? [[positionKey(position), 1]]);
   for (const id of path.reverse()) {
     const move = parseUci(game.nodes[id].uci);
     if (!move || !position.isLegal(move)) throw new Error("Der Self-Play-Partiebaum enth\xE4lt einen ung\xFCltigen Zug.");

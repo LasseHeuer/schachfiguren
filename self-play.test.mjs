@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { turnClock, clockText } from "./self-play-clock.mjs";
+import { createSelfPlayLineReader, readSelfPlayUpdate } from "./self-play.mjs";
 import { timeoutSelfPlayGame, selectSelfPlayVariant, addSelfPlayTask, chooseSelfPlayTurn, editSelfPlayTask, finishSelfPlayTask, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, resignSelfPlayGame, selfPlayContinuations, selfPlayGameCount, selfPlayLine, selfPlaySettings, startSelfPlay as startMixedSelfPlay } from "./self-play.mjs";
 
 // These scheduler fixtures replay historical standard-chess collections.
@@ -19,6 +20,46 @@ function startSelfPlay(state, settings, now, resume) {
 function play(state, uci, now = 1000, nodeId = state.active.nodeId) {
   return playSelfPlayMove(state, state.active.gameId, nodeId, uci, now);
 }
+
+test("cached lines extend without changing the displayed position and reject changed ancestors", () => {
+  const state = loadSelfPlay(), read = createSelfPlayLineReader();
+  startSelfPlay(state, { maxGames: 1 }, 0);
+  const game = state.games[0];
+  for (const [i, move] of ["e2e4", "d7d5", "e4d5", "d8d5"].entries()) {
+    const before = read(game, i);
+    playSelfPlayMove(state, 1, i, move, i + 1, read);
+    assert.deepEqual(before, selfPlayLine(game, i));
+    const extended = read(structuredClone(game), i + 1);
+    assert.equal(extended.history[0], before.history[0]);
+    assert.deepEqual(extended, selfPlayLine(game, i + 1));
+    assert.equal(read(structuredClone(game), i + 1), extended);
+  }
+  const changed = structuredClone(game);
+  changed.nodes[1].uci = "a2a3";
+  assert.throws(() => read(changed, 4), /ungültigen Zug/);
+  assert.deepEqual(read(changed, 2), selfPlayLine(changed, 2));
+  assert.deepEqual(read(game, 2), selfPlayLine(game, 2));
+});
+
+test("a move checks the saved revision under lock and isolates uncommitted changes", async () => {
+  const state = loadSelfPlay();
+  startSelfPlay(state, { poolSize: 2 }, 0);
+  const original = structuredClone(state), calls = [];
+  const stored = { localSelfPlay: original, localSelfPlayRevision: "same" };
+  const storage = { get: async key => { calls.push(key); return { [key]: structuredClone(stored[key]) }; } };
+  const update = await readSelfPlayUpdate(storage, "localSelfPlay", state, "same");
+  assert.deepEqual(calls, ["localSelfPlayRevision"]);
+  assert.equal(update.games[1], state.games[1]);
+  play(update, "e2e4");
+  assert.deepEqual(state, original);
+  stored.localSelfPlay = update;
+  stored.localSelfPlayRevision = "other tab";
+  const next = await readSelfPlayUpdate(storage, "localSelfPlay", state, "same");
+  assert.deepEqual(next, update);
+  assert.equal(calls.at(-1), "localSelfPlay");
+  delete stored.localSelfPlayRevision;
+  assert.deepEqual(await readSelfPlayUpdate(storage, "localSelfPlay", state, "same"), update);
+});
 
 test("a game clock spends only visible time and adds one increment for the mover", () => {
   const state = loadSelfPlay();

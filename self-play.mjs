@@ -71,6 +71,22 @@ export function selfPlayGameCount(state) {
   return state.games.filter(game => !game.finished).length;
 }
 
+// Called under the same cross-tab lock for all writes. A move changes the
+// active tree and scheduling fields, never an existing inactive tree. Copy
+// only that tree, so a failed save cannot mutate the displayed game.
+export async function readSelfPlayUpdate(storage, key, cached, revision) {
+  const index = cached?.active?.gameId - 1;
+  if (revision && cached?.games[index]) {
+    const token = key + "Revision";
+    if ((await storage.get(token))[token] === revision) {
+      const games = cached.games.slice();
+      games[index] = structuredClone(games[index]);
+      return { ...cached, games };
+    }
+  }
+  return loadSelfPlay((await storage.get(key))[key]);
+}
+
 function createSelfPlayTask(id, text, durationMs, showBoard) {
   const taskText = typeof text === "string" ? text.trim() : "";
   if (!taskText || taskText.length > 500) throw new Error("Bitte eine Aufgabe mit höchstens 500 Zeichen eingeben.");
@@ -135,6 +151,15 @@ function createNode(parent, uci, terminal = false) {
 
 // Follow one line per game. Old saves can contain many short side branches.
 function frontier(game) {
+  // Most trees are one uninterrupted line. No depth arrays or parent set
+  // are needed when the only possible leaf is the final node.
+  if (game.nodes.every((node, id) => !id || node.parent === id - 1)) {
+    const nodeId = game.nodes.length - 1, node = game.nodes[nodeId];
+    if (node.terminal || node.excluded) return null;
+    const placements = game.variant === "deploymentchess"
+      ? game.nodes.reduce((n, item) => n + Number(item.uci?.includes("@") ?? false), 0) : 0;
+    return { gameId: game.id, nodeId, depth: nodeId, placements };
+  }
   const depths = [];
   const placements = [];
   const parents = new Set();
@@ -220,17 +245,45 @@ export function startSelfPlay(state, settings, now, resume = false) {
   return state.active;
 }
 
+// The storage API returns fresh objects. Match the entire ancestry (including
+// UCI, variant and start position) before reusing a displayed line across reads.
+export function createSelfPlayLineReader() {
+  const recent = new Map();
+  return (game, nodeId) => {
+    const saved = recent.get(game.id);
+    const last = saved?.line.history.at(-1).nodeId;
+    let prefix;
+    if (saved && saved.fen === game.fen && saved.variant === game.variant && !game.awaitingVariant &&
+        (nodeId === last || game.nodes[nodeId]?.parent === last) &&
+        saved.line.history.every(({ nodeId: id }, i, history) => game.nodes[id] && (!i ||
+          (game.nodes[id].parent === history[i - 1].nodeId && game.nodes[id].uci === saved.path[i])))) {
+      if (nodeId === last) return saved.line;
+      prefix = saved.line;
+    }
+    const line = buildLine(game, nodeId, prefix);
+    recent.delete(game.id);
+    recent.set(game.id, { line, fen: game.fen, variant: game.variant, path: line.history.map(entry => game.nodes[entry.nodeId].uci) });
+    if (recent.size > 24) recent.delete(recent.keys().next().value);
+    return line;
+  };
+}
+
 export function selfPlayLine(game, nodeId) {
+  return buildLine(game, nodeId);
+}
+
+function buildLine(game, nodeId, prefix) {
   if (game?.awaitingVariant) throw new Error("Bitte zuerst eine Schachvariante ausw\u00e4hlen.");
   if (!game?.nodes[nodeId]) throw new Error("Diese Self-Play-Stellung gibt es nicht mehr.");
   const path = [];
-  for (let id = nodeId; id !== 0; id = game.nodes[id].parent) path.push(id);
-  const position = game.variant === "deploymentchess" ? Deployment.fromFen(game.fen) :
+  const base = prefix?.history.at(-1);
+  for (let id = nodeId; id !== (base?.nodeId ?? 0); id = game.nodes[id].parent) path.push(id);
+  const position = base ? base.position.clone() : game.variant === "deploymentchess" ? Deployment.fromFen(game.fen) :
     game.variant === "chess960" ? positionFromFen(game.fen) : Chess.default();
-  let captures = { white: [], black: [] };
-  const history = [{ nodeId: 0, position: position.clone(), lastMove: null, captures }];
-  const moves = [];
-  const repetition = new Map([[positionKey(position), 1]]);
+  let captures = base?.captures ?? { white: [], black: [] };
+  const history = prefix ? prefix.history.slice() : [{ nodeId: 0, position: position.clone(), lastMove: null, captures }];
+  const moves = prefix ? prefix.moves.slice() : [];
+  const repetition = new Map(prefix?.repetition ?? [[positionKey(position), 1]]);
   for (const id of path.reverse()) {
     const move = parseUci(game.nodes[id].uci);
     if (!move || !position.isLegal(move)) throw new Error("Der Self-Play-Partiebaum enthält einen ungültigen Zug.");
@@ -259,12 +312,12 @@ function selfPlayOutcome(position, repetition) {
   return { ended: false };
 }
 
-export function playSelfPlayMove(state, gameId, nodeId, uci, now) {
+export function playSelfPlayMove(state, gameId, nodeId, uci, now, readLine = selfPlayLine) {
   if (state.active?.gameId !== gameId) throw new Error("Die aktive Self-Play-Partie hat sich geändert.");
   const game = state.games[gameId - 1];
   const node = game.nodes[nodeId];
-  const line = selfPlayLine(game, nodeId);
-  const position = line.history.at(-1).position;
+  const line = readLine(game, nodeId);
+  const position = line.history.at(-1).position.clone();
   const parsed = parseUci(uci);
   if (node.excluded || line.ended || !parsed || !position.isLegal(parsed)) throw new Error("Dieser Self-Play-Zug ist nicht möglich.");
   const move = normalizeMove(position, parsed);
@@ -277,8 +330,9 @@ export function playSelfPlayMove(state, gameId, nodeId, uci, now) {
   const piecesBefore = position.board.occupied.size();
   position.play(move);
   const key = positionKey(position);
-  line.repetition.set(key, (line.repetition.get(key) ?? 0) + 1);
-  const outcome = selfPlayOutcome(position, line.repetition);
+  const repetition = new Map(line.repetition);
+  repetition.set(key, (repetition.get(key) ?? 0) + 1);
+  const outcome = selfPlayOutcome(position, repetition);
   game.played ??= playedMoves(game);
   const continuations = game.nodes.filter(child => child.parent === nodeId);
   if (continuations.length) node.reviews += 1;

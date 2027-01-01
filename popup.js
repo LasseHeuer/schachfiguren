@@ -58,24 +58,53 @@
   let flipEditor;
   let flipWobbleEditor;
   let flipPreview;
+  let flipSoundEditor;
   let flipPreviewTimer;
   const flipPanel = document.getElementById("panel-drehung");
+  const soundPanel = flipPanel.querySelector(".flip-synth");
+  const soundTab = flipPanel.querySelector('[data-flip-tab="sound"]');
+  soundTab.prepend(LichessIcons.create("wave", 11));
+  const soundLink = document.getElementById("open-flip-synth");
+  soundLink.prepend(LichessIcons.create("wave", 13));
+  soundLink.onclick = () => { setTab("drehung"); soundTab.click(); };
+
+  function playFlipPreview() {
+    clearTimeout(flipPreviewTimer);
+    const start = flipPreview?.play();
+    flipSoundEditor?.play(start);
+  }
+  function saveFlipSound(patch, preview) {
+    currentSettings.boardFlipSound = patch;
+    if (!patch.enabled || !patch.volume) globalThis.LichessFlipSound.cancel();
+    chrome.storage.local.set({ boardFlipSound: patch }, () => { saveStatus.textContent = "Gespeichert"; });
+    if (preview) playFlipPreview();
+  }
 
   async function refreshFlipPreview() {
     clearTimeout(flipPreviewTimer);
     flipPreview?.stop();
+    flipSoundEditor?.stop();
     if (!flipPanel || flipPanel.hidden) return;
     if (!flipPreview) {
-      const { createFlipPreview } = await import("./board-flip-preview.mjs");
+      const [{ createFlipPreview }, { createFlipSoundEditor }] = await Promise.all([
+        import("./board-flip-preview.mjs"), import("./flip-sound-editor.mjs"),
+      ]);
       flipPreview ??= createFlipPreview(flipPanel);
+      flipSoundEditor ??= createFlipSoundEditor(soundPanel, saveFlipSound);
     }
-    if (!flipPanel.hidden) flipPreview.show(currentSettings);
+    if (!flipPanel.hidden) {
+      globalThis.LichessFlipSound.prepare(currentSettings.boardFlipSound, null,
+        currentSettings.boardFlipDurationMs, currentSettings.boardFlipReverse);
+      flipSoundEditor.show(currentSettings);
+      flipPreview.show(currentSettings);
+    }
   }
 
   flipPanel?.querySelectorAll("[data-flip-tab]").forEach(button => {
     button.addEventListener("click", () => {
       for (const tab of flipPanel.querySelectorAll("[data-flip-tab]")) tab.setAttribute("aria-pressed", String(tab === button));
       for (const group of flipPanel.querySelectorAll("[data-flip-group]")) group.hidden = group.dataset.flipGroup !== button.dataset.flipTab;
+      if (button === soundTab) flipSoundEditor?.show(currentSettings);
     });
   });
   function saveFlipCurve(curve) {
@@ -89,11 +118,12 @@
     flipEditor.setValue(linear);
     saveFlipCurve(linear);
   });
-  flipPanel?.addEventListener("input", () => {
+  flipPanel?.addEventListener("input", event => {
+    if (soundPanel.contains(event.target)) return;
     clearTimeout(flipPreviewTimer);
     flipPreviewTimer = setTimeout(refreshFlipPreview, 140);
   });
-  document.getElementById("flip-play")?.addEventListener("click", () => flipPreview?.play());
+  document.getElementById("flip-play")?.addEventListener("click", playFlipPreview);
   document.getElementById("flip-reset")?.addEventListener("click", () => {
     const patch = { boardFlipCurve: globalThis.LichessSettings.defaults.boardFlipCurve,
       boardFlipWobbleCurve: globalThis.LichessSettings.defaults.boardFlipWobbleCurve };

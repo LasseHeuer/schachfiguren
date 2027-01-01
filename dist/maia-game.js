@@ -25,76 +25,71 @@
     return { cut: x[4], out: easing(0), back: easing(2) };
   }
   var stripWidth = 1 / 16;
-  function edgeFrame(side, angle, roll, pitch, size, offset, depth, camera, rim, segments) {
+  function edgeFrame(side, angle, roll, pitch, size, offset, depth, perspective, rim, segments, width) {
+    const overlap = 0.8 / width;
     const rad = Math.PI / 180;
     const sine = Math.abs(Math.sin(angle * rad));
     const cosine = Math.abs(angle) === 90 ? 0 : -side * Math.cos(angle * rad);
     const c = Math.cos(pitch * rad), s = Math.sin(pitch * rad);
-    const halfDepth = sine * size * depth / 2;
+    const scale = sine * size * depth / stripWidth;
     const radius = rim.radius || 0;
-    function project(end, inset, rise) {
+    function point(end, inset, rise) {
       const u = size * (rim.width / 2 - inset * radius);
       const v = end * size * (rim.height / 2 - rise * radius);
       const z = sine * u;
-      const k = 1 / Math.max(0.05, 1 - (z * c + v * s) / camera);
-      return { x: cosine * u * k, y: (v * c - z * s) * k, half: halfDepth * k };
+      return { x: cosine * u, y: v * c - z * s, z: z * c + v * s };
     }
-    if (!radius) {
-      const top2 = project(-1, 0, 0), bottom2 = project(1, 0, 0);
-      const height2 = bottom2.y - top2.y;
-      const skew = Math.atan2(bottom2.x - top2.x, height2);
-      const dx2 = (top2.x + bottom2.x) * 50 / stripWidth;
-      const dy2 = (top2.y + bottom2.y) * 50;
-      const scale = 2 * Math.max(top2.half, bottom2.half) / stripWidth;
-      return { transform: `rotate(${roll}deg) translate(${dx2}%, ${dy2}%) skewX(${skew}rad) scale(${scale}, ${height2})`, offset };
+    function band(top2, bottom2, extendTop = 0, extendBottom = 0) {
+      const height = bottom2.y - top2.y + extendBottom + extendTop;
+      const rise = bottom2.z - top2.z;
+      const length = Math.hypot(height, rise);
+      const skew = Math.atan2(bottom2.x - top2.x, length);
+      const tilt = Math.atan2(rise, height);
+      const dx = (top2.x + bottom2.x) * 50 / stripWidth;
+      const dy = (top2.y + bottom2.y + extendBottom - extendTop) * 50;
+      const dz = (top2.z + bottom2.z) * width / 2;
+      const transform = `perspective(${perspective}px) rotateZ(${roll}deg) translate3d(${dx}%, ${dy}%, ${dz}px) rotateX(${tilt}rad) skewX(${skew}rad) scale(${scale}, ${length})`;
+      return { transform, offset };
     }
+    if (!radius) return [band(point(-1, 0, 0), point(1, 0, 0))];
     function corner(end) {
-      if (!rim.rounded) return [project(end, 0, 1), project(end, 1, 0)];
-      const k = sine * size / camera;
+      if (!rim.rounded) return [point(end, 0, 1), point(end, 1, 0)];
+      const k = sine * size * width / perspective;
       const a = c - k * (rim.width / 2 - radius);
       const b = end * sine * s - k * (rim.height / 2 - radius);
       const r = k * radius;
       const tangent = Math.atan2(b, a) + Math.acos(Math.min(1, r / Math.hypot(a, b)));
       const step = Math.max(0, Math.min(Math.PI / 2, tangent)) / segments;
-      const points2 = [];
+      const points = [];
       for (let i = 0; i <= segments; i++) {
-        points2.push(project(end, 1 - Math.cos(step * i), 1 - Math.sin(step * i)));
+        points.push(point(end, 1 - Math.cos(step * i), 1 - Math.sin(step * i)));
       }
-      return points2;
+      return points;
     }
-    const points = corner(-1).reverse().concat(corner(1));
-    let left = Infinity, right = -Infinity;
-    for (const point of points) {
-      left = Math.min(left, point.x - point.half);
-      right = Math.max(right, point.x + point.half);
+    const top = corner(-1), bottom = corner(1);
+    const bands = [band(top[0], bottom[0])];
+    for (let i = 1; i < top.length; i++) {
+      const seam = Math.max(0, Math.min(overlap, (top[i - 1].y - top[i].y) * 0.35, (bottom[i].y - bottom[i - 1].y) * 0.35));
+      bands.push(band(top[i], top[i - 1], 0, seam), band(bottom[i - 1], bottom[i], seam, 0));
     }
-    const top = points[0].y, bottom = points.at(-1).y;
-    const width = Math.max(1e-8, right - left), height = Math.max(1e-8, bottom - top);
-    const dx = (left + right) * 50 / stripWidth;
-    const dy = (top + bottom) * 50;
-    const percent = (value) => Math.round(value * 1e5) / 1e3 + "%";
-    const polygon = new Array(2 * points.length);
-    points.forEach(({ x, y, half }, i) => {
-      const row = " " + percent((y - top) / height);
-      polygon[i] = percent((x - half - left) / width) + row;
-      polygon[polygon.length - 1 - i] = percent((x + half - left) / width) + row;
-    });
-    return {
-      transform: `rotate(${roll}deg) translate(${dx}%, ${dy}%) scale(${width / stripWidth}, ${height})`,
-      clipPath: "polygon(" + polygon.join(",") + ")",
-      offset
-    };
+    return bands;
+  }
+  function edgeTracks(rows) {
+    if (!rows.length) return null;
+    const [spine, ...caps] = rows[0].map((_, i) => ({ frames: rows.map((row) => row[i]) }));
+    return { ...spine, caps };
   }
   function boardFlipFrames(settings, width, edgeAngle = 90, rim = { width: 1, height: 1 }) {
+    width = Math.max(1, width);
     const duration = settings.boardFlipDurationMs;
     const curve = splitFlipCurve(settings.boardFlipCurve);
     const direction = settings.boardFlipReverse ? -1 : 1;
     const wobble = settings.boardFlipWobblePercent / 100;
     const tilt = settings.boardFlipTiltDeg;
     const scale = 1 - settings.boardFlipShrinkPercent / 100;
-    const perspective = settings.boardFlipPerspectivePercent ? Math.max(1, width) * 112.5 / settings.boardFlipPerspectivePercent : 1e6;
+    const perspective = settings.boardFlipPerspectivePercent ? width * 112.5 / settings.boardFlipPerspectivePercent : 1e6;
     const depth = (settings.boardFlipThicknessPercent ?? 0) / 100;
-    const faceDepth = Math.max(0, depth - (rim.radius ? 2 : 1) / Math.max(1, width));
+    const faceDepth = Math.max(0, depth - (rim.radius ? 2 : 1) / width);
     const pose = (angle, roll, pitch, size, easing = "ease-in-out", shift = 0) => {
       const inset = depth ? "translateX(" + shift + "%) " : "";
       return {
@@ -116,7 +111,7 @@
       }
       return bezier(y1 / -90, y2 / -90, (lo + hi) / 2);
     };
-    const segments = rim.rounded ? Math.max(2, Math.min(16, Math.ceil(Math.sqrt(1.5 * width * rim.radius)))) : 1;
+    const segments = rim.rounded ? Math.max(2, Math.min(16, Math.ceil(Math.sqrt(0.8 * width * rim.radius)))) : 1;
     const front = [], back = [];
     const mainPose = (angle, offset, edge) => {
       const envelope = Math.sin(Math.PI * Math.abs(angle) / 180);
@@ -124,7 +119,7 @@
       const size = 1 + (scale - 1) * envelope;
       if (depth) {
         const side = edge === front ? direction : -direction;
-        edge.push(edgeFrame(side, angle, roll, pitch, size, offset, depth, perspective / Math.max(1, width), rim, segments));
+        edge.push(edgeFrame(side, angle, roll, pitch, size, offset, depth, perspective, rim, segments, width));
       }
       const shift = direction * Math.sign(angle) * faceDepth * size * envelope * 50;
       return { ...pose(angle, roll, pitch, size, "linear", shift), offset };
@@ -163,10 +158,10 @@
         }
       }
     }
-    if (depth && landing < 1) back.push({ ...back.at(-1), offset: 1 });
+    if (depth && landing < 1) back.push(back.at(-1).map((frame) => ({ ...frame, offset: 1 })));
     return {
-      outgoing: { duration: away, frames: outgoing, edge: depth ? { frames: front } : null },
-      incoming: { duration: duration - away, frames: incoming, edge: depth ? { frames: back } : null }
+      outgoing: { duration: away, frames: outgoing, edge: edgeTracks(front) },
+      incoming: { duration: duration - away, frames: incoming, edge: edgeTracks(back) }
     };
   }
   var lastGeometry;
@@ -244,36 +239,47 @@
     const edge = "color-mix(in oklab, " + colors.from + " " + percent + "%, " + colors.to + ")";
     return [[colors.from, edge], [edge, colors.to]];
   }
-  function animateLine(face, color, duration, start, cleanup) {
+  function animateLine(face, color, duration, schedule, cleanup) {
     if (!color) return;
     const line = face.classList?.contains("flip-board") ? face : face.querySelector?.(".lfs-self-play-turn-outline");
     if (!line) return;
     const animation = line.animate({ color }, { duration, fill: "both" });
-    if (start != null) animation.startTime = start;
+    schedule?.(animation);
     cleanup.push(() => animation.cancel());
   }
-  function animateEdge(face, part, color, start, cleanup) {
+  function animateEdge(face, part, color, schedule, cleanup) {
     if (!part.edge || !face.parentElement || face.localName === "iframe") return;
-    const strip = document.createElement("div");
-    strip.className = "lfs-board-edge";
-    strip.setAttribute("aria-hidden", "true");
+    const layer = document.createElement("div");
+    layer.className = "lfs-board-rim";
+    layer.setAttribute("aria-hidden", "true");
     const width = face.style.width?.endsWith("px") ? face.style.width : "100%";
     const height = face.style.height?.endsWith("px") ? face.style.height : "100%";
-    strip.style.cssText = `position:absolute;pointer-events:none;top:0;z-index:21;transform:scaleX(0);height:${height};width:calc(${width} * ${stripWidth});left:calc(${width} * ${(1 - stripWidth) / 2})`;
+    layer.style.cssText = "position:absolute;pointer-events:none;top:0;left:0;z-index:21;width:" + width + ";height:" + height;
     const line = face.querySelector?.(".lfs-self-play-turn-outline");
-    strip.style.backgroundColor = line?.style.color || face.style.color || color?.[0] || "currentColor";
-    face.parentElement.append(strip);
-    cleanup.push(() => strip.remove());
-    const timing = { duration: part.duration, fill: start == null ? "both" : "none" };
-    if (start == null) {
-      const motion = strip.animate(part.edge.frames, timing);
-      cleanup.push(() => motion.cancel());
-    } else playPart(strip, part.edge, timing, cleanup).startTime = start;
+    layer.style.color = line?.style.color || face.style.color || color?.[0] || "currentColor";
+    const timing = { duration: part.duration, fill: schedule ? "none" : "both" };
+    const style = `position:absolute;top:0;height:100%;background-color:currentColor;transform:scaleX(0);width:${stripWidth * 100}%;left:${(1 - stripWidth) * 50}%`;
+    face.parentElement.append(layer);
+    cleanup.push(() => {
+      layer.remove();
+      layer.replaceChildren();
+    });
+    for (const track of [part.edge, ...part.edge.caps]) {
+      const strip = document.createElement("div");
+      strip.className = track === part.edge ? "lfs-board-edge" : "lfs-board-edge-cap";
+      strip.style.cssText = style;
+      layer.append(strip);
+      if (schedule) schedule(playPart(strip, track, timing, cleanup));
+      else {
+        const motion = strip.animate(track.frames, timing);
+        cleanup.push(() => motion.cancel());
+      }
+    }
     if (color && color[0] !== color.at(-1)) {
-      const frames = { backgroundColor: color };
+      const frames = { color };
       if (part.cut) frames.offset = [0, part.cut, 1];
-      const tint = strip.animate(frames, timing);
-      if (start != null) tint.startTime = start;
+      const tint = layer.animate(frames, timing);
+      schedule?.(tint);
       cleanup.push(() => tint.cancel());
     }
   }
@@ -321,28 +327,68 @@
       { delay, duration: settings.boardFlipEndFadeMs ?? 700, easing: "ease-in-out", fill: "both" }
     );
   }
+  var soundSequence = 0;
+  function startFlipSound(settings, start, duration, canDefer = false) {
+    const patch = settings.boardFlipSound;
+    if (!patch || patch.enabled === false || patch.volume === 0 || !globalThis.document?.dispatchEvent) return;
+    const reverse = !!settings.boardFlipReverse;
+    if (globalThis.LichessFlipSound) return LichessFlipSound.play(patch, start, duration, reverse);
+    const id = ++soundSequence;
+    const { variants, ...active } = patch;
+    const stop = () => document.dispatchEvent(new CustomEvent("lfs-flip-cancel", { detail: id }));
+    function clock(event) {
+      if (typeof event.detail !== "string" || event.detail.length > 128) return;
+      try {
+        const reply = JSON.parse(event.detail);
+        if (reply?.id === id && Number.isFinite(reply.start) && reply.start >= start && reply.start <= Math.max(performance.now(), start) + 510) stop.startTime = reply.start;
+      } catch {
+      }
+    }
+    document.addEventListener("lfs-flip-clock", clock);
+    try {
+      const request = new CustomEvent("lfs-flip-sound", {
+        cancelable: canDefer,
+        detail: JSON.stringify({ id, patch: active, start, duration, reverse })
+      });
+      document.dispatchEvent(request);
+      if (request.defaultPrevented) return false;
+    } finally {
+      document.removeEventListener("lfs-flip-clock", clock);
+    }
+    return stop;
+  }
   function animateBoardFlip(face, settings, swap, finish, colors = null, fade = false, entering = false) {
     const { outgoing, incoming } = rotationFrames(settings, face.offsetWidth, face);
     const blend = outlineColors(colors, outgoing, incoming);
     const effects = [];
     const highlighted = [];
     const rimCleanup = [];
-    function rotate(target, part, fill) {
+    function rotate(target, part, fill, start) {
       const tint = blend?.[part === outgoing ? 0 : 1];
-      animateLine(target, tint, part.duration, null, rimCleanup);
-      animateEdge(target, part, tint ?? (colors && [colors.to]), null, rimCleanup);
-      return target.animate(part.frames, { duration: part.duration, fill });
+      const schedule = start == null ? null : (motion2) => {
+        motion2.startTime = start;
+      };
+      animateLine(target, tint, part.duration, schedule, rimCleanup);
+      animateEdge(target, part, tint ?? (colors && [colors.to]), schedule, rimCleanup);
+      const motion = target.animate(part.frames, { duration: part.duration, fill });
+      if (start != null) motion.startTime = start;
+      return motion;
     }
     function clearEffects() {
       rimCleanup.splice(0).forEach((dispose) => dispose());
       effects.splice(0).forEach((effect) => effect.cancel());
       highlighted.splice(0).forEach((piece) => piece.removeAttribute("data-lfs-finale"));
     }
-    let animation = entering ? null : fade ? fadeBoard(face, settings, fade, effects, highlighted) : rotate(face, outgoing, "forwards");
+    let stopSound;
+    if (!entering && !fade) {
+      stopSound = startFlipSound(settings, globalThis.document?.timeline?.currentTime, outgoing.duration + incoming.duration);
+    }
+    let animation = entering ? null : fade ? fadeBoard(face, settings, fade, effects, highlighted) : rotate(face, outgoing, "both", stopSound?.startTime);
     let finished = false;
-    function cancel() {
+    function cancel(completed = false) {
       if (finished) return;
       finished = true;
+      if (!completed) stopSound?.();
       clearEffects();
       if (animation) {
         animation.onfinish = null;
@@ -356,8 +402,10 @@
         animation = null;
         clearEffects();
         const next = swap(incoming.duration);
-        animation = rotate(next, incoming, "both");
-        animation.onfinish = cancel;
+        if (entering || fade) stopSound = startFlipSound(settings, globalThis.document?.timeline?.currentTime, incoming.duration);
+        const start = stopSound?.startTime == null ? null : stopSound.startTime + (entering || fade ? 0 : outgoing.duration);
+        animation = rotate(next, incoming, "both", start);
+        animation.onfinish = () => cancel(true);
       } catch (error) {
         cancel();
         throw error;
@@ -365,7 +413,7 @@
     }
     if (entering) openFace();
     else animation.onfinish = openFace;
-    return cancel;
+    return () => cancel();
   }
 
   // node_modules/@badrap/result/dist/mjs/index.mjs
@@ -2279,6 +2327,18 @@
   function selfPlayGameCount(state) {
     return state.games.filter((game2) => !game2.finished).length;
   }
+  async function readSelfPlayUpdate(storage, key, cached, revision) {
+    const index = cached?.active?.gameId - 1;
+    if (revision && cached?.games[index]) {
+      const token = key + "Revision";
+      if ((await storage.get(token))[token] === revision) {
+        const games = cached.games.slice();
+        games[index] = structuredClone(games[index]);
+        return { ...cached, games };
+      }
+    }
+    return loadSelfPlay((await storage.get(key))[key]);
+  }
   function createSelfPlayTask(id, text, durationMs, showBoard) {
     const taskText = typeof text === "string" ? text.trim() : "";
     if (!taskText || taskText.length > 500) throw new Error("Bitte eine Aufgabe mit h\xF6chstens 500 Zeichen eingeben.");
@@ -2333,6 +2393,12 @@
     return { parent, uci, terminal, lastStep: -1, lastAt: 0, reviews: 0 };
   }
   function frontier(game2) {
+    if (game2.nodes.every((node, id) => !id || node.parent === id - 1)) {
+      const nodeId = game2.nodes.length - 1, node = game2.nodes[nodeId];
+      if (node.terminal || node.excluded) return null;
+      const placements2 = game2.variant === "deploymentchess" ? game2.nodes.reduce((n, item) => n + Number(item.uci?.includes("@") ?? false), 0) : 0;
+      return { gameId: game2.id, nodeId, depth: nodeId, placements: placements2 };
+    }
     const depths = [];
     const placements = [];
     const parents = /* @__PURE__ */ new Set();
@@ -2410,16 +2476,37 @@
     state.active ??= chooseSelfPlayTurn(state, now);
     return state.active;
   }
+  function createSelfPlayLineReader() {
+    const recent = /* @__PURE__ */ new Map();
+    return (game2, nodeId) => {
+      const saved = recent.get(game2.id);
+      const last = saved?.line.history.at(-1).nodeId;
+      let prefix;
+      if (saved && saved.fen === game2.fen && saved.variant === game2.variant && !game2.awaitingVariant && (nodeId === last || game2.nodes[nodeId]?.parent === last) && saved.line.history.every(({ nodeId: id }, i, history) => game2.nodes[id] && (!i || game2.nodes[id].parent === history[i - 1].nodeId && game2.nodes[id].uci === saved.path[i]))) {
+        if (nodeId === last) return saved.line;
+        prefix = saved.line;
+      }
+      const line = buildLine(game2, nodeId, prefix);
+      recent.delete(game2.id);
+      recent.set(game2.id, { line, fen: game2.fen, variant: game2.variant, path: line.history.map((entry) => game2.nodes[entry.nodeId].uci) });
+      if (recent.size > 24) recent.delete(recent.keys().next().value);
+      return line;
+    };
+  }
   function selfPlayLine(game2, nodeId) {
+    return buildLine(game2, nodeId);
+  }
+  function buildLine(game2, nodeId, prefix) {
     if (game2?.awaitingVariant) throw new Error("Bitte zuerst eine Schachvariante ausw\xE4hlen.");
     if (!game2?.nodes[nodeId]) throw new Error("Diese Self-Play-Stellung gibt es nicht mehr.");
     const path = [];
-    for (let id = nodeId; id !== 0; id = game2.nodes[id].parent) path.push(id);
-    const position = game2.variant === "deploymentchess" ? Deployment.fromFen(game2.fen) : game2.variant === "chess960" ? positionFromFen(game2.fen) : Chess.default();
-    let captures = { white: [], black: [] };
-    const history = [{ nodeId: 0, position: position.clone(), lastMove: null, captures }];
-    const moves = [];
-    const repetition = /* @__PURE__ */ new Map([[positionKey(position), 1]]);
+    const base = prefix?.history.at(-1);
+    for (let id = nodeId; id !== (base?.nodeId ?? 0); id = game2.nodes[id].parent) path.push(id);
+    const position = base ? base.position.clone() : game2.variant === "deploymentchess" ? Deployment.fromFen(game2.fen) : game2.variant === "chess960" ? positionFromFen(game2.fen) : Chess.default();
+    let captures = base?.captures ?? { white: [], black: [] };
+    const history = prefix ? prefix.history.slice() : [{ nodeId: 0, position: position.clone(), lastMove: null, captures }];
+    const moves = prefix ? prefix.moves.slice() : [];
+    const repetition = new Map(prefix?.repetition ?? [[positionKey(position), 1]]);
     for (const id of path.reverse()) {
       const move = parseUci(game2.nodes[id].uci);
       if (!move || !position.isLegal(move)) throw new Error("Der Self-Play-Partiebaum enth\xE4lt einen ung\xFCltigen Zug.");
@@ -2444,12 +2531,12 @@
     if (position.halfmoves >= 100 || repetition.get(positionKey(position)) >= 3) return { ended: true, endReason: "draw" };
     return { ended: false };
   }
-  function playSelfPlayMove(state, gameId, nodeId, uci, now) {
+  function playSelfPlayMove(state, gameId, nodeId, uci, now, readLine = selfPlayLine) {
     if (state.active?.gameId !== gameId) throw new Error("Die aktive Self-Play-Partie hat sich ge\xE4ndert.");
     const game2 = state.games[gameId - 1];
     const node = game2.nodes[nodeId];
-    const line = selfPlayLine(game2, nodeId);
-    const position = line.history.at(-1).position;
+    const line = readLine(game2, nodeId);
+    const position = line.history.at(-1).position.clone();
     const parsed = parseUci(uci);
     if (node.excluded || line.ended || !parsed || !position.isLegal(parsed)) throw new Error("Dieser Self-Play-Zug ist nicht m\xF6glich.");
     const move = normalizeMove(position, parsed);
@@ -2462,8 +2549,9 @@
     const piecesBefore = position.board.occupied.size();
     position.play(move);
     const key = positionKey(position);
-    line.repetition.set(key, (line.repetition.get(key) ?? 0) + 1);
-    const outcome = selfPlayOutcome(position, line.repetition);
+    const repetition = new Map(line.repetition);
+    repetition.set(key, (repetition.get(key) ?? 0) + 1);
+    const outcome = selfPlayOutcome(position, repetition);
     game2.played ??= playedMoves(game2);
     const continuations = game2.nodes.filter((child2) => child2.parent === nodeId);
     if (continuations.length) node.reviews += 1;
@@ -2677,6 +2765,8 @@
   var nextRequestId = 1;
   var game = null;
   var selfPlayState;
+  var selfPlayRevision;
+  var readSelfPlayLine = createSelfPlayLineReader();
   var savingSelfPlay = false;
   var closeAfterSelfPlaySave = false;
   var selfPlayTaskTimer;
@@ -3203,6 +3293,7 @@
     }
   }
   function renderMoves() {
+    if (selfPlay && document.documentElement.classList.contains("maia-native-board")) return;
     const fragment = document.createDocumentFragment();
     for (let index = 0; index < game.moves.length; index += 2) {
       const number = document.createElement("li");
@@ -3462,7 +3553,7 @@
     }
     clearPendingMoveChoice();
     const tree = selfPlayState.games[gameId - 1];
-    const line = selfPlayLine(tree, nodeId);
+    const line = readSelfPlayLine(tree, nodeId);
     const { position, lastMove } = line.history.at(-1);
     game = {
       ...line,
@@ -3475,9 +3566,9 @@
       dropRole: position.pockets?.[position.turn].king ? "king" : null
     };
     prepareGameClock();
+    renderBoard({ flip, finishedTransition, entering });
     renderSelfPlayStatus();
     renderMoves();
-    renderBoard({ flip, finishedTransition, entering });
     publishTable();
   }
   function formatSelfPlayTaskTime(milliseconds) {
@@ -3716,13 +3807,30 @@
     if (game.tree.clock) selfPlayState.games[game.tree.id - 1].clock = game.tree.clock;
     showSelfPlayPosition({ gameId: game.tree.id, nodeId });
   }
-  async function updateSelfPlay(change, refresh = true) {
+  async function updateSelfPlay(change, refresh = true, transition = false) {
     return navigator.locks.request(SELF_PLAY_KEY, async () => {
-      const stored = await chrome.storage.local.get(SELF_PLAY_KEY);
-      const state = loadSelfPlay(stored[SELF_PLAY_KEY]);
+      const state = await readSelfPlayUpdate(
+        chrome.storage.local,
+        SELF_PLAY_KEY,
+        selfPlayState,
+        transition ? selfPlayRevision : null
+      );
       const result = change(state);
-      if (result !== null) await chrome.storage.local.set({ [SELF_PLAY_KEY]: state });
-      if (refresh) selfPlayState = state;
+      let revision;
+      if (result !== null) {
+        revision = crypto.randomUUID();
+        const saved = chrome.storage.local.set({ [SELF_PLAY_KEY]: state, [SELF_PLAY_KEY + "Revision"]: revision });
+        const next = state.games[state.active?.gameId - 1];
+        try {
+          if (transition && next && !next.awaitingVariant) readSelfPlayLine(next, state.active.nodeId);
+        } finally {
+          await saved;
+        }
+      }
+      if (refresh) {
+        selfPlayState = state;
+        selfPlayRevision = revision;
+      }
       return result;
     });
   }
@@ -3746,8 +3854,8 @@
         mergeClock(tree, game.tree.clock);
         if (tree.clock?.[position.turn] === 0) return timeoutSelfPlayGame(state, gameId, nodeId, Date.now());
         if (resign) return resignSelfPlayGame(state, gameId, nodeId, Date.now());
-        return move ? playSelfPlayMove(state, gameId, nodeId, moveToUci(move), Date.now()) : removeSelfPlayPosition(state, gameId, nodeId, Date.now());
-      });
+        return move ? playSelfPlayMove(state, gameId, nodeId, moveToUci(move), Date.now(), readSelfPlayLine) : removeSelfPlayPosition(state, gameId, nodeId, Date.now());
+      }, true, true);
       savingSelfPlay = false;
       const playedMove = typeof result === "string";
       gameClock = null;
@@ -3758,7 +3866,7 @@
         notifyParent("timeout", { message: gameResultText(selfPlayState.lastResult) });
       } else if (resign && result) notifyResultSound("loss");
       if (playedMove) {
-        notifyParent("sound", { san: result });
+        notifyParent("sound", { san: result, beforeFlip: !!selfPlayState.active });
         const outcome = selfPlayState.lastResult;
         if (outcome) notifyResultSound(outcome.winner ? "win" : "draw");
       }
@@ -3768,7 +3876,7 @@
         showSelfPlayActive(selfPlayState.active, playedMove || finishedTransition, finishedTransition);
         if (!playedMove && !resign && result && !timeout) ui.gameStatus.textContent += " \xB7 Stellung entfernt";
         else if (!result) ui.gameStatus.textContent += " \xB7 Spielstand aus anderem Tab \xFCbernommen";
-        publishTable();
+        if (!playedMove && !finishedTransition) publishTable();
       } else {
         if (finishedTransition) notifyParent("board-state", {
           flip: true,

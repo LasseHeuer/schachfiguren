@@ -8,7 +8,7 @@ import { makeSan } from "chessops/san";
 import { boardMoveDestination, createChess960Fen, DEFAULT_MAIA_STYLE, estimateMaiaElo, getLegalMoves, moveDestination, moveToUci, normalizeMaiaStyle, positionFromFen, positionToFen, squareName } from "./maia-chess.mjs";
 import { endgameGlyphForColor, endgameGlyphSvg } from "./maia-endgame-glyphs.mjs";
 import { clockText, turnClock } from "./self-play-clock.mjs";
-import { timeoutSelfPlayGame, SELF_PLAY_SETTINGS, selectSelfPlayVariant, addSelfPlayTask, editSelfPlayTask, finishSelfPlayTask, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, resignSelfPlayGame, selfPlayContinuations, selfPlayGameCount, selfPlayLine, startSelfPlay } from "./self-play.mjs";
+import { timeoutSelfPlayGame, SELF_PLAY_SETTINGS, selectSelfPlayVariant, addSelfPlayTask, editSelfPlayTask, finishSelfPlayTask, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, resignSelfPlayGame, selfPlayContinuations, selfPlayGameCount, createSelfPlayLineReader, readSelfPlayUpdate, startSelfPlay } from "./self-play.mjs";
 
 const STORAGE_KEY = "maiaLocalStrength";
 const BOT_LEVEL_KEY = "localBotUnlockedElo";
@@ -143,6 +143,8 @@ let engineReady = false;
 let nextRequestId = 1;
 let game = null;
 let selfPlayState;
+let selfPlayRevision;
+const readSelfPlayLine = createSelfPlayLineReader();
 let savingSelfPlay = false;
 let closeAfterSelfPlaySave = false;
 let selfPlayTaskTimer;
@@ -640,6 +642,8 @@ function renderBoard({ flip = false, entering = false, committedMove, finishedTr
 }
 
 function renderMoves() {
+  // The host paints the move list from publishTable in native Self Play.
+  if (selfPlay && document.documentElement.classList.contains("maia-native-board")) return;
   const fragment = document.createDocumentFragment();
   for (let index = 0; index < game.moves.length; index += 2) {
     const number = document.createElement("li");
@@ -904,14 +908,14 @@ function showSelfPlayPosition({ gameId, nodeId }, flip = false, finishedTransiti
   }
   clearPendingMoveChoice();
   const tree = selfPlayState.games[gameId - 1];
-  const line = selfPlayLine(tree, nodeId);
+  const line = readSelfPlayLine(tree, nodeId);
   const { position, lastMove } = line.history.at(-1);
   game = { ...line, tree, position, lastMove, variant: tree.variant ?? "standard", view: null, selectedFrom: null,
     dropRole: position.pockets?.[position.turn].king ? "king" : null };
   prepareGameClock();
+  renderBoard({ flip, finishedTransition, entering });
   renderSelfPlayStatus();
   renderMoves();
-  renderBoard({ flip, finishedTransition, entering });
   publishTable();
 }
 
@@ -1165,13 +1169,26 @@ function showSelfPlayVariation(nodeId) {
   showSelfPlayPosition({ gameId: game.tree.id, nodeId });
 }
 
-async function updateSelfPlay(change, refresh = true) {
+async function updateSelfPlay(change, refresh = true, transition = false) {
   return navigator.locks.request(SELF_PLAY_KEY, async () => {
-    const stored = await chrome.storage.local.get(SELF_PLAY_KEY);
-    const state = loadSelfPlay(stored[SELF_PLAY_KEY]);
+    const state = await readSelfPlayUpdate(chrome.storage.local, SELF_PLAY_KEY, selfPlayState,
+      transition ? selfPlayRevision : null);
     const result = change(state);
-    if (result !== null) await chrome.storage.local.set({ [SELF_PLAY_KEY]: state });
-    if (refresh) selfPlayState = state;
+    let revision;
+    if (result !== null) {
+      revision = crypto.randomUUID();
+      const saved = chrome.storage.local.set({ [SELF_PLAY_KEY]: state, [SELF_PLAY_KEY + "Revision"]: revision });
+      // Reconstruct the next position while the write is in flight. Still
+      // require a successful save before showing it or starting its clock.
+      const next = state.games[state.active?.gameId - 1];
+      try {
+        if (transition && next && !next.awaitingVariant) readSelfPlayLine(next, state.active.nodeId);
+      } finally { await saved; }
+    }
+    if (refresh) {
+      selfPlayState = state;
+      selfPlayRevision = revision;
+    }
     return result;
   });
 }
@@ -1196,9 +1213,9 @@ async function saveSelfPlayMove(move, resign = false) {
       mergeClock(tree, game.tree.clock);
       if (tree.clock?.[position.turn] === 0) return timeoutSelfPlayGame(state, gameId, nodeId, Date.now());
       if (resign) return resignSelfPlayGame(state, gameId, nodeId, Date.now());
-      return move ? playSelfPlayMove(state, gameId, nodeId, moveToUci(move), Date.now())
+      return move ? playSelfPlayMove(state, gameId, nodeId, moveToUci(move), Date.now(), readSelfPlayLine)
         : removeSelfPlayPosition(state, gameId, nodeId, Date.now());
-    });
+    }, true, true);
     savingSelfPlay = false;
     const playedMove = typeof result === "string";
     gameClock = null;
@@ -1209,7 +1226,7 @@ async function saveSelfPlayMove(move, resign = false) {
       notifyParent("timeout", { message: gameResultText(selfPlayState.lastResult) });
     } else if (resign && result) notifyResultSound("loss");
     if (playedMove) {
-      notifyParent("sound", { san: result });
+      notifyParent("sound", { san: result, beforeFlip: !!selfPlayState.active });
       const outcome = selfPlayState.lastResult;
       if (outcome) notifyResultSound(outcome.winner ? "win" : "draw");
     }
@@ -1219,7 +1236,7 @@ async function saveSelfPlayMove(move, resign = false) {
       showSelfPlayActive(selfPlayState.active, playedMove || finishedTransition, finishedTransition);
       if (!playedMove && !resign && result && !timeout) ui.gameStatus.textContent += " · Stellung entfernt";
       else if (!result) ui.gameStatus.textContent += " · Spielstand aus anderem Tab übernommen";
-      publishTable();
+      if (!playedMove && !finishedTransition) publishTable();
     } else {
       if (finishedTransition) notifyParent("board-state", {
         flip: true, finishedTransition, fen: "8/8/8/8/8/8/8/8", orientation: game.history.at(-1).position.turn,

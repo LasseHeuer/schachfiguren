@@ -401,6 +401,27 @@ test("stops importing after 500 new blunders", async () => {
   assert.match(api.getMessage(), /500/);
 });
 
+test("Self Play skips only the move sound preceding an enabled flip", () => {
+  const messages = [];
+  const { api } = loadList("puzzle-playlist.js", `
+    send(payload, animate = true, mode = "self-play") {
+      localGameMode = mode;
+      flipSettings = { boardFlipEnabled: animate };
+      maiaFrame = { contentWindow: {} };
+      maiaBoard = {};
+      handleMaiaMessage({ source: maiaFrame.contentWindow, origin: extensionOrigin(),
+        data: { type: "lfs-maia-sound", ...payload } });
+    }
+  `, { window: { postMessage: value => messages.push(value.san ?? value.name) },
+    URL, chrome: { runtime: { getURL: path => "chrome-extension://fixture/" + path } } });
+  api.send({ san: "exd5+", beforeFlip: true });
+  api.send({ name: "victory" });
+  api.send({ san: "e4", beforeFlip: true }, false);
+  api.send({ san: "Nc3" });
+  api.send({ san: "O-O", beforeFlip: true }, true, "maia");
+  assert.deepEqual(messages, ["victory", "e4", "Nc3", "O-O"]);
+});
+
 test("playlist button starts a puzzle directly, prioritizing due cards", () => {
   const { api, assigned, context, dispatched } = loadList("puzzle-playlist.js", `
     ensureHomeClickHandler,

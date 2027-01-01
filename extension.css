@@ -870,6 +870,26 @@ html[data-lfs-disable-animations] .lfs-review-slider { --lfs-thumb-transition: n
   color: var(--c-font, oklch(0.321092509068037 0.000000011968401 89.875562741511));
 }
 
+#lfs-puzzle-playlist-toolbar[aria-busy="true"] {
+  position: relative;
+  cursor: progress;
+}
+
+#lfs-puzzle-playlist-toolbar[aria-busy="true"]::after {
+  content: "Lädt …";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+#lfs-puzzle-playlist-toolbar[aria-busy="true"] > * {
+  pointer-events: none;
+  opacity: .15;
+}
+
 .puzzle__session > #lfs-puzzle-playlist-toolbar {
   /* Lichess wraps result rows in reverse order; keep the playlist below them. */
   order: -1;

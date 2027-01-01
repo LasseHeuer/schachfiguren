@@ -1,0 +1,307 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import "./flip-sound.js";
+import "./colors.js";
+import "./settings.js";
+import { animateBoardFlip, animateBufferedBoardFlip } from "./board-flip.mjs";
+
+const synth = globalThis.LichessFlipSound;
+const { defaults } = globalThis.LichessSettings;
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-4, a + " != " + b);
+
+test("automation shares one bounded, logarithmic curve between editor and audio", () => {
+  const shape = { high: [[0, 10000], [.5, 100], [1, 10000]] };
+  const patch = synth.normalize({ points: shape, linear: { high: true } });
+  for (const [t, value] of [[0, 10000], [.25, 1000], [.5, 100], [.75, 1000], [1, 10000]]) {
+    near(synth.sample(patch, "high", t), value);
+  }
+  patch.linear.high = false;
+  assert.ok(synth.sample(patch, "high", .125) > Math.sqrt(1000 * 10000));
+  for (const preset of Object.keys(synth.presets)) {
+    const value = synth.normalize({ preset });
+    assert.deepEqual(synth.normalize(value), value);
+    for (const [key, { min, max }] of Object.entries(synth.lanes)) {
+      for (let i = 0; i <= 256; i++) {
+        const sample = synth.sample(value, key, i / 256);
+        assert.ok(sample >= min - .0001 && sample <= max + .0001);
+      }
+    }
+  }
+});
+
+test("malformed points, oversized curves and invalid sources cannot poison playback", () => {
+  const bad = synth.normalize({ preset: "__proto__", noise: "unknown", duration: -50, volume: Infinity,
+    points: { high: [[0, 100], [0, 888], [1, 200]], pan: [[0, -900], [1, 500]],
+      pitch: [null, 3], low: [[0, 0], [.61, NaN], [1, 2]], level: Array(400).fill([0, 50]) } });
+  const clean = synth.normalize();
+  assert.equal(bad.duration, 80);
+  assert.equal(bad.volume, clean.volume);
+  assert.equal(bad.noise, clean.noise);
+  assert.deepEqual(bad.points, { ...clean.points, pan: [[0, -100], [1, 100]] });
+});
+
+function audioContext() {
+  const sources = [], curves = [];
+  const param = () => ({
+    setValueAtTime() { return this; }, linearRampToValueAtTime() { return this; }, cancelAndHoldAtTime() {}, cancelScheduledValues() {},
+    setValueCurveAtTime(samples, start, duration) { curves.push({ samples, start, duration }); },
+  });
+  const node = () => ({
+    connect(to) { return to; }, disconnect() {}, gain: param(), Q: param(), frequency: param(), pan: param(),
+    start(t, offset) { sources.push(this); this.startTime = t; this.offset = offset; }, stop(t) { this.endTime = t; },
+  });
+  return { currentTime: 10, state: "running", sources, curves, sampleRate: 44100, destination: node(),
+    createGain: node, createOscillator: node, createBiquadFilter: node, createBufferSource: node, createStereoPanner: node,
+    createBuffer: (_, length) => ({ getChannelData: () => new Float32Array(length) }) };
+}
+
+test("voices have common start/stop times, bounded automation and reusable noise", () => {
+  const ctx = audioContext();
+  for (const noise of ["white", "pink", "brown"]) {
+    for (const preset of ["air", "chime", "sparkle"]) {
+      ctx.sources.length = ctx.curves.length = 0;
+      const patch = synth.normalize({ noise, preset });
+      const stop = synth.synthesize(ctx, patch, 10.1, .9);
+      assert.ok(ctx.sources.length >= 2 && ctx.sources.length <= 8);
+      assert.ok(ctx.sources.every(source => source.startTime === 10.1 && source.endTime === 11));
+      assert.ok(ctx.curves.every(c => c.start === 10.1 && c.duration === .9 && c.samples.every(Number.isFinite)));
+      stop();
+      assert.ok(ctx.sources.every(source => source.endTime === 10.004));
+      if (preset === "air") {
+        const buffer = ctx.sources[0].buffer;
+        synth.synthesize(ctx, patch, 11, 1);
+        assert.equal(ctx.sources[2].buffer, buffer);
+      }
+    }
+  }
+});
+
+test("the output clock compensates stale frames, display refresh and device latency without clipping attacks", t => {
+  t.mock.method(performance, "now", () => 1000);
+  const stamp = { contextTime: 9.94, performanceTime: 990 };
+  const ctx = { currentTime: 10, sampleRate: 48000, baseLatency: .01, outputLatency: .03,
+    getOutputTimestamp: () => stamp };
+  for (const display of [0, 1000 / 60, 1000 / 144]) {
+    for (const [requested, lead] of [[820, 0], [820, 27], [820, 90], [1700, 20]]) {
+      const { when, offset, start } = synth.outputPlan(ctx, requested, lead, display);
+      near(stamp.performanceTime + (when - offset - stamp.contextTime) * 1000, start + display);
+      near(start, Math.max(1000, requested, 1050 + 128 / 48 - display - lead));
+      assert.ok(when > ctx.currentTime && offset >= 0 && offset * 1000 <= lead + 1e-5);
+      if (requested === 1700) assert.equal(offset, 0);
+    }
+  }
+  stamp.performanceTime = 500;
+  near(synth.outputPlan(ctx, 970).start, 1040 + 128 / 48);
+  stamp.performanceTime = 999;
+  stamp.contextTime = .00006;
+  ctx.currentTime = .01;
+  near(synth.outputPlan(ctx, 970).start, 1040 + 128 / 48);
+  delete ctx.getOutputTimestamp;
+  near(synth.outputPlan(ctx, 970).start, 1040 + 128 / 48);
+});
+
+test("the silent headroom ends before the first transient on either channel", () => {
+  const data = [new Float32Array(400), new Float32Array(400)];
+  const buffer = { length: 400, sampleRate: 1000, getChannelData: i => data[i] };
+  assert.equal(synth.quietLead(buffer), 99);
+  data[1][32] = -.005;
+  assert.equal(synth.quietLead(buffer), 31);
+  data[0][0] = .01;
+  assert.equal(synth.quietLead(buffer), 0);
+});
+
+test("prepared playback only queues one stereo clip, reuses it and honours a late resume", async () => {
+  const ctx = audioContext();
+  ctx.outputLatency = .04;
+  const site = { ctxPromise: Promise.resolve(ctx) };
+  let renders = 0, now = 1000;
+  const isolated = { document: { hidden: false, addEventListener() {} }, performance: { now: () => now },
+    OfflineAudioContext: class {
+      constructor(channels, length, sampleRate) {
+        assert.equal(channels, 2);
+        renders++;
+        const samples = new Float32Array(length);
+        samples[sampleRate * .025] = .02;
+        return { ...audioContext(), sampleRate, startRendering: async () => ({ length, sampleRate, getChannelData: () => samples }) };
+      }
+    } };
+  vm.runInNewContext(readFileSync(new URL("./flip-sound.js", import.meta.url), "utf8"), isolated);
+  const fx = isolated.LichessFlipSound;
+  fx.prepare({}, undefined, 510);
+  fx.prepare({}, site, 510);
+  await new Promise(setImmediate);
+  const stop = fx.play({}, 909, 510, false, site);
+  near(stop.startTime, 1040 + 128 / 44.1 - 24);
+  assert.equal(ctx.sources.length, 1);
+  near(ctx.sources[0].offset, .024);
+  assert.equal(ctx.curves.length, 0);
+  stop();
+  near(ctx.sources[0].endTime, 10.004);
+  ctx.state = "suspended";
+  ctx.resume = async () => { ctx.state = "running"; };
+  const next = fx.play({}, 998, 510, false, site);
+  now += 10;
+  await Promise.resolve();
+  assert.equal(renders, 1);
+  assert.equal(ctx.sources[1].buffer, ctx.sources[0].buffer);
+  near(now + 40 + 128 / 44.1 - ctx.sources[1].offset * 1000, next.startTime);
+  next();
+  ctx.state = "suspended";
+  fx.play({}, now, 510, false, site);
+  now += 1000;
+  await Promise.resolve();
+  assert.equal(ctx.sources.length, 2);
+});
+
+test("audio unlock cannot replay a cancelled turn, and manual duration overrides sync", async t => {
+  const ctx = audioContext();
+  globalThis.document = { hidden: false };
+  t.after(() => { delete globalThis.document; });
+  const sound = { ctxPromise: Promise.resolve(ctx), getVolume: () => .5 };
+  const start = performance.now() + 200;
+  synth.play({}, start, 250, false, sound)();
+  synth.play({ enabled: false }, start, 250, false, sound);
+  synth.play({}, start, 250, false, { ...sound, theme: "silent" });
+  await Promise.resolve();
+  assert.equal(ctx.sources.length, 0);
+  synth.play({ duration: 1100, sync: false }, start, 250, false, sound);
+  await Promise.resolve();
+  near(ctx.sources[0].endTime - ctx.sources[0].startTime, 1.1);
+  synth.cancel();
+});
+
+test("buffered flip uses the visual clock only once, excluding long replays and victory fades", t => {
+  const events = [];
+  let cancelled = 0;
+  globalThis.document = { timeline: { currentTime: 456 }, dispatchEvent() {} };
+  globalThis.Animation = class { cancel() {} };
+  t.mock.method(synth, "play", (...args) => { events.push(args); return () => cancelled++; });
+  t.after(() => { delete globalThis.document; delete globalThis.Animation; });
+  const face = () => ({ offsetWidth: 450, style: {}, animate() {
+    return this.effect = { cancel() {}, effect: { getComputedTiming: () => ({ endTime: 1200 }) } };
+  } });
+  const a = face(), b = face();
+  const config = { ...defaults, boardFlipThicknessPercent: 0 };
+  const cancel = animateBufferedBoardFlip(a, b, config, () => {}, [{ getComputedTiming: () => ({ endTime: 5000 }) }]);
+  assert.deepEqual(events[0], [{}, 456, 510, false]);
+  cancel();
+  assert.equal(cancelled, 1);
+  animateBufferedBoardFlip(a, b, config, () => {}, [], { fade: true });
+  assert.deepEqual(events[1], [{}, 1656, 255, false]);
+  b.effect.onfinish();
+  animateBoardFlip(b, config, () => b, () => {}, null, false, true);
+  assert.deepEqual(events[2], [{}, 456, 255, false]);
+  b.effect.onfinish();
+  assert.equal(events.length, 3);
+  assert.equal(cancelled, 1, "natural completion lets a longer custom sound finish");
+});
+
+test("game waits for both faces, then applies the MAIN audio reply to the entire buffered turn", async t => {
+  const document = globalThis.document = Object.assign(new EventTarget(), { timeline: { currentTime: 820 } });
+  document.documentElement = { hasAttribute: () => false };
+  delete globalThis.LichessFlipSound;
+  const replay = [];
+  globalThis.Animation = class { constructor() { replay.push(this); } pause() {} cancel() {} };
+  t.after(() => { delete globalThis.Animation; delete globalThis.document; globalThis.LichessFlipSound = synth; });
+  const calls = [];
+  const sound = { play() {}, move() {}, resolvePath: () => null };
+  let warming = false;
+  const context = { window: { site: { sound }, addEventListener() {} }, document, CustomEvent, performance,
+    LichessFlipSound: {
+      warming: () => warming,
+      prepare(patch, site, duration, reverse) { calls.push([patch.preset, site === sound, duration, reverse]); },
+      play(patch, start, duration, reverse, site) {
+        calls.push([patch.preset, start, duration, reverse, site === sound]);
+        return Object.assign(() => calls.push("cancel"), { startTime: 1055 });
+      },
+    } };
+  vm.runInNewContext(readFileSync(new URL("./sounds-main.js", import.meta.url), "utf8"), context);
+  const config = { ...defaults, boardFlipThicknessPercent: 0, boardFlipSound: { preset: "chime" } };
+  document.dispatchEvent(new CustomEvent("lfs-flip-prime", {
+    detail: JSON.stringify({ patch: config.boardFlipSound, duration: 510, reverse: false }),
+  }));
+  const face = () => ({ offsetWidth: 512, style: {}, animate() {
+    const { promise, resolve } = Promise.withResolvers();
+    return this.motion = { ready: promise, resolve, pause() { this.paused = true; }, cancel() {} };
+  } });
+  const a = face(), b = face();
+  let edge;
+  const paint = Promise.withResolvers();
+  const start = () => animateBufferedBoardFlip(a, b, config, () => {}, [{ getComputedTiming: () => ({ endTime: 220 }) }],
+    { waitForPaint: paint.promise, onEdge: time => { edge = time; } });
+  const cancel = start();
+  assert.ok(a.motion.paused && b.motion.paused);
+  a.motion.resolve();
+  await Promise.resolve();
+  assert.deepEqual(calls, [["chime", true, 510, false]]);
+  document.timeline.currentTime = 1000;
+  b.motion.resolve();
+  await new Promise(setImmediate);
+  assert.equal(calls.length, 1, "the previous page still covers the board");
+  paint.resolve();
+  await cancel.ready;
+  assert.deepEqual(calls[1], ["chime", 1000, 510, false, true]);
+  assert.equal(a.motion.startTime, 1055);
+  assert.equal(b.motion.startTime, 1055);
+  assert.equal(replay[0].startTime, 1310);
+  a.motion.onfinish();
+  assert.equal(edge, 1310);
+  cancel();
+  assert.equal(calls[2], "cancel");
+  const early = start();
+  early();
+  a.motion.resolve();
+  b.motion.resolve();
+  await early.ready;
+  assert.equal(calls.length, 3, "an aborted paint never starts sound");
+
+  // An audio device stuck at zero latency must not keep the board frozen.
+  warming = true;
+  let now = 1000, frames = 0;
+  t.mock.method(performance, "now", () => now);
+  globalThis.requestAnimationFrame = callback => {
+    frames++;
+    document.timeline.currentTime = now += 16;
+    callback(now);
+  };
+  t.after(() => { delete globalThis.requestAnimationFrame; });
+  const delayed = start();
+  a.motion.resolve();
+  b.motion.resolve();
+  await delayed.ready;
+  assert.equal(frames, 2);
+  assert.deepEqual(calls[3], ["chime", 1032, 510, false, true]);
+  assert.equal(calls.length, 4);
+  delayed();
+});
+
+test("puzzle move suppression is scoped to the intro and leaves result and normal move sounds alone", async () => {
+  const calls = [], events = {}, attrs = new Set();
+  const sound = { play: name => calls.push(name), move: data => calls.push(data.san),
+    resolvePath: () => null };
+  const document = { documentElement: { hasAttribute: key => attrs.has(key) },
+    addEventListener(name, fn) { events[name] = fn; } };
+  const location = { pathname: "/training/Ab123" };
+  const context = { window: { site: { sound }, addEventListener() {} }, location, document, console, URL,
+    performance, LichessFlipSound: { play() { calls.push("flip"); return () => calls.push("stop"); } } };
+  vm.runInNewContext(readFileSync(new URL("./sounds-main.js", import.meta.url), "utf8"), context);
+  for (const key of ["data-lfs-playlist-flip", "data-lfs-playlist-waiting", "data-lfs-puzzle-intro-active"]) {
+    attrs.add(key);
+    await sound.move({ san: "exd5+" });
+    await sound.play("check");
+    await sound.play("capture");
+    await sound.play("move");
+    attrs.delete(key);
+  }
+  await sound.move({ san: "Nf3" });
+  attrs.add("data-lfs-puzzle-intro-active");
+  await sound.play("victory");
+  location.pathname = "/";
+  await sound.play("move");
+  events["lfs-flip-sound"]({ detail: JSON.stringify({ id: 8, start: performance.now(), duration: 400 }) });
+  events["lfs-flip-cancel"]({ detail: 7 });
+  events["lfs-flip-cancel"]({ detail: 8 });
+  assert.deepEqual(calls, ["Nf3", "victory", "move", "flip", "stop"]);
+});

@@ -22,40 +22,48 @@ export function splitFlipCurve([x1, v1, x2, v2]) {
   return { cut: x[4], out: easing(0), back: easing(2) };
 }
 
-// Project the nearest edge onto a single flat strip. Coordinates are fractions
-// of the board width. The strip is 1/16 of the board before scaling, so CSS
-// rounding of subpixel thicknesses cannot shift it away from the outline.
+// Use fractions of the board width until the final CSS transform. Each strip
+// starts 1/16 of a board wide to preserve subpixel thickness at shallow angles.
 const stripWidth = 1 / 16;
 
-function edgeFrame(side, angle, roll, pitch, size, offset, depth, camera, rim, segments) {
+function edgeFrame(side, angle, roll, pitch, size, offset, depth, perspective, rim, segments, width) {
+  const overlap = .8 / width;
   const rad = Math.PI / 180;
   const sine = Math.abs(Math.sin(angle * rad));
   const cosine = Math.abs(angle) === 90 ? 0 : -side * Math.cos(angle * rad);
   const c = Math.cos(pitch * rad), s = Math.sin(pitch * rad);
-  const halfDepth = sine * size * depth / 2;
+  const scale = sine * size * depth / stripWidth;
   const radius = rim.radius || 0;
-  function project(end, inset, rise) {
+  function point(end, inset, rise) {
     const u = size * (rim.width / 2 - inset * radius);
     const v = end * size * (rim.height / 2 - rise * radius);
     const z = sine * u;
-    const k = 1 / Math.max(.05, 1 - (z * c + v * s) / camera);
-    return { x: cosine * u * k, y: (v * c - z * s) * k, half: halfDepth * k };
+    return { x: cosine * u, y: v * c - z * s, z: z * c + v * s };
   }
-  if (!radius) {
-    const top = project(-1, 0, 0), bottom = project(1, 0, 0);
-    const height = bottom.y - top.y;
-    const skew = Math.atan2(bottom.x - top.x, height);
+  // A changing clip-path can be a paint behind the compositor's transform.
+  // Keep the entire side on transform-only tracks, including both corners.
+  function band(top, bottom, extendTop = 0, extendBottom = 0) {
+    const height = bottom.y - top.y + extendBottom + extendTop;
+    const rise = bottom.z - top.z;
+    const length = Math.hypot(height, rise);
+    const skew = Math.atan2(bottom.x - top.x, length);
+    const tilt = Math.atan2(rise, height);
     const dx = (top.x + bottom.x) * 50 / stripWidth;
-    const dy = (top.y + bottom.y) * 50;
-    const scale = 2 * Math.max(top.half, bottom.half) / stripWidth;
-    return { transform: `rotate(${roll}deg) translate(${dx}%, ${dy}%) skewX(${skew}rad) scale(${scale}, ${height})`, offset };
+    const dy = (top.y + bottom.y + extendBottom - extendTop) * 50;
+    const dz = (top.z + bottom.z) * width / 2;
+    // Map the vertical axis onto the chord between the two 3D points.
+    // The board's own perspective then gives both ends their correct width.
+    const transform = `perspective(${perspective}px) rotateZ(${roll}deg) translate3d(${dx}%, ${dy}%, ${dz}px) ` +
+      `rotateX(${tilt}rad) skewX(${skew}rad) scale(${scale}, ${length})`;
+    return { transform, offset };
   }
+  if (!radius) return [band(point(-1, 0, 0), point(1, 0, 0))];
 
   // At the visible tip the projected y coordinate has zero derivative.
   // Solve a*cos(t) + b*sin(t) = r to avoid stepping between arc samples.
   function corner(end) {
-    if (!rim.rounded) return [project(end, 0, 1), project(end, 1, 0)];
-    const k = sine * size / camera;
+    if (!rim.rounded) return [point(end, 0, 1), point(end, 1, 0)];
+    const k = sine * size * width / perspective;
     const a = c - k * (rim.width / 2 - radius);
     const b = end * sine * s - k * (rim.height / 2 - radius);
     const r = k * radius;
@@ -63,32 +71,29 @@ function edgeFrame(side, angle, roll, pitch, size, offset, depth, camera, rim, s
     const step = Math.max(0, Math.min(Math.PI / 2, tangent)) / segments;
     const points = [];
     for (let i = 0; i <= segments; i++) {
-      points.push(project(end, 1 - Math.cos(step * i), 1 - Math.sin(step * i)));
+      points.push(point(end, 1 - Math.cos(step * i), 1 - Math.sin(step * i)));
     }
     return points;
   }
-  const points = corner(-1).reverse().concat(corner(1));
-  let left = Infinity, right = -Infinity;
-  for (const point of points) {
-    left = Math.min(left, point.x - point.half);
-    right = Math.max(right, point.x + point.half);
+  const top = corner(-1), bottom = corner(1);
+  const bands = [band(top[0], bottom[0])];
+  // Extend each facet a fraction of a pixel into its neighbour to cover
+  // antialiased seams. Leave the two outside tips at the exact tangent.
+  for (let i = 1; i < top.length; i++) {
+    const seam = Math.max(0, Math.min(overlap, (top[i - 1].y - top[i].y) * .35, (bottom[i].y - bottom[i - 1].y) * .35));
+    bands.push(band(top[i], top[i - 1], 0, seam), band(bottom[i - 1], bottom[i], seam, 0));
   }
-  const top = points[0].y, bottom = points.at(-1).y;
-  const width = Math.max(1e-8, right - left), height = Math.max(1e-8, bottom - top);
-  const dx = (left + right) * 50 / stripWidth;
-  const dy = (top + bottom) * 50;
-  const percent = value => Math.round(value * 100000) / 1000 + "%";
-  const polygon = new Array(2 * points.length);
-  points.forEach(({ x, y, half }, i) => {
-    const row = " " + percent((y - top) / height);
-    polygon[i] = percent((x - half - left) / width) + row;
-    polygon[polygon.length - 1 - i] = percent((x + half - left) / width) + row;
-  });
-  return { transform: `rotate(${roll}deg) translate(${dx}%, ${dy}%) scale(${width / stripWidth}, ${height})`,
-    clipPath: "polygon(" + polygon.join(",") + ")", offset };
+  return bands;
+}
+
+function edgeTracks(rows) {
+  if (!rows.length) return null;
+  const [spine, ...caps] = rows[0].map((_, i) => ({ frames: rows.map(row => row[i]) }));
+  return { ...spine, caps };
 }
 
 export function boardFlipFrames(settings, width, edgeAngle = 90, rim = { width: 1, height: 1 }) {
+  width = Math.max(1, width);
   const duration = settings.boardFlipDurationMs;
   const curve = splitFlipCurve(settings.boardFlipCurve);
   const direction = settings.boardFlipReverse ? -1 : 1;
@@ -96,10 +101,10 @@ export function boardFlipFrames(settings, width, edgeAngle = 90, rim = { width: 
   const tilt = settings.boardFlipTiltDeg;
   const scale = 1 - settings.boardFlipShrinkPercent / 100;
   const perspective = settings.boardFlipPerspectivePercent
-    ? Math.max(1, width) * 112.5 / settings.boardFlipPerspectivePercent : 1000000;
+    ? width * 112.5 / settings.boardFlipPerspectivePercent : 1000000;
   const depth = (settings.boardFlipThicknessPercent ?? 0) / 100;
-  // A clipped edge needs an extra half pixel of overlap for antialiasing.
-  const faceDepth = Math.max(0, depth - (rim.radius ? 2 : 1) / Math.max(1, width));
+  // The corner facets need an extra half pixel of overlap for antialiasing.
+  const faceDepth = Math.max(0, depth - (rim.radius ? 2 : 1) / width);
   const pose = (angle, roll, pitch, size, easing = "ease-in-out", shift = 0) => {
     // Split the thickness around the pivot. Both sides meet at the same
     // centerline and the original face is exactly at rest at either end.
@@ -125,8 +130,8 @@ export function boardFlipFrames(settings, width, edgeAngle = 90, rim = { width: 
     return bezier(y1 / -90, y2 / -90, (lo + hi) / 2);
   };
   // Keep the arc error below a fraction of a pixel with fewer vertices
-  // on small boards. Vertex count must stay fixed throughout the rotation.
-  const segments = rim.rounded ? Math.max(2, Math.min(16, Math.ceil(Math.sqrt(1.5 * width * rim.radius)))) : 1;
+  // on small boards. Keep the number of facets fixed throughout the rotation.
+  const segments = rim.rounded ? Math.max(2, Math.min(16, Math.ceil(Math.sqrt(.8 * width * rim.radius)))) : 1;
   const front = [], back = [];
   const mainPose = (angle, offset, edge) => {
     const envelope = Math.sin(Math.PI * Math.abs(angle) / 180);
@@ -136,7 +141,7 @@ export function boardFlipFrames(settings, width, edgeAngle = 90, rim = { width: 
       // Retain the direction at zero so the collapsed strip never sweeps
       // across the board on its first or last frame.
       const side = edge === front ? direction : -direction;
-      edge.push(edgeFrame(side, angle, roll, pitch, size, offset, depth, perspective / Math.max(1, width), rim, segments));
+      edge.push(edgeFrame(side, angle, roll, pitch, size, offset, depth, perspective, rim, segments, width));
     }
     const shift = direction * Math.sign(angle) * faceDepth * size * envelope * 50;
     return { ...pose(angle, roll, pitch, size, "linear", shift), offset };
@@ -170,10 +175,10 @@ export function boardFlipFrames(settings, width, edgeAngle = 90, rim = { width: 
       }
     }
   }
-  if (depth && landing < 1) back.push({ ...back.at(-1), offset: 1 });
+  if (depth && landing < 1) back.push(back.at(-1).map(frame => ({ ...frame, offset: 1 })));
   return {
-    outgoing: { duration: away, frames: outgoing, edge: depth ? { frames: front } : null },
-    incoming: { duration: duration - away, frames: incoming, edge: depth ? { frames: back } : null },
+    outgoing: { duration: away, frames: outgoing, edge: edgeTracks(front) },
+    incoming: { duration: duration - away, frames: incoming, edge: edgeTracks(back) },
   };
 }
 
@@ -234,14 +239,16 @@ function bufferedFrames(geometry) {
   if (geometry.buffer) return geometry.buffer;
   const { outgoing, incoming } = geometry;
   const closing = outgoing.frames.at(-1), opening = incoming.frames[0];
-  // One uninterrupted strip on the incoming mount survives even when
+  // One continuous edge on the incoming mount survives even when
   // Chessground replaces the outgoing container at the halfway point.
   const duration = outgoing.duration + incoming.duration;
   const cut = outgoing.duration / duration;
-  const edge = outgoing.edge && { frames: [
-    ...outgoing.edge.frames.map(frame => ({ ...frame, offset: frame.offset * cut })),
-    ...incoming.edge.frames.slice(1).map(frame => ({ ...frame, offset: cut + frame.offset * (1 - cut) })),
-  ] };
+  const join = (first, second) => ({ frames: [
+    ...first.frames.map(frame => ({ ...frame, offset: frame.offset * cut })),
+    ...second.frames.slice(1).map(frame => ({ ...frame, offset: cut + frame.offset * (1 - cut) })),
+  ] });
+  const edge = outgoing.edge && join(outgoing.edge, incoming.edge);
+  if (edge) edge.caps = outgoing.edge.caps.map((cap, i) => join(cap, incoming.edge.caps[i]));
   return geometry.buffer = {
     edge, duration, cut,
     outgoing: { frames: [...outgoing.frames.slice(0, -1), { ...closing, opacity: 1 }, { ...closing, opacity: 0 }] },
@@ -257,40 +264,48 @@ function outlineColors(colors, outgoing, incoming) {
   return [[colors.from, edge], [edge, colors.to]];
 }
 
-function animateLine(face, color, duration, start, cleanup) {
+function animateLine(face, color, duration, schedule, cleanup) {
   if (!color) return;
   const line = face.classList?.contains("flip-board") ? face : face.querySelector?.(".lfs-self-play-turn-outline");
   if (!line) return;
   const animation = line.animate({ color }, { duration, fill: "both" });
-  if (start != null) animation.startTime = start;
+  schedule?.(animation);
   cleanup.push(() => animation.cancel());
 }
 
-// The strip is a sibling of the projected board. Its 2D transform and color
-// run on the same timeline as the outline, without reading layout per frame.
-function animateEdge(face, part, color, start, cleanup) {
+// Colour the whole side once. The spine and its end facets only animate
+// transforms, so a busy main thread cannot freeze their shape independently.
+function animateEdge(face, part, color, schedule, cleanup) {
   if (!part.edge || !face.parentElement || face.localName === "iframe") return;
-  const strip = document.createElement("div");
-  strip.className = "lfs-board-edge";
-  strip.setAttribute("aria-hidden", "true");
+  const layer = document.createElement("div");
+  layer.className = "lfs-board-rim";
+  layer.setAttribute("aria-hidden", "true");
   const width = face.style.width?.endsWith("px") ? face.style.width : "100%";
   const height = face.style.height?.endsWith("px") ? face.style.height : "100%";
-  strip.style.cssText = "position:absolute;pointer-events:none;top:0;z-index:21;transform:scaleX(0);" +
-    `height:${height};width:calc(${width} * ${stripWidth});left:calc(${width} * ${(1 - stripWidth) / 2})`;
+  layer.style.cssText = "position:absolute;pointer-events:none;top:0;left:0;z-index:21;width:" + width + ";height:" + height;
   const line = face.querySelector?.(".lfs-self-play-turn-outline");
-  strip.style.backgroundColor = line?.style.color || face.style.color || color?.[0] || "currentColor";
-  face.parentElement.append(strip);
-  cleanup.push(() => strip.remove());
-  const timing = { duration: part.duration, fill: start == null ? "both" : "none" };
-  if (start == null) {
-    const motion = strip.animate(part.edge.frames, timing);
-    cleanup.push(() => motion.cancel());
-  } else playPart(strip, part.edge, timing, cleanup).startTime = start;
+  layer.style.color = line?.style.color || face.style.color || color?.[0] || "currentColor";
+  const timing = { duration: part.duration, fill: schedule ? "none" : "both" };
+  const style = "position:absolute;top:0;height:100%;background-color:currentColor;transform:scaleX(0);" +
+    `width:${stripWidth * 100}%;left:${(1 - stripWidth) * 50}%`;
+  face.parentElement.append(layer);
+  cleanup.push(() => { layer.remove(); layer.replaceChildren(); });
+  for (const track of [part.edge, ...part.edge.caps]) {
+    const strip = document.createElement("div");
+    strip.className = track === part.edge ? "lfs-board-edge" : "lfs-board-edge-cap";
+    strip.style.cssText = style;
+    layer.append(strip);
+    if (schedule) schedule(playPart(strip, track, timing, cleanup));
+    else {
+      const motion = strip.animate(track.frames, timing);
+      cleanup.push(() => motion.cancel());
+    }
+  }
   if (color && color[0] !== color.at(-1)) {
-    const frames = { backgroundColor: color };
+    const frames = { color };
     if (part.cut) frames.offset = [0, part.cut, 1];
-    const tint = strip.animate(frames, timing);
-    if (start != null) tint.startTime = start;
+    const tint = layer.animate(frames, timing);
+    schedule?.(tint);
     cleanup.push(() => tint.cancel());
   }
 }
@@ -337,9 +352,42 @@ function fadeBoard(face, settings, fade, effects, highlighted) {
     { delay, duration: settings.boardFlipEndFadeMs ?? 700, easing: "ease-in-out", fill: "both" });
 }
 
+// Extension pages play directly. The isolated board shares a DOM event with
+// the site's sound hook so that both use the same unlocked context and volume.
+let soundSequence = 0;
+function startFlipSound(settings, start, duration, canDefer = false) {
+  const patch = settings.boardFlipSound;
+  if (!patch || patch.enabled === false || patch.volume === 0 || !globalThis.document?.dispatchEvent) return;
+  const reverse = !!settings.boardFlipReverse;
+  if (globalThis.LichessFlipSound) return LichessFlipSound.play(patch, start, duration, reverse);
+  const id = ++soundSequence;
+  const { variants, ...active } = patch;
+  const stop = () => document.dispatchEvent(new CustomEvent("lfs-flip-cancel", { detail: id }));
+  // Synchronous round trip between isolated and MAIN worlds. Never block on
+  // a response, and never move a running board after this task has ended.
+  function clock(event) {
+    if (typeof event.detail !== "string" || event.detail.length > 128) return;
+    try {
+      const reply = JSON.parse(event.detail);
+      if (reply?.id === id && Number.isFinite(reply.start) && reply.start >= start &&
+          reply.start <= Math.max(performance.now(), start) + 510) stop.startTime = reply.start;
+    } catch { /* Ignore unrelated page events. */ }
+  }
+  document.addEventListener("lfs-flip-clock", clock);
+  try {
+    const request = new CustomEvent("lfs-flip-sound", {
+      cancelable: canDefer,
+      detail: JSON.stringify({ id, patch: active, start, duration, reverse }),
+    });
+    document.dispatchEvent(request);
+    if (request.defaultPrevented) return false;
+  } finally { document.removeEventListener("lfs-flip-clock", clock); }
+  return stop;
+}
+
 // Both faces are ready before the clock starts. Switching at the edge must
 // work even when the main thread cannot deliver an animation event there.
-export function animateBufferedBoardFlip(first, second, settings, finish, replay = [], { colors, onEdge, width, fade } = {}) {
+export function animateBufferedBoardFlip(first, second, settings, finish, replay = [], { colors, onEdge, width, fade, waitForPaint } = {}) {
   const geometry = rotationFrames(settings, width ?? second.offsetWidth, second);
   const { outgoing, incoming } = geometry;
   const parts = bufferedFrames(geometry);
@@ -362,17 +410,18 @@ export function animateBufferedBoardFlip(first, second, settings, finish, replay
   }
   const back = playPart(second, fade ? { frames: parts.incoming.frames } : parts.incoming,
     { delay: cut, duration: incoming.duration, fill: "forwards" }, cleanup);
-  const start = document.timeline.currentTime;
-  away.startTime = back.startTime = start;
-  if (!fade) animateLine(first, blend?.[0], cut, start, cleanup);
-  animateLine(second, blend?.[1], incoming.duration, start + cut, cleanup);
+  const tracks = [[away, 0], [back, 0]];
+  const fromStart = animation => tracks.push([animation, 0]);
+  const fromEdge = animation => tracks.push([animation, cut]);
+  if (!fade) animateLine(first, blend?.[0], cut, fromStart, cleanup);
+  animateLine(second, blend?.[1], incoming.duration, fromEdge, cleanup);
   const tint = blend && (fade ? blend[1] : [...blend[0], colors.to]);
-  animateEdge(second, fade ? incoming : parts, tint ?? (colors && [colors.to]), fade ? start + cut : start, cleanup);
+  animateEdge(second, fade ? incoming : parts, tint ?? (colors && [colors.to]), fade ? fromEdge : fromStart, cleanup);
   let end = back;
   let duration = incoming.duration;
   for (const effect of replay) {
     const animation = new Animation(effect, document.timeline);
-    animation.startTime = start + cut;
+    fromEdge(animation);
     cleanup.push(() => animation.cancel());
     const length = effect.getComputedTiming().endTime;
     if (length > duration) {
@@ -380,10 +429,11 @@ export function animateBufferedBoardFlip(first, second, settings, finish, replay
       duration = length;
     }
   }
-  let stopped = false;
-  const cancel = () => {
+  let stopped = false, start, stopSound;
+  const cancel = (completed = false) => {
     if (stopped) return;
     stopped = true;
+    if (!completed) stopSound?.();
     away.onfinish = null;
     end.onfinish = null;
     for (const dispose of cleanup) dispose();
@@ -401,10 +451,35 @@ export function animateBufferedBoardFlip(first, second, settings, finish, replay
   };
   end.onfinish = () => {
     if (stopped) return;
-    cancel();
+    cancel(true);
     finish();
   };
-  return cancel;
+  const stop = () => cancel();
+  let deadline;
+  function launch() {
+    if (stopped) return;
+    const epoch = document.timeline.currentTime;
+    const delay = fade ? cut : 0;
+    // Only a waking audio device can request a fresh frame. Never wait
+    // indefinitely for audio permissions or for a missing sound hook.
+    deadline ??= performance.now() + 32;
+    const canDefer = waitForPaint && !fade && !document.hidden && performance.now() < deadline;
+    const sound = startFlipSound(settings, epoch + delay, fade ? incoming.duration : parts.duration, canDefer);
+    if (sound === false) return new Promise(requestAnimationFrame).then(launch);
+    stopSound = sound;
+    stop.startTime = start = stopSound?.startTime == null ? epoch : stopSound.startTime - delay;
+    for (const [motion, offset] of tracks) motion.startTime = start + offset;
+  }
+  // A busy game page can spend a whole frame in layout after creating the
+  // effects. Keep frame zero pinned until the browser has processed both
+  // faces. An already running animation would jump backwards on re-timing.
+  if (waitForPaint && !fade) {
+    for (const [motion] of tracks) motion.pause();
+    stop.ready = Promise.all([away.ready, back.ready, waitForPaint]).then(launch, () => {
+      if (!stopped) { cancel(); finish(); }
+    });
+  } else launch();
+  return stop;
 }
 
 export function animateBoardFlip(face, settings, swap, finish, colors = null, fade = false, entering = false) {
@@ -413,24 +488,32 @@ export function animateBoardFlip(face, settings, swap, finish, colors = null, fa
   const effects = [];
   const highlighted = [];
   const rimCleanup = [];
-  function rotate(target, part, fill) {
+  function rotate(target, part, fill, start) {
     const tint = blend?.[part === outgoing ? 0 : 1];
-    animateLine(target, tint, part.duration, null, rimCleanup);
-    animateEdge(target, part, tint ?? (colors && [colors.to]), null, rimCleanup);
-    return target.animate(part.frames, { duration: part.duration, fill });
+    const schedule = start == null ? null : motion => { motion.startTime = start; };
+    animateLine(target, tint, part.duration, schedule, rimCleanup);
+    animateEdge(target, part, tint ?? (colors && [colors.to]), schedule, rimCleanup);
+    const motion = target.animate(part.frames, { duration: part.duration, fill });
+    if (start != null) motion.startTime = start;
+    return motion;
   }
   function clearEffects() {
     rimCleanup.splice(0).forEach(dispose => dispose());
     effects.splice(0).forEach(effect => effect.cancel());
     highlighted.splice(0).forEach(piece => piece.removeAttribute("data-lfs-finale"));
   }
+  let stopSound;
+  if (!entering && !fade) {
+    stopSound = startFlipSound(settings, globalThis.document?.timeline?.currentTime, outgoing.duration + incoming.duration);
+  }
   let animation = entering ? null : fade
     ? fadeBoard(face, settings, fade, effects, highlighted)
-    : rotate(face, outgoing, "forwards");
+    : rotate(face, outgoing, "both", stopSound?.startTime);
   let finished = false;
-  function cancel() {
+  function cancel(completed = false) {
     if (finished) return;
     finished = true;
+    if (!completed) stopSound?.();
     clearEffects();
     if (animation) {
       animation.onfinish = null;
@@ -448,8 +531,10 @@ export function animateBoardFlip(face, settings, swap, finish, colors = null, fa
       const next = swap(incoming.duration);
       // The replacement container can be painted before its animation clock
       // starts. Apply the edge-on first frame immediately to avoid a full-size flash.
-      animation = rotate(next, incoming, "both");
-      animation.onfinish = cancel;
+      if (entering || fade) stopSound = startFlipSound(settings, globalThis.document?.timeline?.currentTime, incoming.duration);
+      const start = stopSound?.startTime == null ? null : stopSound.startTime + (entering || fade ? 0 : outgoing.duration);
+      animation = rotate(next, incoming, "both", start);
+      animation.onfinish = () => cancel(true);
     } catch (error) {
       cancel();
       throw error;
@@ -457,7 +542,7 @@ export function animateBoardFlip(face, settings, swap, finish, colors = null, fa
   }
   if (entering) openFace();
   else animation.onfinish = openFace;
-  return cancel;
+  return () => cancel();
 }
 
 export function rewindSettings(settings) {

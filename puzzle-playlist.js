@@ -53,6 +53,7 @@
     waitingObserver?.disconnect();
     waitingBoard?.remove();
     waitingBoard = null;
+    document.documentElement.removeAttribute("data-lfs-playlist-flip");
     document.documentElement.removeAttribute("data-lfs-playlist-waiting");
   }
   function createPuzzleLayer() {
@@ -114,6 +115,8 @@
       throw error;
     });
   }
+  // Start loading the local module while Chrome is reading the preferences.
+  if (savedFlip?.state) void loadPuzzleBoard().catch(() => {});
   const homePanelId = "lfs-puzzle-playlist-home";
   const puzzleToolbarId = "lfs-puzzle-playlist-toolbar";
   const ratingMaxPositionSetting = "puzzleRatingMaxPosition";
@@ -355,6 +358,16 @@
   const flipKeys = Object.keys(settings.defaults).filter(key => key.startsWith("boardFlip") || key === "disableAnimations");
   flipKeys.push("moveAnimationTimeDistance", "moveAnimationDistanceFactor", "previewRewindOverlapPercent", "boardFlipEasePercent", "defenseHighlightDurationMs", "defenseHighlightWhiteMixPercent");
   let flipSettings = settings.defaults;
+  const reducedMotion = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  function prepareFlipSound() {
+    const patch = flipSettings.boardFlipSound;
+    if (!pluginEnabled || !flipSettings.boardFlipEnabled || flipSettings.disableAnimations ||
+        patch?.enabled === false || patch?.volume === 0 || reducedMotion()) return;
+    const { variants, ...active } = patch ?? {};
+    document.dispatchEvent(new CustomEvent("lfs-flip-prime", {
+      detail: JSON.stringify({ patch: active, duration: flipSettings.boardFlipDurationMs, reverse: flipSettings.boardFlipReverse }),
+    }));
+  }
   const timelinePieceElements = new Map();
   const timelineStartPx = 40;
   let timelineWindowHours = 6;
@@ -400,10 +413,10 @@
     return { items, activeQueue, activeIndex, activeStartedAt, ratingScaleVersion: scheduler.ratingScaleVersion };
   }
 
-  function savePlaylist(next, onSaved) {
+  function savePlaylist(next, onSaved, navigating = false) {
     playlist = normalizePlaylist(next);
     chrome.storage.local.set({ [storageKey]: playlist }, () => onSaved?.());
-    render();
+    if (!navigating) render();
   }
 
   function puzzleId() {
@@ -452,6 +465,21 @@
 
   function trainingPath(id) {
     return `/training/${encodeURIComponent(id)}`;
+  }
+
+  let prefetchedPuzzle;
+  function prefetchNextPuzzle(id) {
+    const index = playlist.activeIndex;
+    const next = index !== null && playlist.activeQueue[index] === id && playlist.activeQueue[index + 1];
+    if (!next || next === prefetchedPuzzle || !document.head || navigator.connection?.saveData) return;
+    // Hint only for the immediate successor. Do not execute a second Lichess
+    // page or take over navigation if the browser cannot reuse this response.
+    prefetchedPuzzle = next;
+    const link = document.createElement("link");
+    link.rel = "prefetch";
+    link.href = trainingPath(next);
+    link.fetchPriority = "low";
+    document.head.append(link);
   }
 
   function navigateToPlaylistPuzzle(id, state = capturePuzzleEnd(lastIntroId)) {
@@ -1332,6 +1360,9 @@
       maiaFrame.hidden = localGameMode !== "self-play";
     } else if (event.data?.type === "lfs-maia-sound") {
       const { san, name } = event.data;
+      if (event.data.beforeFlip && localGameMode === "self-play" && maiaBoard &&
+          flipSettings.boardFlipEnabled && !flipSettings.disableAnimations && !document.hidden &&
+          !reducedMotion()) return;
       window.postMessage({ channel: "lfs-maia-sound", san, name }, location.origin);
     } else if (event.data?.type === "lfs-maia-task-saved") {
       if (!maiaTaskDialog?.open) return;
@@ -1346,6 +1377,7 @@
       showMaiaSessionConfetti();
     } else if (event.data?.type === "lfs-maia-task-state") {
       const hidden = event.data.active === true;
+      if (!hidden && !maiaTaskActive && !maiaPage?.querySelector("[data-lfs-self-play-flipping]")) return;
       const showBoard = hidden && event.data.showBoard === true;
       const swap = () => setMaiaTaskView(hidden, showBoard);
       if (hidden && event.data.flip && !maiaTaskActive && maiaBoard && maiaPage) {
@@ -1447,7 +1479,10 @@
         if (maiaDropTargets.includes(square)) frame.contentWindow.postMessage({ type: "lfs-maia-drop-square", square }, extensionOrigin());
       });
       renderMaiaTaskBoard();
-      if (localGameMode === "self-play") boardVisibility = watchPlayableBoard(boardElement, frame);
+      if (localGameMode === "self-play") {
+        boardVisibility = watchPlayableBoard(boardElement, frame);
+        prepareFlipSound();
+      }
       frame.contentWindow.postMessage({ type: "lfs-maia-board-ready" }, extensionOrigin());
     }).catch(error => {
       boardElement.remove();
@@ -1887,6 +1922,8 @@
         const ready = dueItems();
         if (ready.length) startQueue(ready.map(item => item.id));
         else location.hash = "puzzle-playlist";
+      } else if (control?.dataset.action === "blunders") {
+        document.dispatchEvent(new CustomEvent("lfs-blunder-open"));
       }
     });
   }
@@ -1930,6 +1967,83 @@
   }
 
   let lastIntroId, stopIntro, previousPuzzle, waitingForSize, unmeasuredBoard;
+  let preparedHistory;
+
+  // On the first puzzle there is no previous board to cover the page.
+  // Mark the short interval before the controller mounts its Chessground too.
+  function expectFirstPuzzle() {
+    const root = document.documentElement;
+    if (!root || lastIntroId || document.hidden || reducedMotion()) return;
+    const pending = new AbortController();
+    const clear = () => {
+      if (root.getAttribute("data-lfs-puzzle-intro-active") === "pending") {
+        root.removeAttribute("data-lfs-puzzle-intro-active");
+      }
+      pending.abort();
+      clearTimeout(timer);
+    };
+    const timer = setTimeout(clear, 3000);
+    root.setAttribute("data-lfs-puzzle-intro-active", "pending");
+    for (const type of ["pointerdown", "keydown", "visibilitychange"]) {
+      document.addEventListener(type, clear, { capture: true, signal: pending.signal });
+    }
+  }
+
+  function preparePuzzleHistory(id, root) {
+    if (preparedHistory?.id === id && preparedHistory.root === root) return preparedHistory;
+    preparedHistory?.controller.abort();
+    const controller = new AbortController();
+    const { signal } = controller;
+    const position = loadPuzzleBoard().then(async ({ puzzleHistory }) => {
+      if (signal.aborted) return;
+      let data;
+      try { data = JSON.parse(document.querySelector("#page-init-data")?.textContent || "{}").data; }
+      catch { /* An in-page puzzle can still provide the move list. */ }
+      if (data?.puzzle?.id === id && data.game?.pgn) {
+        const history = puzzleHistory(data.game.pgn, data.puzzle.initialPly);
+        if (history) return history;
+      }
+      const moves = [...root.querySelectorAll(".puzzle__tools move, .puzzle__moves move, .puzzle__moves kwdb, .puzzle__tools san")]
+        .filter(el => !el.querySelector("move, kwdb, san"));
+      if (moves.length) {
+        const history = puzzleHistory(moves.map(el => el.textContent.trim()).join(" "));
+        if (history) return history;
+      }
+      if (/^[a-zA-Z0-9]{5}$/.test(id)) {
+        const response = await fetch("/api/puzzle/" + id, { signal: AbortSignal.any([signal, AbortSignal.timeout(450)]) });
+        if (response.ok) {
+          const info = await response.json();
+          if (info.puzzle?.id === id && info.game?.pgn) return puzzleHistory(info.game.pgn, info.puzzle.initialPly);
+        }
+      }
+    }).catch(() => undefined); // A missing history falls back to the live face.
+    return preparedHistory = { id, root, controller, position };
+  }
+
+  function paintedFaces(signal) {
+    return new Promise(resolve => {
+      let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(resolve); });
+      signal.addEventListener("abort", () => { cancelAnimationFrame(frame); resolve(); }, { once: true });
+    });
+  }
+
+  // The cover is already attached while Zen centers the new board. Prepare
+  // the invisible replay there, including its pre-paint, in those same frames.
+  function warmPuzzleFace(history, board, config) {
+    const overlay = waitingBoard;
+    const wrap = board.closest(".cg-wrap");
+    if (!overlay || overlay.parentElement !== wrap || history.warming === overlay) return;
+    history.warming = overlay;
+    const { signal } = history.controller;
+    Promise.all([history.position, loadPuzzleBoard()]).then(([position, api]) => {
+      if (!position || signal.aborted || overlay !== waitingBoard || !board.isConnected || lastIntroId === history.id) return;
+      const orientation = wrap.classList.contains("orientation-black") ? "black" : "white";
+      const incoming = api.prepareIncomingFace(overlay, { orientation, ...position }, config, board);
+      history.warm = { board, config, orientation, overlay, incoming, width: board.offsetWidth, painted: paintedFaces(signal) };
+      signal.addEventListener("abort", () => incoming.face.parentElement?.remove(), { once: true });
+      document.dispatchEvent(new Event("lfs-self-play-turn-change"));
+    }).catch(() => {}); // The normal preparation route is still available.
+  }
 
   let completedPuzzle;
   function capturePuzzleEnd(id) {
@@ -2007,12 +2121,18 @@
       waitingForSize.observe(board);
       return;
     }
-    if (document.documentElement.hasAttribute("data-lfs-zen-restore-pending") || document.hidden) return;
+    if (document.hidden) return;
+    const history = preparePuzzleHistory(id, root);
+    if (document.documentElement.hasAttribute("data-lfs-zen-restore-pending")) {
+      warmPuzzleFace(history, board, flipSettings);
+      return;
+    }
     lastIntroId = id;
     document.documentElement.removeAttribute("data-lfs-playlist-flip");
     delete board.closest(".cg-wrap").dataset.lfsPuzzleTurn;
     stopIntro?.();
     const config = flipSettings;
+    document.documentElement.setAttribute("data-lfs-puzzle-intro-active", "");
 
     const controller = new AbortController();
     const { signal } = controller;
@@ -2020,6 +2140,9 @@
       if (signal.aborted) return;
       releasePage();
       if (stopIntro === stop) stopIntro = null;
+      document.documentElement.removeAttribute("data-lfs-puzzle-intro-active");
+      history.controller.abort();
+      if (preparedHistory === history) preparedHistory = null;
       removeWaitingBoard();
       controller.abort();
     };
@@ -2029,29 +2152,9 @@
     window.addEventListener("pagehide", stop, { signal });
     window.addEventListener("resize", stop, { signal });
     try {
-      const { puzzleHistory, matchBoardLayer, prepareIncomingFace, playBoardTransition, canFlipBoard } = await loadPuzzleBoard();
+      const { matchBoardLayer, prepareIncomingFace, playBoardTransition, canFlipBoard } = await loadPuzzleBoard();
       if (signal.aborted || !canFlipBoard(board, config)) return stop();
-      let data;
-      try { data = JSON.parse(document.querySelector("#page-init-data")?.textContent || "{}").data; }
-      catch { /* The move list is also available after in-page navigation. */ }
-      let position;
-      if (data?.puzzle?.id === id && data.game?.pgn) {
-        position = puzzleHistory(data.game.pgn, data.puzzle.initialPly);
-      }
-      if (!position) {
-        const moves = [...root.querySelectorAll(".puzzle__tools move, .puzzle__moves move, .puzzle__moves kwdb, .puzzle__tools san")]
-          .filter(el => !el.querySelector("move, kwdb, san"));
-        if (moves.length) position = puzzleHistory(moves.map(el => el.textContent.trim()).join(" "));
-      }
-      if (!position && /^[a-zA-Z0-9]{5}$/.test(id)) {
-        try {
-          const response = await fetch("/api/puzzle/" + id, { signal: AbortSignal.any([signal, AbortSignal.timeout(450)]) });
-          if (response.ok) {
-            const info = await response.json();
-            if (info.puzzle?.id === id && info.game?.pgn) position = puzzleHistory(info.game.pgn, info.puzzle.initialPly);
-          }
-        } catch { /* Rotate the live board when no history is available. */ }
-      }
+      const position = await history.position;
       if (signal.aborted || !board.isConnected || puzzleId() !== id || !pluginEnabled) return stop();
       const wrap = board.closest(".cg-wrap");
       const face = board.closest("cg-container");
@@ -2067,7 +2170,11 @@
 
       // Keep the outgoing layer attached throughout loading and rotation.
       const reuse = waitingBoard?.parentElement === wrap && !!related;
-      const previousFace = reuse ? waitingBoard.querySelector("cg-container") : null;
+      const warm = history.warm;
+      const ready = reuse && warm?.overlay === waitingBoard && warm.board === board &&
+        warm.config === config && warm.orientation === orientation && warm.width === board.offsetWidth;
+      if (!ready) warm?.incoming.face.parentElement?.remove();
+      const previousFace = reuse ? waitingBoard.lastElementChild.querySelector("cg-container") : null;
       const overlay = reuse ? waitingBoard : createPuzzleLayer();
       if (position) wrap.dataset.lfsPuzzleTurn = position.turn;
       if (!reuse) wrap.append(overlay);
@@ -2080,7 +2187,7 @@
         wrap.dispatchEvent(new Event("lfs-self-play-flip-end", { bubbles: true }));
       }, { once: true });
 
-      const incoming = prepareIncomingFace(overlay, state, config, board);
+      const incoming = ready ? warm.incoming : prepareIncomingFace(overlay, state, config, board);
       face.style.opacity = "0";
       let outgoing = previousFace;
       if (reuse) {
@@ -2095,17 +2202,16 @@
       }
       removeWaitingBoard();
       document.dispatchEvent(new Event("lfs-self-play-turn-change"));
-      // Allow the browser to paint both buffered layers before starting the clock.
-      // Abort cancels the queued frame and releases every temporary board.
-      await new Promise(resolve => {
-        let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(resolve); });
-        signal.addEventListener("abort", () => { cancelAnimationFrame(frame); resolve(); }, { once: true });
+      // Prepare the paused animations during the existing pre-paint. Keep the
+      // previous page visible until both layers have had their paint pass.
+      const waitForPaint = (ready ? warm.painted : paintedFaces(signal)).then(() => {
+        if (signal.aborted || !face.isConnected || puzzleId() !== id) return stop();
+        overlay.dataset.lfsPuzzlePlaying = "";
+        releasePage();
       });
-      if (signal.aborted || !face.isConnected || puzzleId() !== id) return stop();
-      overlay.dataset.lfsPuzzlePlaying = "";
-      releasePage();
-      const cancel = playBoardTransition(outgoing, incoming, config, stop);
+      const cancel = playBoardTransition(outgoing, incoming, config, stop, { waitForPaint });
       signal.addEventListener("abort", cancel, { once: true });
+      await cancel.ready;
     } catch (error) {
       stop();
       if (error.name !== "AbortError" && error.name !== "TimeoutError") console.warn("Puzzle intro", error);
@@ -2116,7 +2222,10 @@
     const id = puzzleId();
     const board = document.querySelector(".puzzle__board cg-board:not([data-lfs-puzzle-buffer])");
     const puzzleRoot = document.querySelector("main.puzzle") ?? board?.closest?.(".puzzle, main");
-    if (id && board && puzzleRoot) void startPuzzleIntro(id, board, puzzleRoot);
+    if (id && board && puzzleRoot) {
+      void startPuzzleIntro(id, board, puzzleRoot);
+      if (flipSettings.boardFlipEnabled && !flipSettings.disableAnimations) prefetchNextPuzzle(id);
+    }
     const toolbarParent = document.querySelector(".puzzle__session") ?? board?.closest(".puzzle") ?? puzzleRoot;
     if (!id || !toolbarParent || !puzzleRoot) {
       puzzleToolbar?.remove();
@@ -2252,11 +2361,12 @@
       return true;
     }
     const items = playlist.items.map(item => item.id === nextId ? { ...item, attempts: item.attempts + 1 } : item);
-    const finalState = flipSettings.boardFlipEnabled && !flipSettings.disableAnimations
+    const finalState = flipSettings.boardFlipEnabled && !flipSettings.disableAnimations && !reducedMotion()
       ? capturePuzzleEnd(currentId) : null;
+    puzzleToolbar?.setAttribute("aria-busy", "true");
     savePlaylist({ ...playlist, items, activeIndex: nextIndex }, () => {
       navigateToPlaylistPuzzle(nextId, finalState);
-    });
+    }, true);
     return true;
   }
 
@@ -2269,12 +2379,14 @@
   function handleNativePuzzleContinue(event) {
     const control = event.target.closest(".puzzle__feedback.after .continue");
     if (!control) return;
-    if (flipSettings.boardFlipEnabled && !flipSettings.disableAnimations) {
-      previousPuzzle = capturePuzzleEnd(puzzleId());
-      if (playlist.activeIndex === null) holdPreviousBoard(previousPuzzle);
+    const id = puzzleId();
+    if (playlist.activeIndex === null || playlist.activeQueue[playlist.activeIndex] !== id) {
+      if (flipSettings.boardFlipEnabled && !flipSettings.disableAnimations && !reducedMotion()) {
+        previousPuzzle = capturePuzzleEnd(id);
+        holdPreviousBoard(previousPuzzle);
+      }
+      return;
     }
-    if (playlist.activeIndex === null) return;
-    if (playlist.activeQueue[playlist.activeIndex] !== puzzleId()) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     continuePlaylist(playlist.activeQueue[playlist.activeIndex]);
@@ -2302,6 +2414,9 @@
 
   function teardown() {
     stopIntro?.();
+    document.documentElement.removeAttribute("data-lfs-puzzle-intro-active");
+    preparedHistory?.controller.abort();
+    preparedHistory = null;
     waitingForSize?.disconnect();
     waitingForSize = null;
     unmeasuredBoard = null;
@@ -2431,6 +2546,8 @@
     }
     if (pluginEnabled && flipSettings.boardFlipEnabled && !flipSettings.disableAnimations && /^\/training(?:\/|$)/.test(location.pathname)) {
       void loadPuzzleBoard().catch(() => {});
+      if (!savedFlip?.state) expectFirstPuzzle();
+      prepareFlipSound();
     }
     pieceSettings = normalizePieceSettings(stored);
     ratingMaxPosition = settings.normalize({ [ratingMaxPositionSetting]: stored[ratingMaxPositionSetting] })[ratingMaxPositionSetting];
@@ -2454,9 +2571,15 @@
       const next = { ...flipSettings };
       for (const key of flipKeys) if (changes[key]) next[key] = changes[key].newValue ?? settings.defaults[key];
       flipSettings = settings.normalize(next);
+      if (localGameMode === "self-play" || /^\/training(?:\/|$)/.test(location.pathname)) prepareFlipSound();
       if (!flipSettings.boardFlipEnabled || flipSettings.disableAnimations) {
         stopIntro?.();
+        document.documentElement.removeAttribute("data-lfs-puzzle-intro-active");
+        preparedHistory?.controller.abort();
+        preparedHistory = null;
+        releasePage();
         removeWaitingBoard();
+        document.documentElement.removeAttribute("data-lfs-playlist-flip");
       }
     }
     if (Object.hasOwn(changes, "hideUserGames")) {
@@ -2513,6 +2636,7 @@
   }
   document.addEventListener("visibilitychange", scheduleRender);
   window.addEventListener("load", scheduleRender);
+  window.addEventListener("pageshow", () => puzzleToolbar?.removeAttribute("aria-busy"));
   window.addEventListener("popstate", scheduleRender);
   window.addEventListener("hashchange", scheduleRender);
   window.addEventListener("resize", scheduleZenToolbarPosition);
