@@ -197,9 +197,12 @@ window.addEventListener("message", (event) => {
   document.documentElement.classList.toggle("light", event.data.light === true);
 });
 
+let previewPanelActive = false;
 window.addEventListener("message", event => {
   if (event.source !== window.parent || event.origin !== "https://lichess.org") return;
-  if (selfPlay && event.data?.type === "lfs-maia-save-task") {
+  if (event.data?.type === "lfs-maia-preview-panel") {
+    previewPanelActive = event.data.active === true;
+  } else if (selfPlay && event.data?.type === "lfs-maia-save-task") {
     void saveSelfPlayTask(event.data.text, event.data.seconds, event.data.showBoard)
       .then(() => notifyParent("task-saved"))
       .catch(error => notifyParent("task-saved", { error: error.message }));
@@ -301,7 +304,8 @@ window.addEventListener("keydown", event => {
     }
     return;
   }
-  if (step) event.preventDefault();
+  const snapshot = previewPanelActive && plain && (key === "ArrowUp" || key === "ArrowDown") && !event.target?.closest?.("input");
+  if (step || snapshot) event.preventDefault();
   else if (key !== "AltGraph" && code !== "AltRight" && !(key === "Alt" && location === 2) && key.toLowerCase() !== "p"
     && !(plain && key.toLowerCase() === "s")) return;
   window.parent.postMessage({ type: "lfs-maia-preview-shortcut", key, code, location, repeat,

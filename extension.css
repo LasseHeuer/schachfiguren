@@ -1169,21 +1169,18 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode] #lfs-puzzle-playlist-toolbar:no
 html:not([data-lfs-disabled])[data-lfs-zen-mode] [data-lfs-zen-board] {
   translate: var(--lfs-zen-offset-x, 0px) var(--lfs-zen-offset-y, 0px) !important;
   opacity: 1;
-  transition: opacity 120ms ease-out;
+  transition: none !important;
 }
 
-html:not([data-lfs-disabled])[data-lfs-zen-mode][data-lfs-zen-restore-pending]:not([data-lfs-playlist-flip]) [data-lfs-zen-board] {
+/* Keep the real boxes measurable. A buffered puzzle already covers its live
+   container with the previous face, which must stay visible during the swap. */
+html:not([data-lfs-disabled])[data-lfs-zen-mode][data-lfs-zen-restore-pending]:not([data-lfs-playlist-flip]) [data-lfs-zen-board],
+html:not([data-lfs-disabled])[data-lfs-board-layout-pending]:not([data-lfs-playlist-waiting]) [data-lfs-zen-board],
+html:not([data-lfs-disabled])[data-lfs-board-layout-pending] :is(.material, #lfs-zen-clock-overlay, #promotion-choice, #lfs-puzzle-playlist-toolbar),
+.lfs-maia-game-page:is([data-lfs-maia-layout-pending], [data-lfs-position-pending]:not([data-lfs-maia-task-board])) .lfs-maia-board-stack {
   opacity: 0 !important;
-}
-
-html[data-lfs-zen-mode][data-lfs-playlist-flip] [data-lfs-zen-board] {
-  transition: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  html:not([data-lfs-disabled])[data-lfs-zen-mode] [data-lfs-zen-board] {
-    transition: none;
-  }
+  pointer-events: none !important;
+  transition: none !important;
 }
 
 html:not([data-lfs-disabled])[data-lfs-zen-mode] body .material[data-lfs-zen-side] {
@@ -1202,8 +1199,7 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode] body .material[data-lfs-zen-sid
   display: flex !important;
   flex-wrap: nowrap !important;
   align-items: center !important;
-  column-gap: calc(2px * var(--lfs-board-ui-scale, 1)) !important;
-  font-size: calc(1em * var(--lfs-board-ui-scale, 1) * var(--lfs-material-scale, 1)) !important;
+  column-gap: calc(.1 * var(--lfs-material-size)) !important;
 }
 
 html:not([data-lfs-disabled])[data-lfs-zen-mode] .analyse__player_strip:has(> .material[data-lfs-zen-side]) {
@@ -2182,7 +2178,7 @@ html:not([data-lfs-disabled]) #acpl-chart-container {
 }
 
 html:not([data-lfs-disabled]) .material {
-  --lfs-material-size: calc(20px * var(--lfs-board-ui-scale, 1) * var(--lfs-material-scale, 1));
+  --lfs-material-size: calc(20px * var(--lfs-material-scale, 1));
   position: relative !important;
   z-index: 2147483646 !important;
   display: flex !important;
@@ -2193,13 +2189,21 @@ html:not([data-lfs-disabled]) .material {
   white-space: nowrap !important;
 }
 
+/* Material belongs to different font contexts in analysis, puzzles and local
+   games. Use one unit for the icons, their overlap and the advantage score. */
+html:not([data-lfs-disabled]) body .material:not(.lfs-deployment-reserve),
+html:not([data-lfs-disabled]) body .material:not(.lfs-deployment-reserve) score {
+  font-size: calc(.8 * var(--lfs-material-size)) !important;
+  line-height: 1 !important;
+}
+
 html:not([data-lfs-disabled]):not([data-lfs-zen-mode]) .material {
   justify-content: flex-start !important;
 }
 
 html:not([data-lfs-disabled]) .material > div {
   display: inline-block !important;
-  margin-inline-start: calc(6.25px * var(--lfs-board-ui-scale, 1) * var(--lfs-material-scale, 1)) !important;
+  margin-inline-start: calc(.3125 * var(--lfs-material-size)) !important;
   white-space: nowrap !important;
 }
 
@@ -2207,14 +2211,14 @@ html:not([data-lfs-disabled]) .material mpiece {
   display: inline-block !important;
   width: var(--lfs-material-size) !important;
   height: var(--lfs-material-size) !important;
-  margin-inline-start: calc(-6.25px * var(--lfs-board-ui-scale, 1) * var(--lfs-material-scale, 1)) !important;
+  margin-inline-start: calc(-.3125 * var(--lfs-material-size)) !important;
   opacity: 1 !important;
   filter: none !important;
   background: var(--lfs-captured-piece-color) !important;
 }
 
 html:not([data-lfs-disabled]) .material mpiece.pawn {
-  margin-inline-start: calc(-9.375px * var(--lfs-board-ui-scale, 1) * var(--lfs-material-scale, 1)) !important;
+  margin-inline-start: calc(-.46875 * var(--lfs-material-size)) !important;
 }
 
 html:not([data-lfs-disabled]) #promotion-choice square[data-lfs-promotion-tone="light"] {
@@ -3283,8 +3287,6 @@ dialog.lfs-maia-game-dialog--playing {
 }
 
 main.lobby:has(> .lfs-maia-game-page.round) { display: contents; }
-
-.lfs-maia-game-page[data-lfs-maia-layout-pending] .main-board { visibility: hidden; }
 
 .lfs-maia-game-page.round > .round__side { grid-column: 1; min-width: 0; }
 .lfs-maia-game-page.round[data-lfs-self-play] > iframe {

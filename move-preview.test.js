@@ -626,6 +626,14 @@ test("right-click move preview stays visual and restores the live board", {
         assert.equal(await key("s", { repeat: true }), false);
         assert.equal(await key("1", { ctrlKey: true }), true);
         assert.equal(await key("s", { isComposing: true }), true);
+        assert.equal(await key("ArrowUp", { shiftKey: true }), true);
+        assert.equal(await position(), e4);
+        for (const arrow of ["ArrowDown", "ArrowUp"]) {
+          assert.equal(await key(arrow), false);
+          assert.match(await position(), /\/PPPPPPPP\/RNBQKBNR w$/);
+          assert.equal(await key("ArrowRight"), false);
+          assert.equal(await position(), e4, "the preview keeps its moves when jumping to the base");
+        }
         assert.equal(await evaluate(`(() => {
           const input = document.createElement('textarea');
           document.body.append(input);
@@ -969,9 +977,14 @@ test("right-click move preview stays visual and restores the live board", {
         await loadSlot("2");
         await drag("f1", "c4");
         await evaluate("document.querySelector('.lfs-snapshot-add').click()");
+        const bishop = await position();
         await drag("b8", "c6");
         const tip = await position();
         assert.equal(await origin(), "6");
+        await key("ArrowUp");
+        assert.equal(await position(), bishop, "first go back to the snapshot the extra move came from");
+        await key("ArrowRight");
+        assert.equal(await position(), tip, "returning to the snapshot keeps the new move available");
         assert.deepEqual(await evaluate(`(() => {
           const slots = [...document.querySelectorAll('#lfs-preview-snapshots [data-slot]')];
           return slots.map(tile => [tile.dataset.parent ?? null,
@@ -990,10 +1003,41 @@ test("right-click move preview stays visual and restores the live board", {
         await key("ArrowLeft");
         await key("ArrowLeft");
         await drag("d2", "d4");
+        const between = await position();
+        await drag("b8", "c6");
+        const branchEnd = await position();
         await key("s");
         assert.equal(await evaluate("document.querySelector('[data-slot=\"6\"]').dataset.parent"), "2");
+        await key("ArrowLeft");
+        assert.equal(await position(), between);
+        await key("ArrowDown");
+        assert.equal(await position(), branchEnd, "skip sibling snapshots and go forward on the current line");
+        await key("ArrowLeft");
+        await key("ArrowUp");
+        assert.equal(await position(), e5, "go back to the saved start of the interval");
+        await key("ArrowUp");
+        assert.equal(await origin(), "1", "only a second press goes to the preceding snapshot");
+        // The last two saved continuations belong in the middle of the grid.
+        await loadSlot("s");
+        for (const id of ["1", "2", "3", "6", "7", "4", "5", "5"]) {
+          assert.equal(await key("ArrowDown"), false);
+          assert.equal(await origin(), id);
+          if (id === "2") assert.equal(await position(), e5);
+        }
+        for (const id of ["4", "7", "6", "3", "2", "1", "s", "s"]) {
+          assert.equal(await key("ArrowUp"), false);
+          assert.equal(await origin(), id);
+        }
+        await evaluate(`document.querySelector('[data-slot="3"]').dispatchEvent(new PointerEvent("pointermove"))`);
+        await key("ArrowUp");
+        await waitForSnapshot();
+        assert.equal(await position(), e5, "a keyboard selection replaces a running hover replay");
+        await evaluate(`document.querySelector('[data-slot="3"]').dispatchEvent(new MouseEvent("contextmenu"))`);
+        await key("ArrowDown");
+        assert.equal(await origin(), "6", "a deleted tile is no longer a keyboard target");
         await key("Escape");
         assert.equal(await key("ArrowRight"), true);
+        assert.equal(await key("ArrowDown"), true);
       } finally {
         await evaluate("LichessMovePreview.endGame(); LichessMovePreview.restore(); document.documentElement.style.width = document.body.style.width = ''");
         await viewport(512);

@@ -1234,6 +1234,7 @@
     restoreMaterial(session);
     session.overlay?.remove();
     session.snapshotPanel?.remove();
+    if (session.snapshotPanel) document.dispatchEvent(new CustomEvent("lfs-preview-panel", { detail: false }));
     session.board.removeAttribute("data-lfs-move-preview-active");
     session.board.removeAttribute("data-lfs-move-preview-turn");
     syncIdleMix(isPreviewEnabled() ? getCurrentMainBoard() : null, session);
@@ -1719,8 +1720,24 @@
     return session.snapshotBase;
   }
 
+  function snapshotForStep(session, direction) {
+    const { states, index, snapshotByState, snapshotOrder } = session;
+    const current = session.hoverSnapshot ?? (index === 0 ? session.snapshotBase : snapshotByState.get(states[index]));
+    if (current) return snapshotOrder[snapshotOrder.indexOf(current) + direction];
+
+    // Between snapshots the highlighted tile is the origin, not the cursor.
+    // Follow this variation's actual plies, even when a sibling is closer in the grid.
+    if (direction < 0) return snapshotAncestor(session, index);
+    for (let i = index + 1; i < states.length; i++) {
+      const saved = snapshotByState.get(states[i]);
+      if (saved) return saved;
+    }
+  }
+
   function layoutSnapshotTree(session) {
     const root = session.snapshotBase;
+    // Keyboard order follows the grid, even after a fork or a reused slot ID.
+    const order = session.snapshotOrder = [root];
     let columns = 0;
     // The first continuation shares its parent's row. Each sibling starts
     // below the entire previous subtree, leaving room for nested forks.
@@ -1728,6 +1745,7 @@
     function place(parent, column) {
       let previousRow;
       for (const child of parent.children) {
+        order.push(child);
         const tile = child.tile;
         tile.style.gridColumn = column;
         tile.style.gridRow = row;
@@ -1958,6 +1976,8 @@
     panel.id = "lfs-preview-snapshots";
     panel.setAttribute("role", "group");
     panel.setAttribute("aria-label", "Snapshots der Vorschau");
+    panel.setAttribute("aria-keyshortcuts", "ArrowUp ArrowDown");
+    panel.setAttribute("aria-description", "Pfeil hoch lädt den vorherigen Snapshot, Pfeil runter den nächsten.");
     // Bridge narrow gaps on the way to another tile. Resting over an empty
     // grid cell has the same effect as leaving the panel.
     panel.addEventListener("pointerover", event => {
@@ -1991,6 +2011,7 @@
     alignSnapshotPanel(session, session.board.getBoundingClientRect());
     session.wrapper.insertBefore(panel, session.mixOverlay);
     readSnapshots(session);
+    document.dispatchEvent(new CustomEvent("lfs-preview-panel", { detail: true }));
   }
 
   function syncSnapshotPanel(session) {
@@ -2359,12 +2380,19 @@
       (event.key === "Alt" && event.location === 2);
     const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
     const key = event.key?.toLowerCase();
-    if (plain && active && (key === "arrowleft" || key === "arrowright") &&
+    const vertical = key === "arrowup" || key === "arrowdown";
+    if (plain && active && (vertical || key === "arrowleft" || key === "arrowright") &&
         !event.target?.closest?.("select, input[type=range], input[type=radio]")) {
       // Consume both ends of the line too, so Self Play and Lichess stay put.
       if (!active.replay?.closing && !active.provisional && !pendingPromotion && (!pending || pending.waiting)) {
         active.wheelDelta = 0;
-        stepBy(active, key === "arrowleft" ? -1 : 1);
+        if (!vertical) stepBy(active, key === "arrowleft" ? -1 : 1);
+        else if (!active.snapshots.size) {
+          if (active.index || pending?.waiting) useSnapshot(active, "base");
+        } else {
+          const next = snapshotForStep(active, key === "arrowup" ? -1 : 1);
+          if (next) useSnapshot(active, next.tile.dataset.slot ?? "base");
+        }
       }
       return true;
     }

@@ -250,7 +250,7 @@ function bufferedFrames(geometry) {
   const edge = outgoing.edge && join(outgoing.edge, incoming.edge);
   if (edge) edge.caps = outgoing.edge.caps.map((cap, i) => join(cap, incoming.edge.caps[i]));
   return geometry.buffer = {
-    edge, duration, cut,
+    edge, duration,
     outgoing: { timing: { duration: outgoing.duration, fill: "both" },
       frames: [{ ...outgoing.frames[0], opacity: 1 }, ...outgoing.frames.slice(1, -1),
         { ...closing, opacity: 1 }, { ...closing, opacity: 0 }] },
@@ -291,8 +291,9 @@ function animateLine(face, color, duration, schedule, cleanup) {
   cleanup.push(() => animation.cancel());
 }
 
-// Colour the whole side once. The spine and its end facets only animate
-// transforms, so a busy main thread cannot freeze their shape independently.
+// Animating inherited color requires a repaint on the main thread. The
+// transforms keep going during a stall, leaving the old color stuck on the
+// widest part of the rim. Crossfade two static paints on the transform clock.
 function animateEdge(face, part, color, schedule, cleanup) {
   if (!part.edge || !face.parentElement || face.localName === "iframe") return;
   const layer = document.createElement("div");
@@ -302,7 +303,12 @@ function animateEdge(face, part, color, schedule, cleanup) {
   const height = face.style.height?.endsWith("px") ? face.style.height : "100%";
   layer.style.cssText = "position:absolute;pointer-events:none;top:0;left:0;z-index:21;width:" + width + ";height:" + height;
   const line = face.querySelector?.(".lfs-self-play-turn-outline");
-  layer.style.color = line?.style.color || face.style.color || color?.[0] || "currentColor";
+  const from = color?.[0] || line?.style.color || face.style.color || "var(--lfs-board-dark-active, #555)";
+  const to = color?.at(-1) || from;
+  // Give the solid side a little shade relative to the thin turn outline.
+  const shade = ink => "color-mix(in srgb, " + ink + " 82%, black)";
+  const targetPaint = from !== to && shade(to);
+  layer.style.color = shade(from);
   const timing = part.edge.timing ?? { duration: part.duration, fill: schedule ? "none" : "both" };
   const style = "position:absolute;top:0;height:100%;background-color:currentColor;transform:scaleX(0);" +
     `width:${stripWidth * 100}%;left:${(1 - stripWidth) * 50}%`;
@@ -312,6 +318,15 @@ function animateEdge(face, part, color, schedule, cleanup) {
     strip.className = track === part.edge ? "lfs-board-edge" : "lfs-board-edge-cap";
     strip.style.cssText = style;
     layer.append(strip);
+    if (targetPaint) {
+      const tint = document.createElement("div");
+      tint.style.cssText = "position:absolute;inset:0;opacity:0";
+      tint.style.backgroundColor = targetPaint;
+      strip.append(tint);
+      const fade = tint.animate({ opacity: [0, 1] }, timing);
+      schedule?.(fade);
+      cleanup.push(() => fade.cancel());
+    }
     if (schedule) schedule(playPart(strip, track, cleanup, timing));
     else {
       const motion = strip.animate(track.frames, timing);
@@ -319,13 +334,6 @@ function animateEdge(face, part, color, schedule, cleanup) {
     }
   }
   face.parentElement.append(layer);
-  if (color && color[0] !== color.at(-1)) {
-    const frames = { color };
-    if (part.cut) frames.offset = [0, part.cut, 1];
-    const tint = layer.animate(frames, timing);
-    schedule?.(tint);
-    cleanup.push(() => tint.cancel());
-  }
 }
 
 function fadeBoard(face, settings, fade, effects, highlighted) {
@@ -435,7 +443,7 @@ export function animateBufferedBoardFlip(first, second, settings, finish, replay
   const fromEdge = animation => tracks.push([animation, cut]);
   if (!fade) animateLine(first, blend?.[0], cut, fromStart, cleanup);
   animateLine(second, blend?.[1], incoming.duration, fromEdge, cleanup);
-  const tint = blend && (fade ? blend[1] : [...blend[0], colors.to]);
+  const tint = blend && (fade ? blend[1] : [colors.from, colors.to]);
   animateEdge(second, fade ? incoming : parts, tint ?? (colors && [colors.to]), fade ? fromEdge : fromStart, cleanup);
   let end = back;
   let replayDuration = 0;

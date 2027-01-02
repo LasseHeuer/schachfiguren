@@ -4,9 +4,9 @@
   document.addEventListener("lfs-maia-round-layout", () => {
     if (maiaLayout) return;
     const controller = maiaLayout = new AbortController();
-    void window.site?.asset?.loadCssPath?.("round")?.catch(error => console.error("Maia round CSS:", error));
     const page = document.querySelector(".lfs-maia-game-page");
-    void (async () => {
+    const styles = Promise.resolve().then(() => window.site?.asset?.loadCssPath?.("round"));
+    const preferences = (async () => {
       if (!getComputedStyle(document.body).getPropertyValue("---zoom").trim()) {
         const response = await fetch("/analysis", { signal: controller.signal });
         if (!response.ok) throw new Error(`Lichess board preferences: ${response.status}`);
@@ -14,10 +14,15 @@
         const zoom = analysis.body.style.getPropertyValue("---zoom").trim();
         if (!controller.signal.aborted && /^\d{1,3}$/.test(zoom)) document.body.style.setProperty("---zoom", zoom);
       }
-    })().catch(error => {
-      if (!controller.signal.aborted) console.error("Maia board zoom:", error);
-    }).finally(() => {
-      if (!controller.signal.aborted) page?.removeAttribute("data-lfs-maia-layout-pending");
+    })();
+    // Either result can change the grid. Even on failure, wait for the other
+    // resource before measuring the fallback layout.
+    void Promise.allSettled([styles, preferences]).then(results => {
+      if (controller.signal.aborted) return;
+      for (const result of results) {
+        if (result.status === "rejected") console.error("Maia board layout:", result.reason);
+      }
+      page?.removeAttribute("data-lfs-maia-layout-pending");
     });
   });
   document.addEventListener("lfs-maia-round-layout-end", () => {

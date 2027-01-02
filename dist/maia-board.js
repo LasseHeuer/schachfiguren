@@ -2207,7 +2207,6 @@ function bufferedFrames(geometry) {
   return geometry.buffer = {
     edge,
     duration,
-    cut,
     outgoing: {
       timing: { duration: outgoing.duration, fill: "both" },
       frames: [
@@ -2264,7 +2263,11 @@ function animateEdge(face, part, color, schedule, cleanup) {
   const height = face.style.height?.endsWith("px") ? face.style.height : "100%";
   layer.style.cssText = "position:absolute;pointer-events:none;top:0;left:0;z-index:21;width:" + width + ";height:" + height;
   const line = face.querySelector?.(".lfs-self-play-turn-outline");
-  layer.style.color = line?.style.color || face.style.color || color?.[0] || "currentColor";
+  const from = color?.[0] || line?.style.color || face.style.color || "var(--lfs-board-dark-active, #555)";
+  const to = color?.at(-1) || from;
+  const shade = (ink) => "color-mix(in srgb, " + ink + " 82%, black)";
+  const targetPaint = from !== to && shade(to);
+  layer.style.color = shade(from);
   const timing = part.edge.timing ?? { duration: part.duration, fill: schedule ? "none" : "both" };
   const style = `position:absolute;top:0;height:100%;background-color:currentColor;transform:scaleX(0);width:${stripWidth * 100}%;left:${(1 - stripWidth) * 50}%`;
   cleanup.push(() => {
@@ -2276,6 +2279,15 @@ function animateEdge(face, part, color, schedule, cleanup) {
     strip.className = track === part.edge ? "lfs-board-edge" : "lfs-board-edge-cap";
     strip.style.cssText = style;
     layer.append(strip);
+    if (targetPaint) {
+      const tint = document.createElement("div");
+      tint.style.cssText = "position:absolute;inset:0;opacity:0";
+      tint.style.backgroundColor = targetPaint;
+      strip.append(tint);
+      const fade = tint.animate({ opacity: [0, 1] }, timing);
+      schedule?.(fade);
+      cleanup.push(() => fade.cancel());
+    }
     if (schedule) schedule(playPart(strip, track, cleanup, timing));
     else {
       const motion = strip.animate(track.frames, timing);
@@ -2283,13 +2295,6 @@ function animateEdge(face, part, color, schedule, cleanup) {
     }
   }
   face.parentElement.append(layer);
-  if (color && color[0] !== color.at(-1)) {
-    const frames = { color };
-    if (part.cut) frames.offset = [0, part.cut, 1];
-    const tint = layer.animate(frames, timing);
-    schedule?.(tint);
-    cleanup.push(() => tint.cancel());
-  }
 }
 function fadeBoard(face, settings, fade, effects, highlighted) {
   let delay = 500;
@@ -2396,7 +2401,7 @@ function animateBufferedBoardFlip(first, second, settings, finish, replay = [], 
   const fromEdge = (animation) => tracks.push([animation, cut]);
   if (!fade) animateLine(first, blend?.[0], cut, fromStart, cleanup);
   animateLine(second, blend?.[1], incoming.duration, fromEdge, cleanup);
-  const tint = blend && (fade ? blend[1] : [...blend[0], colors2.to]);
+  const tint = blend && (fade ? blend[1] : [colors2.from, colors2.to]);
   animateEdge(second, fade ? incoming : parts, tint ?? (colors2 && [colors2.to]), fade ? fromEdge : fromStart, cleanup);
   let end3 = back;
   let replayDuration = 0;

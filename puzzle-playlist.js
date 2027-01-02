@@ -186,7 +186,7 @@
     let id, sent, inView = false, raf;
     function sync() {
       if (!id || !board.isConnected) return;
-      const visible = inView && !maiaTaskActive && !board.closest("[data-lfs-maia-layout-pending]") &&
+      const visible = inView && !maiaTaskActive && !board.closest("[data-lfs-maia-layout-pending], [data-lfs-board-layout-pending]") &&
         !board.querySelector("[data-lfs-self-play-flipping]") && !document.querySelector("dialog.lfs-maia-task-dialog[open]");
       if (sent === visible) return;
       sent = visible;
@@ -203,6 +203,7 @@
     observer.observe(board);
     const layout = new MutationObserver(schedule);
     layout.observe(maiaPage, { attributes: true, attributeFilter: ["data-lfs-maia-layout-pending", "data-lfs-maia-task"] });
+    layout.observe(document.documentElement, { attributes: true, attributeFilter: ["data-lfs-board-layout-pending"] });
     board.addEventListener("lfs-self-play-flip-end", schedule);
     document.addEventListener("close", schedule, true);
     document.addEventListener("focusin", schedule, true);
@@ -1077,6 +1078,7 @@
     }
     else renderMaiaMaterial(state.fen, state.orientation);
     renderMaiaPromotionMenu(state.promotion, state.promotionPieces, state.promotionSquare, state.orientation);
+    maiaPage?.removeAttribute("data-lfs-position-pending");
   }
 
   function setMaiaTaskView(hidden, showBoard) {
@@ -1115,7 +1117,8 @@
         setMaiaTaskView(false, false);
       }
       if (maiaTaskActive) return;
-      maiaBoard?.update(event.data, renderMaiaBoardDetails,
+      const state = maiaPage?.hasAttribute("data-lfs-position-pending") ? { ...event.data, instant: true } : event.data;
+      maiaBoard?.update(state, renderMaiaBoardDetails,
         localGameMode === "self-play" ? { ...flipSettings, selfPlayTurnOutline: true } : flipSettings);
       boardVisibility?.update(event.data.clockId);
     }
@@ -1495,6 +1498,8 @@
       if (localGameMode !== "self-play") frame.classList.add("round__app__table");
       page.classList.add("round");
       page.setAttribute("data-lfs-maia-layout-pending", "");
+      // Chessground initially mounts the standard position, even on resume.
+      page.setAttribute("data-lfs-position-pending", "");
       document.dispatchEvent(new Event("lfs-maia-round-layout"));
       page.prepend(side, app);
       if (localGameMode === "deploymentchess") {
@@ -2164,7 +2169,8 @@
     }
     if (document.hidden) return;
     const history = preparePuzzleHistory(id, root);
-    if (document.documentElement.hasAttribute("data-lfs-zen-restore-pending")) {
+    if (document.documentElement.hasAttribute("data-lfs-zen-restore-pending") ||
+        document.documentElement.hasAttribute("data-lfs-board-layout-pending")) {
       warmPuzzleFace(history, board, flipSettings);
       return;
     }
@@ -2683,7 +2689,7 @@
     if (relevant) scheduleRender();
   }).observe(document, { attributes: true, attributeFilter: ["class", "href"], characterData: true, childList: true, subtree: true });
   if (document.documentElement) {
-    new MutationObserver(scheduleRender).observe(document.documentElement, { attributes: true, attributeFilter: ["data-lfs-zen-mode", "data-lfs-zen-restore-pending"] });
+    new MutationObserver(scheduleRender).observe(document.documentElement, { attributes: true, attributeFilter: ["data-lfs-zen-mode", "data-lfs-zen-restore-pending", "data-lfs-board-layout-pending"] });
   }
   document.addEventListener("visibilitychange", scheduleRender);
   window.addEventListener("load", scheduleRender);
@@ -2696,6 +2702,9 @@
   document.addEventListener("scroll", scheduleZenToolbarPosition, true);
   document.addEventListener("lfs-board-layout", scheduleZenToolbarPosition);
   document.addEventListener("keydown", handleMaiaGameNavigation, true);
+  document.addEventListener("lfs-preview-panel", event => {
+    if (maiaPage) maiaFrame.contentWindow.postMessage({ type: "lfs-maia-preview-panel", active: event.detail }, extensionOrigin());
+  });
   document.addEventListener("click", handleSelfPlayHomeLink, true);
   document.addEventListener("click", handleNativePuzzleContinue, true);
   document.addEventListener("visibilitychange", () => {

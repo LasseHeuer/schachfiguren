@@ -2198,7 +2198,7 @@ test("Zen restores both manual choices per mode after reopening, ignoring automa
       chrome: { storage: { local: { set: value => { stored = { ...value.lfsZenByMode }; } } } },
       zenToggle: { setAttribute: (name, value) => { attributes[name] = value; } },
       document: { documentElement: { toggleAttribute: noop, removeAttribute: noop } },
-      syncBoardSizeCap: noop, persistBoardSizeCap: noop, scheduleZenCenter: noop, clearZenOffset: noop,
+      syncBoardSizeCap: noop, persistBoardSizeCap: noop, centerZenBoard: noop, clearZenOffset: noop,
       syncBoardAnchoredElements: noop, syncNormalRoundLayout: noop, scheduleZenClockUpdate: noop,
     });
     vm.runInContext(functions, context);
@@ -5719,11 +5719,117 @@ ${clockMarker}`));
         ready: ["visible", "visible", "visible", "visible", "visible"],
       });
     });
+    await t.test("first visible frame waits for preferences, round CSS, position and stable Chessground bounds", async () => {
+      const source = file => JSON.stringify(readFileSync(join(root, file), "utf8"));
+      const results = await evaluate(`(async () => {
+        const samples = [];
+        for (const local of [true, false]) for (const zen of [true, false]) {
+          const frame = document.createElement('iframe');
+          frame.style.cssText = 'position:fixed;inset:0;border:0';
+          frame.width = 1000;
+          frame.height = 680;
+          frame.srcdoc = '<!doctype html><link rel="stylesheet" href="/extension.css"><style>'
+            + 'body{margin:0} .cg-wrap,cg-container,cg-board {display:block;width:100%;height:100%}'
+            + '.puzzle__board{width:480px;height:480px} .material score{font-size:35px}'
+            + '</style><body></body>';
+          const loaded = new Promise(resolve => frame.onload = resolve);
+          document.body.append(frame);
+          try {
+            await loaded;
+            const w = frame.contentWindow, d = w.document;
+            const next = () => new Promise(resolve => w.requestAnimationFrame(resolve));
+            const css = Promise.withResolvers(), zoom = Promise.withResolvers();
+            let configure;
+            w.chrome = {
+              runtime: { getURL: path => location.origin + '/' + path, onMessage: { addListener() {} } },
+              storage: { local: { get(keys, cb) { if (Array.isArray(keys)) configure = cb; }, set() {} },
+                onChanged: { addListener() {} } }
+            };
+            w.LichessSettings = LichessSettings;
+            w.LichessIcons = LichessIcons;
+            w.postMessage = () => {}; // srcdoc has no target origin for the analysis bridge.
+            w.site = { asset: { loadCssPath: () => css.promise } };
+            w.fetch = () => zoom.promise;
+            w.eval(${source("move-preview-main.js")});
+            w.eval(${source("content.js")});
+            const page = d.createElement('main');
+            const board = '<div class="cg-wrap orientation-white"><cg-container><cg-board></cg-board></cg-container></div>';
+            const material = '<div class="material material-top"><div><mpiece class="pawn"></mpiece></div><score>+1</score></div>';
+            if (local) {
+              page.className = 'lfs-maia-game-page round';
+              page.dataset.lfsLocalMode = 'self-play:standard';
+              page.dataset.lfsSelfPlay = page.dataset.lfsMaiaLayoutPending = page.dataset.lfsPositionPending = '';
+              page.innerHTML = '<div class="round__app"><div class="lfs-maia-board-stack">' + material
+                + '<div class="round__app__board main-board">' + board + '</div></div></div>';
+            } else {
+              page.className = 'puzzle';
+              page.innerHTML = '<div class="puzzle__board">' + board + '</div>' + material;
+            }
+            d.body.append(page);
+            if (local) d.dispatchEvent(new w.Event('lfs-maia-round-layout'));
+            const field = page.querySelector('cg-board');
+            const visible = node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+            const shown = [];
+            const sample = async () => {
+              await next();
+              const rect = field.getBoundingClientRect();
+              const side = page.querySelector('.material');
+              const show = visible(field);
+              if (show !== visible(side)) throw Error('board and material appeared separately');
+              if (show) shown.push([rect.left, rect.top, rect.width, rect.height, side.getBoundingClientRect().left]);
+            };
+            await sample();
+            configure({ autoZenOnSessionStart: zen, zenMaterialScalePercent: 125 });
+            if (local) {
+              const response = { ok: true, text: async () => '<body style="---zoom:50">' };
+              if (zen) zoom.resolve(response);
+              else css.resolve();
+              for (let i = 0; i < 6; i++) await sample();
+              const stillWaiting = page.hasAttribute('data-lfs-maia-layout-pending');
+              if (!stillWaiting) throw Error('released after only one resource');
+              page.style.setProperty('---col2-uniboard-width', '376px');
+              css.resolve();
+              zoom.resolve(response);
+              for (let i = 0; i < 5; i++) await sample();
+              page.removeAttribute('data-lfs-position-pending');
+            }
+            await sample();
+            await sample();
+            const earlyFrames = shown.length;
+            if (local) page.style.setProperty('---col2-uniboard-width', '400px');
+            else page.firstChild.style.width = page.firstChild.style.height = '400px';
+            for (let i = 0; i < 12; i++) await sample();
+            const sizes = [];
+            for (const parentSize of [32, 12, 24]) {
+              page.style.fontSize = parentSize + 'px';
+              await next();
+              sizes.push([page.querySelector('mpiece').getBoundingClientRect().width,
+                parseFloat(w.getComputedStyle(page.querySelector('score')).fontSize)]);
+              d.querySelector('#lfs-zen-toggle').click();
+            }
+            samples.push({ local, zen, earlyFrames, shown, sizes });
+          } finally { frame.remove(); }
+        }
+        return samples;
+      })()`);
+      for (const sample of results) {
+        const message = JSON.stringify(sample);
+        assert.equal(sample.earlyFrames, 0, message);
+        assert.ok(sample.shown.length >= 3, message);
+        for (const bounds of sample.shown) {
+          assert.deepEqual(bounds, sample.shown.at(-1), message);
+          assert.ok(bounds.slice(2, 4).every(size => Math.abs(size - 400) < .01), message);
+          if (sample.zen) assert.ok(Math.abs(bounds[0] - 300) < .5 && Math.abs(bounds[4] - 706) < .5, message);
+        }
+        assert.deepEqual(sample.sizes, [[25, 20], [25, 20], [25, 20]], message);
+      }
+    });
     await t.test("zen mode centers the board independently and keeps material beside it", async () => {
       const contentSource = readFileSync(join(root, "content.js"), "utf8");
       const marker = "  chrome.runtime.onMessage.addListener";
       assert.ok(contentSource.includes(marker));
       await evaluate(contentSource.replace(marker, `
+        zenModePreferences = { analysis: true };
         globalThis.zenTesting = {
           roundOutline(face) {
             const before = settings;
@@ -5738,9 +5844,7 @@ ${clockMarker}`));
           getClockBar(side) { return zenClockRows[side].bar; },
           beginPlaylistRestore() {
             restorePlaylistZenMode = true;
-            zenRestorePageLoaded = true;
-            zenRestoreLayoutSnapshot = undefined;
-            zenRestoreStableFrames = 0;
+            beginBoardReveal();
             document.documentElement.setAttribute('data-lfs-zen-mode', '');
             document.documentElement.setAttribute('data-lfs-zen-restore-pending', '');
           }
@@ -5795,7 +5899,7 @@ ${marker}`));
         zenTesting.centerZenBoard();
         for (let index = 0; index < 2; index++) await new Promise(resolve => requestAnimationFrame(resolve));
         const material = host.querySelector('.material');
-        material.style.width = '60px';
+        material.style.width = '84px';
         material.firstChild.textContent = '+123';
         await new Promise(resolve => requestAnimationFrame(resolve));
         const hiddenState = {
@@ -6140,8 +6244,25 @@ ${marker}`));
             getComputedStyle(incoming).opacity === "0" && getComputedStyle(board.parentElement).opacity === "0";
           const nextLine = incoming.querySelector(".lfs-self-play-turn-outline");
           const edge = overlay.querySelector(".lfs-board-edge");
-          const sameColor = line => edge.isConnected && edge.getBoundingClientRect().width > 1 &&
-            getComputedStyle(edge).backgroundColor === getComputedStyle(line).color;
+          // The side is shaded relative to the line. Both paints must stay
+          // fixed while their mix follows the transform on every facet.
+          const shade = line => {
+            const probe = document.createElement('div');
+            probe.style.backgroundColor = 'color-mix(in srgb, ' + line.style.color + ' 82%, black)';
+            overlay.append(probe);
+            const color = getComputedStyle(probe).backgroundColor;
+            probe.remove();
+            return color;
+          };
+          const fromPaint = shade(previousLine), toPaint = shade(nextLine);
+          const synchronizedEdge = () => edge.isConnected && edge.getBoundingClientRect().width > 1 &&
+            !edge.parentElement.getAnimations().length && [...edge.parentElement.children].every(strip => {
+              const paint = strip.firstElementChild;
+              const motion = strip.getAnimations()[0], fade = paint?.getAnimations()[0];
+              return fade && motion.startTime === back.startTime && fade.startTime === motion.startTime &&
+                getComputedStyle(strip).backgroundColor === fromPaint && getComputedStyle(paint).backgroundColor === toPaint &&
+                Math.abs(parseFloat(getComputedStyle(paint).opacity) - motion.effect.getComputedTiming().progress) < .001;
+            });
           const outlines = !!previousLine && outgoing.contains(previousLine) &&
             previousLine.style.color === "var(--lfs-white-piece-color)" &&
             nextLine?.style.color === "var(--lfs-black-piece-color)" &&
@@ -6157,12 +6278,12 @@ ${marker}`));
             requestAnimationFrame(check);
           });
           await frameAt(cut - 90);
-          const outgoingColor = sameColor(previousLine);
+          const outgoingColor = synchronizedEdge();
           const before = back.currentTime < cut && getComputedStyle(outgoing).opacity === "1";
           const blockUntil = performance.now() + 180;
           while (performance.now() < blockUntil) {}
           await frameAt(cut + 60);
-          const edgeColor = outgoingColor && sameColor(nextLine);
+          const edgeColor = outgoingColor && synchronizedEdge();
           const after = before && getComputedStyle(incoming).opacity === "1" &&
             getComputedStyle(outgoing).opacity === "0" && incoming.getBoundingClientRect().width > 20;
           await new Promise(resolve => setTimeout(resolve, 1150));
@@ -6587,7 +6708,7 @@ ${marker}`));
         const host = document.createElement('div');
         host.className = 'analyse__board main-board lfs-sequence-host';
         host.style.cssText = 'position:relative;left:40px;top:80px;width:320px;height:320px';
-        host.innerHTML = '<div class="cg-wrap lfs-sequence-wrap" style="position:absolute;left:0;top:0;width:100%;height:100%"><cg-container style="position:absolute;inset:0"><cg-board style="width:75%;height:75%"></cg-board></cg-container></div><div class="material material-top" style="width:24px;height:20px">+1</div>';
+        host.innerHTML = '<div class="cg-wrap lfs-sequence-wrap" style="position:absolute;left:0;top:0;width:100%;height:100%"><cg-container style="position:absolute;inset:0"><cg-board style="width:75%;height:75%"></cg-board></cg-container></div><div class="material material-top"><div><mpiece class="pawn"></mpiece></div><score>+1</score></div>';
         const promotion = document.createElement('div');
         promotion.id = 'promotion-choice';
         promotion.style.cssText = 'position:absolute;left:0;top:0;width:40px;height:40px';
@@ -6680,8 +6801,8 @@ ${marker}`));
               sliderHeight: slider.getBoundingClientRect().height,
               ratingLabelFontSize: Number.parseFloat(getComputedStyle(document.querySelector('.lfs-review-label')).fontSize),
               pvSliderHeight: document.querySelector('.pv_box input[type="range"]').getBoundingClientRect().height,
-              materialFontSize: Number.parseFloat(getComputedStyle(materialElement).fontSize),
-              materialParentFontSize: Number.parseFloat(getComputedStyle(materialElement.parentElement).fontSize),
+              pieceSize: materialElement.querySelector('mpiece').getBoundingClientRect().width,
+              materialFontSize: Number.parseFloat(getComputedStyle(materialElement.querySelector('score')).fontSize),
               promotionRect: [promotion.left, promotion.top, promotion.width, promotion.height],
               boardRect: [boardRect.left, boardRect.top, boardRect.width, boardRect.height],
               boardCenter: (boardRect.left + boardRect.right) / 2,
@@ -6698,7 +6819,8 @@ ${marker}`));
           assert.equal(state.sliderHeight, 30, `${sequence.join(" -> ")}: rating slider scale after ${step}`);
           assert.equal(state.ratingLabelFontSize, 12.8, `${sequence.join(" -> ")}: rating labels stay readable after ${step}`);
           assert.equal(state.pvSliderHeight, settings.defaults.pvSliderAreaHeightPx, `${sequence.join(" -> ")}: candidate slider scale after ${step}`);
-          assert.equal(state.materialFontSize, state.materialParentFontSize * (state.zen ? state.uiScale : 1),
+          assert.equal(state.pieceSize, 20, `${sequence.join(" -> ")}: captured piece after ${step}`);
+          assert.equal(state.materialFontSize, 16,
             `${sequence.join(" -> ")}: captured-material count size after ${step}`);
           assert.ok(state.promotionRect.every((value, index) => Math.abs(value - state.boardRect[index]) < 0.5),
             `${sequence.join(" -> ")}: promotion selector follows the board after ${step}`);
@@ -6732,6 +6854,7 @@ ${marker}`));
       const marker = "  chrome.runtime.onMessage.addListener";
       assert.ok(contentSource.includes(marker));
       await evaluate(contentSource.replace(marker, `
+        zenModePreferences = {};
         globalThis.zenReloadTesting = {
           syncBoardLayout, setZenMode, observeZenBoardSize
         };
@@ -6753,7 +6876,6 @@ ${marker}`));
           uiScale: Number(document.documentElement.style.getPropertyValue('--lfs-board-ui-scale')),
           sliderHeight: document.querySelector('.lfs-review-slider').getBoundingClientRect().height,
           materialFontSize: Number.parseFloat(getComputedStyle(materialElement).fontSize),
-          materialParentFontSize: Number.parseFloat(getComputedStyle(materialElement.parentElement).fontSize),
           promotionRect: [promotion.left, promotion.top, promotion.width, promotion.height],
           boardRect: [rect.left, rect.top, rect.width, rect.height],
           capped: wrapper.hasAttribute('data-lfs-board-size-cap'),
@@ -6768,7 +6890,7 @@ ${marker}`));
       assert.equal(nextPuzzle.height, 240);
       assert.equal(nextPuzzle.uiScale, 1);
       assert.equal(nextPuzzle.sliderHeight, 30);
-       assert.equal(nextPuzzle.materialFontSize, nextPuzzle.materialParentFontSize);
+      assert.equal(nextPuzzle.materialFontSize, 16);
       assert.ok(nextPuzzle.promotionRect.every((value, index) => Math.abs(value - nextPuzzle.boardRect[index]) < 0.5));
       assert.ok(Math.abs(nextPuzzle.boardCenter - nextPuzzle.viewportCenter) < 0.5);
       assert.ok(nextPuzzle.materialGap > 0 && nextPuzzle.materialGap < 10);
@@ -6791,8 +6913,7 @@ ${marker}`));
           sliderHeight: document.querySelector('.lfs-review-slider').getBoundingClientRect().height,
           ratingLabelFontSize: Number.parseFloat(getComputedStyle(document.querySelector('.lfs-review-label')).fontSize),
           pvSliderHeight: document.querySelector('.pv_box input[type="range"]').getBoundingClientRect().height,
-           materialFontSize: Number.parseFloat(getComputedStyle(document.querySelector('.material')).fontSize),
-           materialParentFontSize: Number.parseFloat(getComputedStyle(document.querySelector('.material').parentElement).fontSize)
+          materialFontSize: Number.parseFloat(getComputedStyle(document.querySelector('.material')).fontSize)
         };
       })()`);
       assert.ok(scaledControls.promotion.every((value, index) => Math.abs(value - scaledControls.board[index]) < 0.5));
@@ -6800,7 +6921,7 @@ ${marker}`));
       assert.equal(scaledControls.sliderHeight, 30);
       assert.equal(scaledControls.ratingLabelFontSize, 12.8);
       assert.equal(scaledControls.pvSliderHeight, settings.defaults.pvSliderAreaHeightPx);
-       assert.equal(scaledControls.materialFontSize, scaledControls.materialParentFontSize * scaledControls.scale);
+      assert.equal(scaledControls.materialFontSize, 16);
 
       await send("Emulation.setDeviceMetricsOverride", metrics(normalHeight));
       await evaluate(`(() => {
@@ -6913,9 +7034,10 @@ ${marker}`));
           sandbox.append(host);
           host.querySelector('.material-bottom').style.cssText = 'writing-mode:vertical-rl;flex-direction:column';
           for (const group of host.querySelectorAll('.material > div')) group.style.setProperty('display', 'inline-block', 'important');
-          for (const scale of [1, 0.5]) {
-            root.toggleAttribute('data-lfs-zen-mode', scale !== 1);
-            root.style.setProperty('--lfs-board-ui-scale', String(scale));
+          for (const scale of [1, 1.25, 0.5]) for (const zen of [true, false]) {
+            host.style.setProperty('--lfs-material-scale', String(scale));
+            root.toggleAttribute('data-lfs-zen-mode', zen);
+            root.style.setProperty('--lfs-board-ui-scale', zen ? '0.73' : '1.2');
             results.push({ layout, scale,
               sides: [...host.querySelectorAll('.material')].map(material => {
                 const style = getComputedStyle(material);
@@ -6926,7 +7048,7 @@ ${marker}`));
                   margins: pieces.map(piece => parseFloat(getComputedStyle(piece).marginInlineStart)),
                   groupMargins: [...material.querySelectorAll(':scope > div')].map(group => parseFloat(getComputedStyle(group).marginInlineStart)),
                   scoreSize: parseFloat(getComputedStyle(material.querySelector('score')).fontSize),
-                  visible: scale === 1 || pieces.every(piece => piece.getBoundingClientRect().width > 0) };
+                  visible: !zen || pieces.every(piece => piece.getBoundingClientRect().width > 0) };
               })
             });
           }
@@ -6942,9 +7064,9 @@ ${marker}`));
         for (const side of state.sides) {
           assert.deepEqual(side.flow, ["flex", "row", "nowrap", "horizontal-tb"], state.layout);
           assert.deepEqual(side.sizes, Array.from({ length: 4 }, () => [20 * state.scale, 20 * state.scale]), state.layout);
-          assert.deepEqual(side.margins, [-9.375, -9.375, -6.25, -6.25].map(value => value * state.scale), state.layout);
+          assert.ok(side.margins.every((value, i) => Math.abs(value - (i < 2 ? -9.375 : -6.25) * state.scale) < .001), state.layout);
           assert.deepEqual(side.groupMargins, Array(2).fill(6.25 * state.scale), state.layout);
-          assert.equal(side.scoreSize, 40 * state.scale, state.layout);
+          assert.equal(side.scoreSize, 16 * state.scale, state.layout);
           assert.equal(side.visible, true, state.layout);
         }
         assert.deepEqual(state.sides[0].flow, state.sides[1].flow, `${state.layout}: both players use the same horizontal layout`);

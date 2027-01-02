@@ -9,10 +9,8 @@
   let restoreZenRound = zenRoundWasPending && /^\/(?:game\/)?[a-zA-Z0-9]{12}\/?$/.test(globalThis.location?.pathname ?? "");
   const playlistZenWasPending = globalThis.sessionStorage?.getItem(playlistZenModeStorageKey) === "true";
   let restorePlaylistZenMode = false;
-  let zenRestorePageLoaded = document.readyState === "complete";
-  let zenRestoreLoadListener = false;
-  let zenRestoreLayoutSnapshot;
-  let zenRestoreStableFrames = 0;
+  let pendingLayout;
+  let revealFrame = 0;
 
   function preparePlaylistZenRestore(root) {
     if (!root || restorePlaylistZenMode) return;
@@ -22,17 +20,6 @@
     root.setAttribute("data-lfs-zen-mode", "");
     root.setAttribute("data-lfs-zen-restore-pending", "");
     restorePlaylistZenMode = true;
-    zenRestoreLayoutSnapshot = undefined;
-    zenRestoreStableFrames = 0;
-    if (!zenRestorePageLoaded && !zenRestoreLoadListener) {
-      zenRestoreLoadListener = true;
-      window.addEventListener("load", () => {
-        zenRestorePageLoaded = true;
-        zenRestoreLayoutSnapshot = undefined;
-        zenRestoreStableFrames = 0;
-        if (restorePlaylistZenMode) scheduleZenCenter();
-      }, { once: true });
-    }
   }
 
   function loadSavedBoardSizeCap(storageKey) {
@@ -168,6 +155,7 @@
   ];
   const mainBoardSelector = mainBoardSelectors.join(", ");
   const primaryBoardSelector = mainBoardSelectors.slice(0, -1).join(", ");
+  const liveBoardSelector = "cg-board:not([data-lfs-puzzle-buffer])";
   const findMainBoard = () => {
     let firstMatch = null;
     for (const selector of mainBoardSelectors) {
@@ -310,6 +298,9 @@
   function syncBoardSizeCap(board = findMainBoard()) {
     // The projected width approaches zero during a flip. Never feed it back into layout.
     if (isFlippingBoard(board)) return;
+    // A provisional cap also constrains the next measurement. Leave a new
+    // board free to grow or shrink until its natural layout has settled.
+    if (pendingLayout?.measureNaturalSize) return;
     if (discardRestoredBoardSizeCap) {
       boardSizeCap = null;
       globalThis.sessionStorage?.removeItem(activeBoardSizeCapStorageKey);
@@ -403,15 +394,24 @@
 
     zenResizeSideElements = new Set();
     zenResizeObserver = new ResizeObserver(() => {
+      // The first nonzero resize is delivered before paint. Waiting another
+      // frame here would expose the unconfigured board for exactly one paint.
+      if (zenResizeTarget && zenResizeTarget !== zenBoard) {
+        syncBoardLayout();
+        return;
+      }
       if (zenResizeFrame) return;
       zenResizeFrame = requestAnimationFrame(() => {
         zenResizeFrame = 0;
+        if (pendingLayout) {
+          scheduleBoardReveal();
+          return;
+        }
         syncBoardSizeCap();
         scheduleBoardAnchoredElements();
         scheduleZenClockUpdate();
         if (document.documentElement.hasAttribute("data-lfs-zen-mode")) {
-          if (restorePlaylistZenMode) scheduleZenCenter();
-          else centerZenBoard();
+          centerZenBoard();
         }
       });
     });
@@ -566,6 +566,91 @@
     if (saved === false || (!restorePlaylistZenMode && !restoreZenRound)) setZenMode(enabled);
   }
 
+  function cancelBoardReveal() {
+    if (!pendingLayout) return;
+    cancelAnimationFrame(revealFrame);
+    revealFrame = 0;
+    pendingLayout = null;
+    document.documentElement.removeAttribute("data-lfs-board-layout-pending");
+  }
+
+  function beginBoardReveal() {
+    const measureNaturalSize = !(boardSizeCap && (restorePlaylistZenMode || isFullscreenWindow()));
+    if (measureNaturalSize) {
+      clearBoardSizeCap();
+      boardSizeCap = null;
+    }
+    pendingLayout = { host: zenBoard, measureNaturalSize, matches: 0 };
+    document.documentElement.setAttribute("data-lfs-board-layout-pending", "");
+    scheduleBoardReveal();
+  }
+
+  function scheduleBoardReveal() {
+    if (pendingLayout && !revealFrame) revealFrame = requestAnimationFrame(measureBoardLayout);
+  }
+
+  function measureBoardLayout() {
+    revealFrame = 0;
+    const state = pendingLayout;
+    if (!state || !state.host.isConnected || state.host !== zenBoard) return cancelBoardReveal();
+    const root = document.documentElement;
+    const board = zenBoard.querySelector(liveBoardSelector);
+    // Settings, load, the local host and the flip-end event resume this pass.
+    // A buffered puzzle already has a cover and needn't wait for page images.
+    if (!board || !zenModePreferences || isFlippingBoard(board) || document.readyState === "loading" ||
+        (document.readyState !== "complete" && !root.hasAttribute("data-lfs-playlist-waiting")) ||
+        board.closest("[data-lfs-maia-layout-pending], [data-lfs-position-pending]:not([data-lfs-maia-task-board])")) return;
+
+    syncBoardSizeCap(board);
+    const zen = root.hasAttribute("data-lfs-zen-mode");
+    if (zen) {
+      if (!centerZenBoard()) {
+        state.snapshot = null;
+        if (board.offsetWidth && board.offsetHeight) scheduleBoardReveal();
+        return;
+      }
+    } else {
+      syncBoardAnchoredElements();
+      syncZenClockOverlayForBoard();
+    }
+    if (!board.offsetWidth || !board.offsetHeight) return; // ResizeObserver resumes a collapsed board.
+    const sides = zen ? zenSideElements : boardLayout?.querySelectorAll(".material") ?? [];
+    const snapshot = [Number(zen), innerWidth, innerHeight, ...[zenBoard, board.closest(".cg-wrap"), board, ...sides]
+      .filter(Boolean).flatMap(element => {
+        const { left, top, width, height } = element.getBoundingClientRect();
+        return [left, top, width, height];
+      })];
+    const stable = state.board === board && state.snapshot?.length === snapshot.length &&
+      snapshot.every((value, i) => Math.abs(value - state.snapshot[i]) < .1);
+    state.board = board;
+    state.matches = stable ? state.matches + 1 : 0;
+    state.snapshot = snapshot;
+    if (document.fonts?.status === "loading") {
+      state.snapshot = null;
+      void document.fonts.ready.then(scheduleBoardReveal);
+      return;
+    }
+    if (fullscreenTransitioning || state.matches < 2) return scheduleBoardReveal();
+    if (state.measureNaturalSize) {
+      // Apply the cap only after three matching frames. Validate once more
+      // after Chessground's resize pass, restarting if the cap moved anything.
+      state.measureNaturalSize = false;
+      syncBoardSizeCap(board);
+      if (zen || isFullscreenWindow()) return scheduleBoardReveal();
+    }
+    if (restoreZenRound) {
+      globalThis.sessionStorage?.removeItem(zenRoundTransitionKey);
+      root.removeAttribute("data-lfs-zen-round-transition");
+      restoreZenRound = false;
+    }
+    restorePlaylistZenMode = false;
+    root.removeAttribute("data-lfs-zen-restore-pending");
+    cancelBoardReveal();
+  }
+
+  window.addEventListener("load", scheduleBoardReveal, { once: true });
+  document.addEventListener("DOMContentLoaded", scheduleBoardReveal, { once: true });
+
   function syncBoardLayout() {
     if (!settings.enabled) {
       document.documentElement.removeAttribute("data-lfs-zen-mode");
@@ -576,8 +661,7 @@
         restoreZenRound = false;
       }
       restorePlaylistZenMode = false;
-      zenRestoreLayoutSnapshot = undefined;
-      zenRestoreStableFrames = 0;
+      cancelBoardReveal();
       boardLayout?.removeAttribute("data-lfs-board-layout");
       boardLayout = null;
       if (zenBoard) {
@@ -608,9 +692,10 @@
       return;
     }
     const board = findMainBoard();
+    if (pendingLayout && (!board || !pendingLayout.host.isConnected)) cancelBoardReveal();
     const layout = board?.closest(".lfs-maia-game-page.round")
       ?? board?.closest(".puzzle, .analyse, .round__app, .bot-game, .study__main, main") ?? null;
-    const nextZenBoard = [
+    const containers = [
       board?.closest(".round__app__board"),
       board?.closest(".puzzle__board"),
       board?.closest(".analyse__board"),
@@ -618,10 +703,17 @@
       board?.closest(".study__board"),
       board?.closest(".main-board"),
       board?.closest(".cg-wrap")
-    ].find(candidate => {
+    ];
+    const nextZenBoard = containers.find(candidate => {
       const rect = candidate?.getBoundingClientRect();
       return rect?.width > 0 && rect?.height > 0;
     }) ?? null;
+    if (board && !nextZenBoard && board.matches(primaryBoardSelector)) {
+      // An initially collapsed Chessground may only become measurable after
+      // its stylesheet loads. Its first resize must run the full mount path.
+      observeZenBoardSize(containers.find(Boolean), board);
+      return;
+    }
     if (!nextZenBoard && document.documentElement.hasAttribute("data-lfs-zen-mode") && !restorePlaylistZenMode) {
       if (!zenBoardMissingTimer) {
         zenBoardMissingTimer = setTimeout(() => {
@@ -656,16 +748,15 @@
     }
     boardLayout = layout;
     zenBoard = nextZenBoard;
+    boardLayout?.toggleAttribute("data-lfs-board-layout", settings.boardTopGapPercent > 0);
+    zenBoard?.toggleAttribute("data-lfs-zen-board", true);
+    if (zenBoard && (zenBoardChanged || newGamePage) && (restorePlaylistZenMode || board.matches(primaryBoardSelector)) && !isFlippingBoard(board)) {
+      beginBoardReveal();
+    }
     autoEnableZenForSession(board);
     observeZenBoardOrientation(zenBoard);
     observeZenBoardSize(zenBoard, board);
     syncBoardSizeCap(board);
-    boardLayout?.toggleAttribute("data-lfs-board-layout", settings.boardTopGapPercent > 0);
-    zenBoard?.toggleAttribute("data-lfs-zen-board", true);
-    if (restorePlaylistZenMode && zenBoard) {
-      zenToggle?.setAttribute("aria-pressed", "true");
-      zenToggle?.setAttribute("aria-label", "Zenmodus deaktivieren");
-    }
     if (!newGamePage && zenBoardChanged && zenBoard && previousZenOffset && document.documentElement.hasAttribute("data-lfs-zen-mode")) {
       if (previousZenOffset[0]) zenBoard.style.setProperty("--lfs-zen-offset-x", previousZenOffset[0]);
       if (previousZenOffset[1]) zenBoard.style.setProperty("--lfs-zen-offset-y", previousZenOffset[1]);
@@ -686,10 +777,8 @@
       zenToggle?.setAttribute("aria-pressed", "true");
       zenToggle?.setAttribute("aria-label", "Zenmodus deaktivieren");
     }
-    if (zenBoard && document.documentElement.hasAttribute("data-lfs-zen-mode")) {
-      if (restorePlaylistZenMode) scheduleZenCenter();
-      else centerZenBoard();
-    }
+    if (pendingLayout) scheduleBoardReveal();
+    else if (zenBoard && document.documentElement.hasAttribute("data-lfs-zen-mode")) centerZenBoard();
     scheduleBoardAnchoredElements();
   }
 
@@ -708,7 +797,7 @@
     if (enabled) {
       syncBoardSizeCap();
       persistBoardSizeCap();
-      scheduleZenCenter();
+      centerZenBoard();
       return;
     }
 
@@ -718,8 +807,6 @@
       restoreZenRound = false;
     }
     restorePlaylistZenMode = false;
-    zenRestoreLayoutSnapshot = undefined;
-    zenRestoreStableFrames = 0;
     root.removeAttribute("data-lfs-zen-restore-pending");
     syncBoardSizeCap();
     persistBoardSizeCap();
@@ -868,25 +955,19 @@
   }
 
   function scheduleZenCenter() {
+    if (pendingLayout) return scheduleBoardReveal();
     cancelAnimationFrame(zenCenterFrame);
-    if (restorePlaylistZenMode && !document.documentElement.hasAttribute("data-lfs-playlist-flip")) {
-      zenRestoreLayoutSnapshot = undefined;
-      zenRestoreStableFrames = 0;
-    }
     zenCenterFrame = requestAnimationFrame(centerZenBoard);
   }
 
   function centerZenBoard(flatBoard) {
     if (!zenBoard || !document.documentElement.hasAttribute("data-lfs-zen-mode")) return;
-    // A buffered puzzle already has a sized cover. Unrelated page resources
-    // (avatars, etc.) need not hold up measuring the actual playing surface.
-    const buffered = restorePlaylistZenMode && document.documentElement.hasAttribute("data-lfs-playlist-flip")
-      && document.documentElement.hasAttribute("data-lfs-playlist-waiting");
-    if (restorePlaylistZenMode && !zenRestorePageLoaded && !buffered) return;
-    const board = zenBoard.querySelector("cg-board");
+    const board = zenBoard.querySelector(liveBoardSelector);
     if (!board || (board !== flatBoard && isFlippingBoard(board))) return;
     syncBoardAnchoredElements();
     syncZenSideElements(flatBoard);
+    // Task cards deliberately keep the board in the grid next to the prompt.
+    if (zenBoard.closest("[data-lfs-maia-task-board]")) return true;
     const boardRect = board.getBoundingClientRect();
     if (!boardRect.width || !boardRect.height) return;
     const offsetX = parseFloat(zenBoard.style.getPropertyValue("--lfs-zen-offset-x")) || 0;
@@ -909,35 +990,10 @@
       document.dispatchEvent(new Event("scroll"));
     }
     syncBoardAnchoredElements();
-    if (restorePlaylistZenMode) {
-      const snapshot = [boardRect.left - offsetX, boardRect.top - offsetY, boardRect.width, boardRect.height,
-        ...sideRects.flatMap(rect => [rect.left - offsetX, rect.top - offsetY, rect.width, rect.height])];
-      const stable = zenRestoreLayoutSnapshot?.length === snapshot.length
-        && zenRestoreLayoutSnapshot.every((value, index) => Math.abs(value - snapshot[index]) < 0.5);
-      zenRestoreStableFrames = stable ? zenRestoreStableFrames + 1 : 0;
-      zenRestoreLayoutSnapshot = snapshot;
-      // Require matching board AND material bounds across three paints, with
-      // the real fonts loaded. A geometry change restarts the measurement.
-      const ready = buffered && document.readyState !== "loading" && document.fonts?.status !== "loading" &&
-        Math.abs(deltaX) < .5 && Math.abs(deltaY) < .5;
-      if ((!zenRestorePageLoaded && !ready) || zenRestoreStableFrames < (ready ? 2 : 6)) {
-        zenCenterFrame = requestAnimationFrame(centerZenBoard);
-        return;
-      }
-      document.documentElement.removeAttribute("data-lfs-zen-restore-pending");
-      if (restoreZenRound) {
-        globalThis.sessionStorage?.removeItem(zenRoundTransitionKey);
-        document.documentElement.removeAttribute("data-lfs-zen-round-transition");
-        restoreZenRound = false;
-      }
-      restorePlaylistZenMode = false;
-      zenRestoreLayoutSnapshot = undefined;
-      zenRestoreStableFrames = 0;
-    }
-    requestAnimationFrame(() => {
-      syncZenSideElements();
-      schedulePvPreviewSync();
-    });
+    // Fixed material and clocks use the translated bounds in this same paint.
+    if (Math.abs(deltaX) >= 0.01 || Math.abs(deltaY) >= 0.01) syncZenSideElements(flatBoard);
+    schedulePvPreviewSync();
+    return Math.abs(deltaX) < .5 && Math.abs(deltaY) < .5;
   }
 
   function clearBoardAnchoredPromotion(choice) {
@@ -954,7 +1010,7 @@
 
   function syncBoardAnchoredElements() {
     const root = document.documentElement;
-    const board = zenBoard?.querySelector("cg-board");
+    const board = zenBoard?.querySelector(liveBoardSelector);
     if (isFlippingBoard(board)) return;
     const choice = document.querySelector("#promotion-choice");
     const rect = board?.getBoundingClientRect();
@@ -1090,7 +1146,7 @@
     return match[0].replace(",", ".").split(":").reduce((total, part) => total * 60 + Number(part), 0);
   }
 
-  function zenClockColorForSide(side, board = zenBoard?.querySelector("cg-board")) {
+  function zenClockColorForSide(side, board = zenBoard?.querySelector(liveBoardSelector)) {
     const blackOrientation = board?.closest(".cg-wrap")?.classList.contains("orientation-black") ?? false;
     return side === "top" ? (blackOrientation ? "white" : "black") : (blackOrientation ? "black" : "white");
   }
@@ -1406,7 +1462,7 @@
     zenClockOverlay.style.setProperty("--lfs-zen-clock-line-thickness", `${lineThickness}px`);
     zenClockOverlay.style.setProperty("--lfs-zen-clock-line-gap", `${settings.zenClockLineGapPx * scale}px`);
 
-    if (isPuzzle || (isSelfPlay && (!clocks.length || isFlippingBoard(zenBoard?.querySelector("cg-board"))))) {
+    if (isPuzzle || (isSelfPlay && (!clocks.length || isFlippingBoard(zenBoard?.querySelector(liveBoardSelector))))) {
       zenClockSources = { top: null, bottom: null };
       for (const side of ["top", "bottom"]) {
         const clockRow = zenClockRows[side];
@@ -1567,7 +1623,7 @@
 
   function syncZenClockOverlayForBoard() {
     syncSelfPlayTurnOutline();
-    const board = zenBoard?.isConnected ? zenBoard.querySelector("cg-board") : null;
+    const board = zenBoard?.isConnected ? zenBoard.querySelector(liveBoardSelector) : null;
     syncMiniTimelines();
     const miniGame = board?.closest(".mini-game");
     const zen = document.documentElement.hasAttribute("data-lfs-zen-mode");
@@ -1641,7 +1697,7 @@
 
   function syncZenSideElements(flatBoard) {
     if (!settings.enabled || !zenBoard || !document.documentElement.hasAttribute("data-lfs-zen-mode")) return;
-    const board = zenBoard.querySelector("cg-board");
+    const board = zenBoard.querySelector(liveBoardSelector);
     if (!board || (board !== flatBoard && isFlippingBoard(board))) return;
     const root = zenBoard.closest(".round__app, .analyse__board, .analyse, .bot-game, .puzzle, .study__main, .study, main") ?? zenBoard.parentElement;
     if (!root) return;
@@ -1674,13 +1730,12 @@
       syncZenClockOverlay([], boardRect);
       return;
     }
-    const scale = Number.parseFloat(document.documentElement.style.getPropertyValue("--lfs-board-ui-scale")) || 1;
-    const padding = 6 * scale;
+    const padding = 6;
     const viewport = window.visualViewport ?? { width: window.innerWidth, height: window.innerHeight, offsetLeft: 0, offsetTop: 0 };
     const materialLeft = boardRect.right + padding;
     const sideWidth = viewport.offsetLeft + viewport.width - materialLeft - padding;
     const maxMaterialWidth = Math.max(topMaterial?.getBoundingClientRect().width ?? 0, bottomMaterial?.getBoundingClientRect().width ?? 0);
-    const besideBoard = sideWidth >= Math.max(48 * scale, maxMaterialWidth);
+    const besideBoard = sideWidth >= Math.max(48, maxMaterialWidth);
     const topMaterialRect = topMaterial?.getBoundingClientRect();
     const bottomMaterialRect = bottomMaterial?.getBoundingClientRect();
     const zenBoardRect = zenBoard.getBoundingClientRect();
@@ -2780,6 +2835,8 @@
   const isInsideTransientOverlay = element => Boolean(element?.closest?.("#lfs-move-preview, #lfs-move-preview-drag, #lfs-move-preview-mix, #lfs-preview-snapshots, #lfs-move-promotion-choice, #lfs-pv-preview, [data-lfs-puzzle-intro]"));
 
   new MutationObserver(records => {
+    if (pendingLayout && records.some(record => record.attributeName === "data-lfs-maia-layout-pending" ||
+        record.attributeName === "data-lfs-position-pending")) scheduleBoardReveal();
     const targetElement = record => record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement;
     // Board graphics cannot change the page layout, game controls, clocks or profile.
     // Keep unrelated records delivered in the same batch, including real board mounts.
@@ -2882,6 +2939,6 @@
         }
       }
     }
-  }).observe(document, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "data-live", "href", "data-board", "data-fen"] });
+  }).observe(document, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "data-live", "href", "data-board", "data-fen", "data-lfs-maia-layout-pending", "data-lfs-position-pending"] });
 })();
 });
