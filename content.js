@@ -1969,6 +1969,7 @@
     pvPreviewFrame = 0;
     pvHoveredSlider = null;
     resetPvAnimationPositionTracking();
+    if (pvPreview) globalThis.LichessCaptureAnimation?.clear(pvPreview);
     pvPreview?.remove();
     pvPreviewBoard?.removeAttribute("data-lfs-pv-preview");
     pvPreview = null;
@@ -2248,6 +2249,9 @@
       && samePreviewLine && settings.enabled && !settings.disableAnimations
       && typeof Element.prototype.animate === "function" && boardRect.width > 0 && boardRect.height > 0;
     const renderedPieces = [];
+    const reverse = previewIndex < pvPreviewSourceIndex;
+    let captureMover, captureDuration;
+    if (!moveSquares || !shouldAnimate) globalThis.LichessCaptureAnimation?.clear(pvPreview);
     for (const target of targets) {
       const piece = reusedPieces.get(target) ?? document.createElement("piece");
       const origin = origins.get(piece);
@@ -2275,6 +2279,10 @@
             { left: `${origin.left}%`, top: `${origin.top}%` },
             { left: `${target.left}%`, top: `${target.top}%` }
           ], { duration, easing, fill: "forwards" });
+          if (moveSquares && target.square === moveSquares[reverse ? 1 : 2]) {
+            captureMover = piece;
+            captureDuration = duration;
+          }
           animation.onfinish = () => {
             if (piece.dataset.lfsPvAnimationSourceSquare === origin.square) {
               piece.removeAttribute("data-lfs-pv-animation-source-square");
@@ -2284,6 +2292,21 @@
         }
       }
       renderedPieces.push(piece);
+    }
+    if (captureMover && globalThis.LichessCaptureAnimation?.enabled(settings)) {
+      const [, from, to] = moveSquares;
+      const candidates = reverse ? renderedPieces : existingPieces;
+      const removed = square => candidates.find(piece => piece.dataset.square === square
+        && (reverse ? !origins.has(piece) : !usedPieces.has(piece)));
+      const victim = removed(to) ?? (captureMover.classList.contains("pawn") && from[0] !== to[0]
+        ? removed(to[0] + from[1]) : null);
+      if (victim) {
+        const col = parseFloat(victim.style.left) / 12.5, row = parseFloat(victim.style.top) / 12.5;
+        const targetRow = blackOrientation ? Number(to[1]) - 1 : 8 - Number(to[1]);
+        const start = origins.get(captureMover);
+        globalThis.LichessCaptureAnimation.start(pvPreview, captureMover, victim, settings,
+          captureDuration, reverse, col, row, 0, targetRow - row, [start.left / 12.5, start.top / 12.5]);
+      }
     }
     replacePvPreviewChildren(fragment, renderedPieces);
     if (initializingPreview && !initialPositionSeeded) preparePvPreviewAnalysis(pvPreview);

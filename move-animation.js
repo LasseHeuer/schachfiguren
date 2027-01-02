@@ -93,11 +93,14 @@
     if (!board) return;
     const destination = findDestination(board, piece);
     const previous = moves.get(piece);
+    if (destination && !restart && previous?.destination === destination.transform) return;
+    // An immediate undo can already be at its destination. Retire the
+    // old mask even if no replacement animation needs to start.
+    if (previous) globalThis.LichessCaptureAnimation?.clear(board, piece);
     if (!destination) {
       if (previous) cancelMove(piece, previous);
       return;
     }
-    if (!restart && previous?.destination === destination.transform) return;
 
     const origin = getComputedStyle(piece).transform;
     const confirmed = confirmedPreviews.get(board);
@@ -132,6 +135,7 @@
           fill: "forwards"
         });
         state.animation = animation;
+        if (!instant) globalThis.LichessCaptureAnimation?.chessground(board, piece, settings, duration, pieceRect, destination);
         if (!activeAnimations.size) removalObserver.observe(document, { childList: true, subtree: true });
         activeAnimations.set(piece, state);
         animation.finished.then(() => {
@@ -202,6 +206,9 @@
         if (previous) cancelMove(piece, previous);
         continue;
       }
+      if (piece.dataset?.lfsCaptureFade !== undefined && !piece.classList.contains("fading")) {
+        piece.removeAttribute("data-lfs-capture-fade");
+      }
       const classRecords = pieceRecords.filter(record => record.attributeName === "class");
       let animationClassChanged = false;
       if (classRecords.length) {
@@ -227,6 +234,7 @@
 
   function update(nextSettings) {
     settings = nextSettings;
+    globalThis.LichessCaptureAnimation?.update(settings);
     if (!settings.enabled || settings.disableAnimations) {
       for (const [piece, state] of activeAnimations) {
         cancelMove(piece, state);
@@ -239,6 +247,7 @@
     update,
     clearBoard(board) {
       confirmedPreviews.delete(board);
+      globalThis.LichessCaptureAnimation?.clear(board);
       for (const [piece, state] of activeAnimations) {
         if (state.board === board) cancelMove(piece, state);
       }

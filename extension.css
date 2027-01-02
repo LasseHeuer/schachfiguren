@@ -4477,3 +4477,14 @@ html:not([data-lfs-disabled]) body .lfs-clock-result {
   z-index: 2147483647;
   pointer-events: none;
 }
+
+/* Leave analysis and paths at rest until the final position. */
+#lfs-move-preview[data-lfs-rapid-replay] > :not(piece, .lfs-move-preview-numbers),
+#lfs-move-preview[data-lfs-rapid-replay="pieces"] > .lfs-move-preview-numbers {
+  display: none !important;
+}
+#lfs-move-preview[data-lfs-rapid-replay] > piece { filter: none !important; }
+
+/* A transient canvas paints the victim while the real piece retains its board identity. */
+html:not([data-lfs-disabled]) cg-board > piece[data-lfs-capture-hidden],
+html:not([data-lfs-disabled]) cg-board > piece.fading[data-lfs-capture-fade] { visibility: hidden !important; }

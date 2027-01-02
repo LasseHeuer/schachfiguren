@@ -2448,6 +2448,7 @@ function animateBufferedBoardFlip(first, second, settings, finish, replay = [], 
     stopSound = sound;
     stop2.startTime = start4 = stopSound?.startTime == null ? epoch : stopSound.startTime - delay;
     for (const [motion, offset] of tracks) motion.startTime = start4 + offset;
+    if (replay.playCaptures) cleanup.push(replay.playCaptures(start4 + cut));
     if (replayDuration) stopReplaySound = globalThis.LichessSoundCatalog?.playReplay?.(replayDuration, start4 + cut);
   }
   if (waitForPaint && !fade) {
@@ -2554,6 +2555,428 @@ function replaySchedule(settings, count, distances) {
   }));
 }
 
+// capture-animation.js
+(() => {
+  if (globalThis.LichessCaptureAnimation) return;
+  const reduced = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)");
+  const enabled = (settings) => settings?.enabled && !settings.disableAnimations && !reduced?.matches && settings.captureStyle && settings.captureStyle !== "off";
+  const clamp = (t) => Math.max(0, Math.min(1, t));
+  function ease(t) {
+    t = clamp(t);
+    return t * t * (3 - 2 * t);
+  }
+  const roles2 = { pawn: "p", knight: "n", bishop: "b", rook: "r", queen: "q", king: "k" };
+  function codeOf(piece) {
+    const role = piece.className.split(" ").find((name) => Object.hasOwn(roles2, name));
+    return (piece.classList.contains("white") ? "w" : "b") + roles2[role];
+  }
+  function radius(role, settings) {
+    const set = settings.pieceSet;
+    if (set.startsWith("system_rund")) {
+      if (role === "k") return 0.5;
+      if (role === "p") return { system_rund: 0.28, system_rund_2: 0.31, system_rund_3: 0.23 }[set] ?? 0.25;
+      return set === "system_rund_4" ? 0.37 : 0.38;
+    }
+    if (set === "rund_comic") return role === "p" ? 0.28 : 0.43;
+    if (set === "rund") return role === "p" ? 0.16 : 0.43;
+    if (role === "p") return set === "cage" ? 0.37 : settings.complexPawn ? 0.31 : 0.16;
+    return role === "k" ? 0.71 : role === "r" ? 0.39 : 0.52;
+  }
+  const images = /* @__PURE__ */ new Map(), sprites = /* @__PURE__ */ new Map();
+  let profile = "";
+  const size = 192;
+  function tile() {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = size;
+    return canvas;
+  }
+  function prepare(settings) {
+    const key = settings.pieceSet + Number(settings.complexPawn);
+    if (profile === key) return;
+    profile = key;
+    sprites.clear();
+    images.clear();
+    for (const side of "wb") for (const role of "pnbrq") {
+      const file = globalThis.LichessSettings.getPieceAsset(settings, side, role);
+      if (images.has(file)) continue;
+      const image = new Image();
+      image.src = chrome.runtime.getURL(file);
+      images.set(file, image);
+    }
+  }
+  function imageFor(code, settings) {
+    prepare(settings);
+    return images.get(globalThis.LichessSettings.getPieceAsset(settings, code[0], code[1]));
+  }
+  function sprite(code, settings) {
+    const source = imageFor(code, settings);
+    if (!source?.complete || !source.naturalWidth) return null;
+    const color = code[0] === "w" ? settings.whitePieceColor : settings.blackPieceColor;
+    let item = sprites.get(code);
+    if (!item) {
+      item = { face: tile(), radius: radius(code[1], settings) };
+      item.face.getContext("2d").drawImage(source, 0, 0, size, size);
+      sprites.set(code, item);
+    }
+    if (item.color !== color) {
+      for (const canvas of [item.face, item.outline]) {
+        if (!canvas) continue;
+        const ctx = canvas.getContext("2d");
+        ctx.globalCompositeOperation = "source-in";
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, size, size);
+      }
+      item.color = color;
+    }
+    if (settings.captureStyle === "outline" && !item.outline) {
+      item.outline = tile();
+      const g = item.outline.getContext("2d");
+      for (let i = 0; i < 24; i++) {
+        const a = i * Math.PI / 12;
+        g.drawImage(item.face, 4.2 * Math.cos(a), 4.2 * Math.sin(a));
+      }
+      g.globalCompositeOperation = "destination-out";
+      g.drawImage(item.face, 0, 0);
+    }
+    return item;
+  }
+  function draw(ctx, item, dx, dy, moverRadius, style2) {
+    const d = Math.hypot(dx, dy), r = item.radius;
+    if (d < 1e-4) return;
+    const free = d - moverRadius - Math.max(0, r - moverRadius) * (1 - ease(d / 0.5)) - 0.034;
+    if (free >= r + 0.038) {
+      ctx.drawImage(item.face, -0.5, -0.5, 1, 1);
+      return;
+    }
+    const a = Math.atan2(dy, dx);
+    ctx.save();
+    ctx.rotate(a);
+    ctx.beginPath();
+    ctx.rect(-1, -1, 1 + free, 2);
+    ctx.clip();
+    function paint(width = 1, height = 1, center = 0, alpha = 1, source = item.face, spin = 0) {
+      if (width <= 0 || height <= 0 || alpha <= 0) return;
+      ctx.save();
+      ctx.globalAlpha = clamp(alpha);
+      ctx.translate(center, 0);
+      ctx.scale(width, height);
+      ctx.rotate(spin - a);
+      ctx.drawImage(source, -0.5, -0.5, 1, 1);
+      ctx.restore();
+    }
+    const t = clamp((free + r) / (2 * r)), u = clamp(free / (r + 0.035));
+    switch (style2) {
+      case "depth": {
+        const s = Math.min(free / r, 1 - (1 - u) ** 1.5);
+        paint(s, s, 0, ease(u * 1.65));
+        break;
+      }
+      case "fold":
+        paint(t, 1, -r * (1 - t));
+        break;
+      case "outline": {
+        const fill = ease((t - 0.49) / 0.54);
+        paint(1, 1, 0, (1 - fill) * ease(t * 4), item.outline);
+        paint(1, 1, 0, fill);
+        break;
+      }
+      case "drop": {
+        const k = clamp((free + 0.28) / (r + 0.3)), s = k * k * (2 - k);
+        const dot = (0.07 + 0.02 * k) * ease(d / 0.11);
+        const cx = -0.27 * (1 - k) ** 2;
+        ctx.globalAlpha = ease(d / 0.18) * (1 - ease((k - 0.35) / 0.31));
+        ctx.beginPath();
+        ctx.arc(Math.min(free - dot, cx), 0, dot, 0, Math.PI * 2);
+        ctx.fillStyle = item.color;
+        ctx.fill();
+        paint(s, s, Math.min(free - r * s, cx), ease((k - 0.2) / 0.26));
+        break;
+      }
+      case "ring": {
+        const collapse = ease((d - 0.18) / (r + 0.2));
+        const angle = Math.PI * (0.11 + 0.89 * ease(d / 0.51));
+        ctx.strokeStyle = item.color;
+        ctx.lineWidth = 0.039;
+        ctx.lineCap = "round";
+        ctx.globalAlpha = ease(d / 0.19) * (1 - ease((collapse - 0.5) * 2));
+        ctx.beginPath();
+        ctx.arc(0, 0, 0.451 - 0.411 * collapse, Math.PI - angle, Math.PI + angle);
+        ctx.stroke();
+        const scale = Math.min(1, free / r, ease(u * 1.08));
+        paint(scale, scale, 0, ease(u * 2));
+        break;
+      }
+      case "swirl": {
+        const s = ease(t);
+        paint(s, s, Math.min(0, free - r * s), ease(t * 3), item.face, (1 - s) * Math.PI * 0.72);
+        break;
+      }
+      case "blinds": {
+        ctx.beginPath();
+        const half = 0.075 * ease(t);
+        for (let i = -5; i <= 5; i++) ctx.rect(-1, 0.15 * i - half, 2, 2 * half);
+        ctx.clip();
+        paint();
+        break;
+      }
+      case "mosaic": {
+        ctx.beginPath();
+        for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) {
+          const side = 0.16 * ease((t - (i * 3 + j * 7 + 44) % 11 * 0.045) / 0.55);
+          if (side) ctx.rect(0.16 * i - side / 2, 0.16 * j - side / 2, side, side);
+        }
+        ctx.clip();
+        paint();
+        break;
+      }
+      case "wave": {
+        ctx.beginPath();
+        ctx.moveTo(-1, -1);
+        for (let i = -16; i <= 16; i++) {
+          const front = free - 0.19 * Math.sin(Math.PI * t) * (1 + Math.cos(i * 0.6 + t * 7));
+          ctx.lineTo(front, i / 16);
+        }
+        ctx.lineTo(-1, 1);
+        ctx.clip();
+        paint();
+        break;
+      }
+      default:
+        paint();
+    }
+    ctx.restore();
+  }
+  const pool = [];
+  function layer(board) {
+    const canvas = pool.pop() ?? tile();
+    canvas.dataset.lfsBoardOverlay = "capture";
+    canvas.setAttribute("aria-hidden", "true");
+    canvas.style.cssText = "position:absolute;left:0;top:0;width:12.5%;height:12.5%;pointer-events:none;z-index:3";
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(size, 0, 0, size, size / 2, size / 2);
+    ctx.clearRect(-0.5, -0.5, 1, 1);
+    board.append(canvas);
+    return ctx;
+  }
+  function release(ctx) {
+    ctx.canvas.remove();
+    if (pool.length < 4) pool.push(ctx.canvas);
+  }
+  function paintFrame(ctx, item, x, y, dx, dy, radius2, style2) {
+    const transform2 = "translate(" + x * 100 + "%, " + y * 100 + "%)";
+    if (ctx.canvas.style.transform !== transform2) ctx.canvas.style.transform = transform2;
+    ctx.clearRect(-0.5, -0.5, 1, 1);
+    draw(ctx, item, dx, dy, radius2, style2);
+  }
+  const rapid = (duration) => duration <= 200;
+  const handoff = [{ opacity: 0 }, { opacity: 0, offset: 0.52 }, { opacity: 1, offset: 0.74 }, { opacity: 1 }];
+  function fade(piece, duration, reverse) {
+    return piece.animate(handoff, { duration, direction: reverse ? "normal" : "reverse" });
+  }
+  const shortEffects = /* @__PURE__ */ new Map();
+  function shortCapture(board, mover, victim, duration, reverse, x, y) {
+    let target = victim;
+    if (!reverse) {
+      const code = codeOf(victim);
+      if (victim.classList.contains("fading")) victim.setAttribute("data-lfs-capture-fade", "");
+      target = document.createElement("i");
+      target.dataset.lfsBoardOverlay = "capture";
+      target.style.cssText = "position:absolute;width:12.5%;height:12.5%;pointer-events:none;z-index:3;left:" + x * 12.5 + "%;top:" + y * 12.5 + "%;background:var(--lfs-" + (code[0] === "w" ? "white" : "black") + "-piece-color);mask:var(--lfs-piece-" + code + ") center/contain no-repeat";
+      board.append(target);
+    }
+    const animation = fade(target, duration, reverse);
+    function stop3() {
+      animation.onfinish = animation.oncancel = null;
+      animation.cancel();
+      if (!reverse) target.remove();
+      shortEffects.delete(victim);
+    }
+    shortEffects.set(victim, { board, mover, stop: stop3 });
+    animation.onfinish = animation.oncancel = stop3;
+  }
+  const active = /* @__PURE__ */ new Set();
+  let frame = 0;
+  function stop2(job) {
+    if (!active.delete(job)) return;
+    if (job.reverse) job.victim.removeAttribute("data-lfs-capture-hidden");
+    release(job.ctx);
+    if (!active.size) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
+  }
+  function clear2(board, mover) {
+    for (const job of active) {
+      if ((!board || job.board === board) && (!mover || job.mover === mover)) stop2(job);
+    }
+    for (const effect of shortEffects.values()) {
+      if ((!board || effect.board === board) && (!mover || effect.mover === mover)) effect.stop();
+    }
+  }
+  function readPoint(piece, bounds, point) {
+    const box = piece.getBoundingClientRect();
+    point[0] = (box.left - bounds.left) * 8 / bounds.width;
+    point[1] = (box.top - bounds.top) * 8 / bounds.height;
+  }
+  function tick(now) {
+    frame = 0;
+    let board, bounds;
+    for (const job of active) {
+      const { mover, victim, reverse } = job;
+      if (now >= job.end || !job.board.isConnected || job.ctx.canvas.parentNode !== job.board || reverse && victim.parentNode !== job.board || reduced?.matches) {
+        job.done = true;
+        continue;
+      }
+      if (board !== job.board) {
+        board = job.board;
+        bounds = board.getBoundingClientRect();
+      }
+      if (!bounds.width || !bounds.height) {
+        job.done = true;
+        continue;
+      }
+      if (reverse) readPoint(victim, bounds, job.position);
+      else if (job.tail) {
+        const { from, start: start5, end: end3 } = job.tail;
+        const remaining = clamp((end3 - now) / (end3 - start5)) ** 2;
+        job.position[0] = job.x + (from[0] - job.x) * remaining;
+        job.position[1] = job.y + (from[1] - job.y) * remaining;
+      }
+      if (mover.parentNode === board) readPoint(mover, bounds, job.moving);
+      else if (!job.successor || !active.has(job.successor)) job.done = true;
+    }
+    for (const job of active) {
+      if (job.done) {
+        stop2(job);
+        continue;
+      }
+      const [x, y] = job.position;
+      const [mx, my] = job.successor?.position ?? job.moving;
+      const dx = mx - x - job.offsetX, dy = my - y - job.offsetY;
+      const full = dx * dx + dy * dy > (job.radius + job.item.radius + 0.08) ** 2;
+      if (job.reverse && full) {
+        stop2(job);
+        continue;
+      }
+      if (job.lastX === x && job.lastY === y && (full && job.full || job.dx === dx && job.dy === dy)) continue;
+      job.full = full;
+      job.lastX = x;
+      job.lastY = y;
+      job.dx = dx;
+      job.dy = dy;
+      paintFrame(job.ctx, job.item, x, y, dx, dy, job.radius, job.style);
+    }
+    if (active.size) frame = requestAnimationFrame(tick);
+  }
+  function start4(board, mover, victim, settings, duration, reverse, x, y, offsetX = 0, offsetY = 0, origin) {
+    if (!mover || !victim || document.hidden || !enabled(settings) || !(duration > 0) || !Number.isFinite(duration)) return;
+    for (const [piece, effect] of shortEffects) {
+      if (piece === victim || effect.mover === mover) effect.stop();
+    }
+    if (rapid(duration)) {
+      for (const job2 of active) if (job2.mover === mover || job2.victim === victim) stop2(job2);
+      return shortCapture(board, mover, victim, duration, reverse, x, y);
+    }
+    const item = sprite(codeOf(victim), settings);
+    if (!item) return;
+    const now = document.timeline.currentTime ?? performance.now();
+    const job = {
+      board,
+      mover,
+      victim,
+      item,
+      reverse,
+      x,
+      y,
+      offsetX,
+      offsetY,
+      position: [x, y],
+      moving: [0, 0],
+      end: now + duration,
+      radius: radius(codeOf(mover)[1], settings),
+      style: settings.captureStyle
+    };
+    for (const prior of active) {
+      if (prior.board !== board) continue;
+      if (prior.victim === victim || prior.mover === mover) stop2(prior);
+      else if (!reverse && prior.mover === victim) prior.successor = job;
+    }
+    if (!reverse && victim.parentNode === board && !victim.classList.contains("fading")) {
+      const motion = victim.getAnimations().find((a) => a.transitionProperty === "translate");
+      if (motion) {
+        const { endTime, localTime } = motion.effect.getComputedTiming();
+        if (endTime > localTime) {
+          readPoint(victim, board.getBoundingClientRect(), job.position);
+          job.tail = { from: job.position.slice(), start: now, end: now + endTime - localTime };
+        }
+      }
+    }
+    job.ctx = layer(board);
+    if (reverse) victim.setAttribute("data-lfs-capture-hidden", "");
+    else if (victim.classList.contains("fading")) victim.setAttribute("data-lfs-capture-fade", "");
+    if (origin || !reverse) {
+      const [vx, vy] = job.position;
+      const dx = origin ? origin[0] - vx - offsetX : 2;
+      const dy = origin ? origin[1] - vy - offsetY : 0;
+      paintFrame(job.ctx, item, vx, vy, dx, dy, job.radius, job.style);
+    }
+    active.add(job);
+    if (!frame) frame = requestAnimationFrame(tick);
+  }
+  function chessground(board, mover, settings, duration, origin, destination) {
+    if (!enabled(settings) || duration <= 0) return;
+    const bounds = board.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return;
+    const side = mover.classList.contains("white") ? "black" : "white";
+    const col = (box) => (box.left - bounds.left) * 8 / bounds.width;
+    const row = (box) => (box.top - bounds.top) * 8 / bounds.height;
+    const from = [Math.round(col(origin)), Math.round(row(origin))];
+    const to = [Math.round(col(destination)), Math.round(row(destination))];
+    for (const victim of board.querySelectorAll(":scope > piece." + side + ":not(.ghost):not(.anim):not(.dragging)")) {
+      const reverse = !victim.classList.contains("fading");
+      const [x, y] = reverse ? from : to;
+      const rect = victim.getBoundingClientRect();
+      if (Math.abs(col(rect) - x) < 0.05 && Math.abs(row(rect) - y) < 0.05) {
+        return start4(board, mover, victim, settings, duration, reverse, x, y, 0, 0, [col(origin), row(origin)]);
+      }
+    }
+  }
+  let style;
+  function update(settings) {
+    const next = enabled(settings) ? settings.captureStyle : "off";
+    if (next !== style) clear2();
+    style = next;
+    if (next !== "off") prepare(settings);
+    else {
+      images.clear();
+      sprites.clear();
+      profile = "";
+    }
+  }
+  globalThis.addEventListener?.("pagehide", () => clear2());
+  globalThis.document?.addEventListener?.("visibilitychange", () => {
+    if (document.hidden) clear2();
+  });
+  globalThis.LichessCaptureAnimation = {
+    update,
+    enabled,
+    rapid,
+    fade,
+    prepare,
+    imageFor,
+    sprite,
+    radius,
+    codeOf,
+    draw,
+    layer,
+    release,
+    paintFrame,
+    start: start4,
+    clear: clear2,
+    chessground
+  };
+})();
+
 // board-replay.mjs
 function matchBoardLayer(layer, container) {
   const sync = (entries) => {
@@ -2654,6 +3077,11 @@ function prepareBoardReplay(board, position, settings, drops = []) {
   const point = coordinates(position.orientation);
   const tracks = new Map([...board.querySelectorAll(":scope > piece")].map((piece) => [piece.cgKey, { piece, origin: point(piece.cgKey), segments: [] }]));
   const effects = [];
+  const captures = [];
+  const renderer = globalThis.LichessCaptureAnimation;
+  const fastCaptures = renderer.enabled(settings) && renderer.rapid(duration / moves.length);
+  const animateCaptures = !fastCaptures && renderer.enabled(settings) && globalThis.chrome?.runtime?.getURL && globalThis.LichessSettings;
+  if (animateCaptures) renderer.prepare(settings);
   function effect(target, frames) {
     effects.push(new KeyframeEffect(target, frames, { duration, fill: "both" }));
   }
@@ -2713,10 +3141,22 @@ function prepareBoardReplay(board, position, settings, drops = []) {
     }
     const target = tracks.get(to);
     const enPassant = piece?.classList.contains("pawn") && !target && from[0] !== to[0];
+    const victim = target ?? (enPassant && tracks.get(to[0] + from[1]));
     const contact = Math.min(end3, moves[i + 1]?.start ?? end3, start4 + 0.65 * (end3 - start4));
-    if (target) hidePiece(to, contact);
-    else if (enPassant) hidePiece(to[0] + from[1], contact);
+    if (victim) {
+      const hidden = fastCaptures ? Math.min(contact, start4 + 0.48 * (end3 - start4)) : contact;
+      if (fastCaptures) victim.fadeAt = start4 + 0.55 * (hidden - start4);
+      hidePiece(target ? to : to[0] + from[1], hidden);
+    }
     const mover = movePiece(from, to, start4, end3);
+    if (animateCaptures && mover && victim) {
+      captures.push({
+        victim,
+        mover: mover.segments.at(-1),
+        radius: renderer.radius(renderer.codeOf(piece)[1], settings),
+        offsetY: enPassant ? point(to)[1] - point(from)[1] : 0
+      });
+    }
     if (piece?.classList.contains("king") && Math.abs(from.charCodeAt(0) - to.charCodeAt(0)) === 2) {
       const kingSide = to[0] > from[0];
       movePiece((kingSide ? "h" : "a") + from[1], (kingSide ? "f" : "d") + from[1], start4, end3);
@@ -2727,7 +3167,7 @@ function prepareBoardReplay(board, position, settings, drops = []) {
       addPiece(to, placed, end3);
     }
   }
-  for (const { piece, origin, segments, visibleAt, hiddenAt } of allTracks) {
+  for (const { piece, origin, segments, visibleAt, hiddenAt, fadeAt } of allTracks) {
     let add = function(time, point2, easing2 = "linear") {
       const offset = time / duration;
       const frame = { transform: transform(point2), offset, easing: easing2 };
@@ -2739,6 +3179,7 @@ function prepareBoardReplay(board, position, settings, drops = []) {
       if (visibleAt !== void 0 && !(hiddenAt <= visibleAt)) {
         frames2.push({ opacity: 1, offset: visibleAt / duration, easing: "step-end" });
       }
+      if (fadeAt !== void 0 && fadeAt >= (visibleAt ?? 0)) frames2.push({ opacity: 1, offset: fadeAt / duration });
       if (hiddenAt !== void 0) frames2.push({ opacity: 0, offset: hiddenAt / duration });
       frames2.push({ opacity: frames2.at(-1).opacity, offset: 1 });
       effect(piece, frames2);
@@ -2764,6 +3205,49 @@ function prepareBoardReplay(board, position, settings, drops = []) {
     if (frames.at(-1).offset < 1) frames.push({ ...frames.at(-1), offset: 1 });
     effect(piece, frames);
   }
+  if (captures.length) effects.playCaptures = (epoch) => {
+    let index = 0, frame;
+    const running = /* @__PURE__ */ new Set();
+    function finish(entry) {
+      entry.victim.piece.style.removeProperty("visibility");
+      renderer.release(entry.ctx);
+      entry.ctx = entry.item = null;
+      running.delete(entry);
+    }
+    function tick(now) {
+      if (!board.isConnected || !renderer.enabled(settings)) {
+        for (const entry of running) finish(entry);
+        return;
+      }
+      const time = now - epoch;
+      while (index < captures.length && captures[index].mover.start <= time) {
+        const entry = captures[index++];
+        if (time >= entry.mover.until) continue;
+        entry.item = renderer.sprite(renderer.codeOf(entry.victim.piece), settings);
+        if (!entry.item) continue;
+        entry.ctx = renderer.layer(board);
+        entry.victim.piece.style.setProperty("visibility", "hidden", "important");
+        running.add(entry);
+      }
+      for (const entry of running) {
+        const { victim, mover, ctx, item, radius, offsetY } = entry;
+        if (time >= mover.until) {
+          finish(entry);
+          continue;
+        }
+        const previous = victim.segments.at(-1);
+        const [x, y] = previous ? location(previous, time) : victim.origin;
+        const [mx, my] = location(mover, time);
+        renderer.paintFrame(ctx, item, x, y, mx - x, my - y - offsetY, radius, settings.captureStyle);
+      }
+      if (index < captures.length || running.size) frame = requestAnimationFrame(tick);
+    }
+    frame = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(frame);
+      for (const entry of running) finish(entry);
+    };
+  };
   return effects;
 }
 

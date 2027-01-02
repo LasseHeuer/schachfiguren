@@ -907,7 +907,7 @@
     renderAllBoards = false;
     dirtyBoards.clear();
     for (const board of boardsToRender) {
-      if (!board.isConnected || !observedBoards.has(board)) continue;
+      if (!board.isConnected || !observedBoards.has(board) || board.dataset?.lfsRapidReplay) continue;
       if (!settings?.enabled || !settings.threatColoringEnabled || !board.closest(".is2d")) {
         clearThreatBackground(board);
         continue;
@@ -994,6 +994,7 @@
     for (const board of boards) {
       if (observedBoards.has(board)) continue;
       const boardObserver = new MutationObserver(mutations => {
+        if (board.dataset?.lfsRapidReplay) return;
         if (settings?.threatMouseEnabled && mutations.some(mutation =>
           mutation.target === board && [...mutation.removedNodes].some(node => node.localName === "lfs-threat-lens")
         )) scheduleMouseMask();

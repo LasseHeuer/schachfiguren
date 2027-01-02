@@ -375,6 +375,7 @@
   }
 
   function renderBoard(board, entry) {
+    if (board.dataset?.lfsRapidReplay) return;
     if (!settings?.enabled || !settings.kingMovementFieldsEnabled || !board.closest(".is2d")) {
       removeOverlays(entry);
       return;
@@ -447,7 +448,7 @@
       if (observedBoards.has(board)) continue;
       const entry = { overlays: new Map(), frame: 0, observer: null, orientationObserver: null, resizeObserver: null };
       entry.observer = new MutationObserver(mutations => {
-        if (mutations.some(isRelevantMutation)) scheduleRender(board);
+        if (!board.dataset?.lfsRapidReplay && mutations.some(isRelevantMutation)) scheduleRender(board);
       });
       entry.observer.observe(board, {
         attributes: true,

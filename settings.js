@@ -1,10 +1,16 @@
 (globalThis.LichessFigurensetsWhenAllowed ?? (start => start()))(() => {
 (() => {
   const roundPieceSets = new Set(["system_rund", "system_rund_2", "system_rund_3", "system_rund_4"]);
+  const captureStyles = Object.freeze({
+    reveal: "Freilegen", depth: "Aus der Tiefe", fold: "Aufklappen", outline: "Kontur zuerst",
+    drop: "Abperlen", ring: "Feldring", swirl: "Wirbel", blinds: "Jalousie",
+    mosaic: "Mosaik", wave: "Welle", off: "Aus"
+  });
   // Built-in profile from the 2027-01-01 export. Never seed storage on install or update.
   const defaults = Object.freeze({
     enabled: true,
     pieceSet: "system_rund_4",
+    captureStyle: "reveal",
     complexPawn: true,
     boardLightLight: "oklch(0.8950392819 0.0167676465 301.1914565362)",
     boardGapLight: "oklch(0.845 0 0)",
@@ -1216,6 +1222,9 @@
     if (!["rotate-wiggle", "wiggle-only"].includes(result.pieceBounceStyle)) {
       result.pieceBounceStyle = defaults.pieceBounceStyle;
     }
+    if (typeof result.captureStyle !== "string" || !Object.hasOwn(captureStyles, result.captureStyle)) {
+      result.captureStyle = defaults.captureStyle;
+    }
     if (!["oklab", "normal", "multiply", "screen", "overlay", "soft-light", "hard-light", "darken", "lighten", "difference"].includes(result.threatBlendMode)) {
       result.threatBlendMode = defaults.threatBlendMode;
     }
@@ -1491,6 +1500,6 @@
     return `${pieceSet}/${color}${letter}${suffix}.svg`;
   }
 
-  globalThis.LichessSettings = { defaults, normalize, createSettingPatch, bindFineInputs, getPieceAsset };
+  globalThis.LichessSettings = { defaults, normalize, createSettingPatch, bindFineInputs, getPieceAsset, captureStyles };
 })();
 });

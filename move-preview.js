@@ -923,8 +923,113 @@
     return session.replay?.current ?? session.hoverSnapshot ?? session;
   }
 
-  function render(session) {
+  // During short plies keep a single set of piece nodes. No paths, material
+  // rows, analysis or layout reads are necessary between the two positions.
+  function renderRapidStep(session, line, index, ms) {
+    const { overlay, replay, blackOrientation } = session;
+    const state = line.states[index], ids = line.pieceIdStates[index];
+    if (!replay.pieces) {
+      overlay.setAttribute("data-lfs-rapid-replay", !replay.closing && !settings.previewRewindOverlapPercent ? "numbers" : "pieces");
+      overlay.style.removeProperty("--lfs-replay-time");
+      replay.pieces = new Map();
+      for (const piece of overlay.querySelectorAll(":scope > piece")) {
+        replay.pieces.set(piece.dataset.previewPieceId, {
+          piece, square: (8 - Number(piece.dataset.key[1])) * 8 + piece.dataset.key.charCodeAt(0) - 97,
+          x: parseFloat(piece.style.left) / 12.5,
+          y: parseFloat(piece.style.top) / 12.5
+        });
+      }
+    }
+    const pieces = replay.pieces;
+    const fade = ms > 0 && globalThis.LichessCaptureAnimation?.enabled(settings);
+    for (let row = 0; row < 8; row++) for (let col = 0; col < 8; col++) {
+      const id = ids[row][col];
+      if (!id) continue;
+      let entry = pieces.get(id);
+      const square = row * 8 + col;
+      if (entry?.square === square) continue;
+      const code = state.board[row][col];
+      const { row: y, col: x } = screenSquare({ row, col }, blackOrientation);
+      if (!entry) {
+        const piece = document.createElement("piece");
+        piece.dataset.previewPieceId = id;
+        entry = { piece };
+        pieces.set(id, entry);
+      }
+      const { piece } = entry;
+      if (!piece.classList.contains(typeNames[code[1]])) {
+        piece.className = (code[0] === "w" ? "white " : "black ") + typeNames[code[1]] + " lfs-move-preview-piece";
+      }
+      if (entry.square == null) {
+        // Undoing a capture. Keep the piece behind the departing one until
+        // it has cleared the middle of the square.
+        entry.fade?.cancel();
+        entry.x = x;
+        entry.y = y;
+        piece.style.removeProperty("transition");
+        piece.style.removeProperty("translate");
+        piece.style.removeProperty("opacity");
+        piece.style.left = x * 12.5 + "%";
+        piece.style.top = y * 12.5 + "%";
+        if (!piece.parentNode) overlay.append(piece);
+        if (fade) entry.fade = globalThis.LichessCaptureAnimation.fade(piece, ms, true);
+      } else {
+        piece.style.setProperty("transition", "translate " + ms + "ms ease-in-out", "important");
+        piece.style.translate = (x - entry.x) * 100 + "% " + (y - entry.y) * 100 + "%";
+        entry.moved = true;
+      }
+      entry.square = square;
+      piece.dataset.key = boardLogic.squareKey({ row, col });
+    }
+    for (const [id, entry] of pieces) {
+      if (entry.square == null || ids[entry.square >> 3][entry.square & 7] === id) continue;
+      entry.square = null;
+      entry.fade?.cancel();
+      entry.piece.style.opacity = "0";
+      if (fade) entry.fade = globalThis.LichessCaptureAnimation.fade(entry.piece, ms, false);
+    }
+    // Preserve step numbers for individually timed (non-overlapping) slots.
+    if (!replay.closing && !settings.previewRewindOverlapPercent) {
+      renderMoveNumbers(session, ids, line.moves.slice(0, index));
+    }
+    overlay.dataset.position = boardLogic.getPlacement(state) + " " + state.turn;
+    session.board.dataset.lfsMovePreviewTurn = state.turn === "w" ? "white" : "black";
+  }
+
+  function endRapidSteps(session) {
+    const { replay, overlay } = session;
+    if (!replay?.pieces) return;
+    for (const { piece, fade, square, moved } of replay.pieces.values()) {
+      fade?.cancel();
+      if (square == null) piece.remove();
+      else if (moved) piece.style.removeProperty("transition");
+    }
+    replay.pieces = null;
+    overlay.removeAttribute("data-lfs-rapid-replay");
+  }
+
+  function captureStep(previous, line, index, ms) {
+    if (!ms || !globalThis.LichessCaptureAnimation?.enabled(settings)) return;
+    const reverse = previous.index === index + 1;
+    if ((!reverse && previous.index !== index - 1) || previous.states[previous.index] !== line.states[previous.index]) return;
+    const ply = reverse ? index : index - 1;
+    const move = line.moves[ply];
+    if (!move) return;
+    const { from, to, pieceId } = move;
+    const ids = line.pieceIdStates[ply];
+    const row = move.captured ? to.row : from.row;
+    const victimId = ids[row][to.col];
+    // En passant removes the pawn beside the source, not at the destination.
+    if (!victimId || victimId === pieceId || line.pieceIdStates[ply + 1][row][to.col] === victimId) return;
+    return { pieceId, victimId, row, from, to, reverse, ms };
+  }
+
+  function render(session, capture) {
     if (active !== session || !session.board.isConnected || !session.wrapper.isConnected) return;
+    if (session.replay?.pieces) {
+      endRapidSteps(session);
+      session.replay.rapid = false;
+    }
     // Hover changes only the rendered line. The working variation and its
     // wheel position stay intact, even when it has no snapshot of its own.
     const { states, index, pieceIdStates, moves } = visibleLine(session);
@@ -940,6 +1045,19 @@
       if (child !== session.numberLayer && !child.matches("piece, [data-lfs-board-overlay]")) child.remove();
     }
     const pieceIds = session.dragPreview?.pieceIds ?? pieceIdStates[index];
+    const mover = capture && pieces.get(capture.pieceId);
+    let victim = capture && pieces.get(capture.victimId);
+    // Single steps commit the position immediately. Keep just the visible
+    // motion when a user reverses direction halfway through a capture.
+    const manual = mover && !session.replay;
+    // A settled move already has exact board coordinates. Measure only
+    // when an unfinished animation reverses under the pointer.
+    const origin = manual && session.stepMotion && mover.getBoundingClientRect();
+    if (session.stepMotion) {
+      session.stepMotion.cancel();
+      session.stepMotion = null;
+      globalThis.LichessCaptureAnimation?.clear(overlay);
+    }
     session.svg = createSvgElement("svg", { viewBox: "0 0 100 100", "aria-hidden": "true" });
     session.svg.classList.add("lfs-move-preview-paths");
     overlay.append(session.svg);
@@ -967,6 +1085,7 @@
           element.dataset.previewPieceId = pieceId;
           overlay.append(element);
         }
+        if (capture && pieceId === capture.victimId) victim = element;
         const className = `${piece[0] === "w" ? "white" : "black"} ${typeNames[piece[1]]} lfs-move-preview-piece`;
         if (!element.classList.contains(typeNames[piece[1]])) element.className = className;
         const dragSquare = session.dragPreview?.to ?? (pending?.board === session.board ? pending.source : null);
@@ -986,6 +1105,27 @@
           if (element.style.top !== top) element.style.top = top;
         }
       }
+    }
+    if (mover && victim) {
+      const field = screenSquare({ row: capture.row, col: capture.to.col }, session.blackOrientation);
+      const target = screenSquare(capture.to, session.blackOrientation);
+      let start;
+      if (manual) {
+        const source = screenSquare(capture.from, session.blackOrientation);
+        const dest = capture.reverse ? source : target;
+        start = capture.reverse ? [target.col, target.row] : [source.col, source.row];
+        if (origin?.width && origin.height) {
+          const bounds = overlay.getBoundingClientRect();
+          start = [(origin.left - bounds.left) / origin.width, (origin.top - bounds.top) / origin.height];
+        }
+        const x = start[0] - dest.col, y = start[1] - dest.row;
+        const motion = session.stepMotion = mover.animate([
+          { translate: x * 100 + "% " + y * 100 + "%" }, { translate: "0% 0%" }
+        ], { duration: capture.ms, easing: "ease-in-out" });
+        motion.onfinish = () => { if (session.stepMotion === motion) session.stepMotion = null; };
+      }
+      globalThis.LichessCaptureAnimation.start(overlay, mover, victim, settings, capture.ms,
+        capture.reverse, field.col, field.row, 0, target.row - field.row, start);
     }
     for (const element of pieces.values()) element.remove();
     const baseKey = `${boardLogic.getPlacement(state)} ${state.turn}`;
@@ -1075,6 +1215,8 @@
     if (!session) return;
     closeLockPrompt(session);
     stopReplay(session);
+    session.stepMotion?.cancel();
+    if (session.overlay) globalThis.LichessCaptureAnimation?.clear(session.overlay);
     stopObservers();
     restoreMaterial(session);
     session.overlay?.remove();
@@ -1334,9 +1476,11 @@
       session.dragPreview = null;
       session.dragPreviewKey = null;
     }
+    const ms = delta < 0 ? settings.boardFlipRewindPlyMs : settings.boardFlipReplayPlyMs;
+    const capture = !session.hoverSnapshot && !session.replay && captureStep(session, session, nextIndex, ms);
     resetSnapshotHover(session);
     session.index = nextIndex;
-    render(session);
+    render(session, capture);
   }
 
   // Moves, positions and piece IDs are immutable per ply. Only the history
@@ -1823,7 +1967,9 @@
   function stopReplay(session, completed = false, retarget = false) {
     const replay = session.replay;
     if (!replay) return;
+    endRapidSteps(session);
     session.replay = null;
+    globalThis.LichessCaptureAnimation?.clear(session.overlay);
     cancelAnimationFrame(replay.frame);
     if (!completed) replay.stopSound?.();
     if (!retarget) {
@@ -1841,6 +1987,11 @@
   // A new hover starts at that cursor without changing the editable line.
   async function playPreview(session, snapshot) {
     const from = visibleLine(session);
+    if (session.stepMotion) {
+      session.stepMotion.cancel();
+      session.stepMotion = null;
+      globalThis.LichessCaptureAnimation?.clear(session.overlay);
+    }
     const to = snapshot ?? session.snapshotBase;
     const requested = performance.now();
     const interval = snapshot && session.hoverSnapshot && (session.replay || session.fastHover)
@@ -1868,11 +2019,13 @@
     if (!snapshot) session.snapshotPanel.hidden = true;
     function showStep({ line, index }, ms) {
       const { states, moves, pieceIdStates } = line;
+      const capture = !replay.rapid && captureStep(replay.current, line, index, ms);
       replay.current = { states, moves, pieceIdStates, index };
       if (snapshot) markSnapshot(session, states[index] === to.states[to.index] ? to : snapshotAncestor(session, index, states));
+      if (replay.rapid) return renderRapidStep(session, line, index, ms);
       if (ms > 0) session.overlay.style.setProperty("--lfs-replay-time", ms + "ms");
       else session.overlay.style.removeProperty("--lfs-replay-time");
-      render(session);
+      render(session, capture);
     }
     try {
       replayModule ??= await import(chrome.runtime.getURL("board-flip.mjs"));
@@ -1887,6 +2040,7 @@
           steps = replayModule.previewReplaySchedule(timing, from, to, fast ? 8 : Infinity);
           duration = steps.at(-1)?.end;
           if (!duration) return finish();
+          replay.rapid = !analysisMode && globalThis.LichessCaptureAnimation?.rapid(duration / steps.length);
           // Establish an instantaneous rewind before the first forward frame.
           while (steps[index].end === 0) index++;
           if (index) {
@@ -2158,13 +2312,12 @@
     stopEvent(event);
     if (active.replay?.closing) return;
     active.wheelDelta += event.deltaY;
-    while (active.wheelDelta >= 90) {
-      stepBy(active, 1);
-      active.wheelDelta -= 90;
-    }
-    while (active.wheelDelta <= -90) {
-      stepBy(active, -1);
-      active.wheelDelta += 90;
+    // A single wheel event may cover multiple plies. Only the last one
+    // can reach the screen before the browser paints again.
+    const steps = Math.trunc(active.wheelDelta / 90);
+    if (steps) {
+      active.wheelDelta -= steps * 90;
+      stepBy(active, steps);
     }
   }, { capture: true, passive: false });
 
@@ -2180,6 +2333,7 @@
 
   function update(nextSettings) {
     settings = nextSettings;
+    globalThis.LichessCaptureAnimation?.update(settings);
     syncModeButton();
     if (pendingPromotion) cancelPromotion();
     if (!isPreviewEnabled()) {

@@ -59,6 +59,11 @@
           </div>
           <h3 class="control-group-label">Animationen</h3>
           <div class="control-grid range-grid">
+            <div class="field field-wide capture-setting">
+              <label for="capture-style">Schlaganimation</label>
+              <button type="button" class="capture-sample" title="Schlag vorwärts und rückwärts abspielen" aria-label="Schlaganimation abspielen"><canvas width="240" height="120"></canvas></button>
+              <select id="capture-style" data-setting="captureStyle" title="Bei schnellen Zugfolgen blenden die Figuren kurz ein und aus."></select>
+            </div>
             <label class="switch-field"><span><strong>Lichess-Geschwindigkeit</strong><small>Nutzt die Zuggeschwindigkeit von Lichess.</small></span><input type="checkbox" data-setting="moveAnimationLichessSpeed" role="switch"></label>
             <label class="field" data-own-speed><span>Zugdauer</span><input type="range" min="0" max="500" step="10" data-setting="moveAnimationDuration"><output data-value-for="moveAnimationDuration"></output></label>
             <label class="field field-wide"><span>Vorschau: Deckkraft am Ursprungsfeld</span><input type="range" min="0" max="1" step="0.01" data-setting="movePreviewOriginOpacity"><output data-value-for="movePreviewOriginOpacity"></output></label>
@@ -370,6 +375,8 @@
     </div>
     <script src="colors.js"></script>
     <script src="settings.js"></script>
+    <script src="capture-animation.js"></script>
+    <script src="capture-preview.js"></script>
     <script src="bezier-editor.js"></script>
     <script src="highlight-line-preview.js"></script>
     <script src="options.js"></script>

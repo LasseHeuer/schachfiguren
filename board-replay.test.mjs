@@ -38,6 +38,18 @@ test("the same face handles standard castling and en passant", t => {
   assert.equal(ep.track("d7", "opacity").at(-1).opacity, 0);
 });
 
+test("fast buffered captures fade on the existing timeline without a secondary loop", t => {
+  const pos = puzzleHistory("e4 d5 exd5");
+  const { replay, track } = prepare(t, pos, { boardFlipReplayPlyMs: 95, boardFlipReplaySlowdownPercent: 0 });
+  assert.equal(replay.playCaptures, undefined);
+  const frames = track("d7", "opacity");
+  assert.equal(frames.at(-3).opacity, 1);
+  assert.ok(frames.at(-3).offset < frames.at(-2).offset);
+  assert.equal(frames.at(-2).opacity, 0);
+  const off = prepare(t, pos, { captureStyle: "off", boardFlipReplayPlyMs: 95 });
+  assert.equal(off.track("d7", "opacity").length, 3);
+});
+
 test("Chess960 keeps both tracks when king and rook exchange squares", t => {
   const { track } = prepare(t, { variant: "chess960", lastMove: ["f1", "g1"],
     replay: [{ fen: "4k3/8/8/8/8/8/8/5KR1" }], fen: "4k3/8/8/8/8/8/8/5RK1" });

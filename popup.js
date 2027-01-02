@@ -320,6 +320,7 @@
     }
     updateThreatDisplayControls();
     updateDependentControls();
+    globalThis.LichessCapturePreview?.show(settings);
     bounceCurveEditor?.updatePreviewPieces();
     flipEditor?.setValue(settings.boardFlipCurve, globalThis.LichessSettings.defaults.boardFlipCurve);
     flipWobbleEditor?.setValue(settings.boardFlipWobbleCurve, globalThis.LichessSettings.defaults.boardFlipWobbleCurve);
@@ -336,6 +337,7 @@
         : control.type === "color" ? colors.toOklch(color ?? control.value)
           : control.value;
     currentSettings[control.dataset.setting] = value;
+    globalThis.LichessCapturePreview?.show(currentSettings, control.dataset.setting);
     syncDuplicateControls(control);
     chrome.storage.local.set(settingPatch(control.dataset.setting, value, currentSettings), () => {
       saveStatus.textContent = chrome.runtime.lastError ? "Speichern fehlgeschlagen" : "Gespeichert";

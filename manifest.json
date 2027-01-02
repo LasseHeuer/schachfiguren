@@ -26,7 +26,7 @@
     {
       "matches": ["https://lichess.org/*"],
       "css": ["extension.css", "game-controls.css"],
-      "js": ["round-guard.js", "colors.js", "settings.js", "zen-background.js", "sound-catalog.js", "ui-icons.js", "board-overlay.js", "last-move-line.js", "move-preview-board.js", "move-preview-motion.js", "move-preview.js", "threat-coding.js", "king-movement-fields.js", "piece-bounce.js", "move-animation.js", "highlight-line-preview.js", "selected-piece-wedge.js", "puzzle-scheduler.js", "bot-analysis-bridge.js", "puzzle-playlist.js", "puzzle-favorites.js", "study-favorites.js", "game-favorites.js", "blunder-list.js", "board-hover-cursor.js", "elo-hide.js", "zen-next-opponent.js", "content.js"],
+      "js": ["round-guard.js", "colors.js", "settings.js", "zen-background.js", "sound-catalog.js", "ui-icons.js", "board-overlay.js", "last-move-line.js", "move-preview-board.js", "move-preview-motion.js", "capture-animation.js", "move-preview.js", "threat-coding.js", "king-movement-fields.js", "piece-bounce.js", "move-animation.js", "highlight-line-preview.js", "selected-piece-wedge.js", "puzzle-scheduler.js", "bot-analysis-bridge.js", "puzzle-playlist.js", "puzzle-favorites.js", "study-favorites.js", "game-favorites.js", "blunder-list.js", "board-hover-cursor.js", "elo-hide.js", "zen-next-opponent.js", "content.js"],
       "run_at": "document_start"
     },
     {

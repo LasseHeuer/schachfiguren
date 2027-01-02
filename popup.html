@@ -46,6 +46,11 @@
           <label class="range-setting"><span>Wippdauer</span><output data-value-for="pieceBounceWiggleDuration"></output><input type="range" min="200" max="1500" step="10" data-setting="pieceBounceWiggleDuration"></label>
         </div>
         <h3 class="display-setting-label">Animationen</h3>
+        <div class="select-setting capture-setting">
+          <label for="capture-style">Schlaganimation</label>
+          <button type="button" class="capture-sample" title="Schlag vorwärts und rückwärts abspielen" aria-label="Schlaganimation abspielen"><canvas width="240" height="120"></canvas></button>
+          <select id="capture-style" data-setting="captureStyle" title="Bei schnellen Zugfolgen blenden die Figuren kurz ein und aus."></select>
+        </div>
         <div class="range-grid">
           <label class="switch-setting"><span><strong>Lichess-Geschwindigkeit</strong><small>Nutzt die Zuggeschwindigkeit von Lichess.</small></span><input type="checkbox" data-setting="moveAnimationLichessSpeed" role="switch"></label>
         </div>
@@ -646,6 +651,8 @@
     <script src="ui-icons.js"></script>
     <script src="colors.js"></script>
     <script src="settings.js"></script>
+    <script src="capture-animation.js"></script>
+    <script src="capture-preview.js"></script>
     <script src="sound-catalog.js"></script>
     <script src="highlight-line-preview.js"></script>
     <script src="bezier-editor.js"></script>

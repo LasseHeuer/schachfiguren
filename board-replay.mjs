@@ -1,4 +1,5 @@
 import { read } from "chessground/fen";
+import "./capture-animation.js";
 import { animateBufferedBoardFlip, replayDistance, replaySchedule } from "./board-flip.mjs";
 
 // Chessground rounds its container down to a multiple of eight device pixels.
@@ -113,6 +114,11 @@ export function prepareBoardReplay(board, position, settings, drops = []) {
   const tracks = new Map([...board.querySelectorAll(":scope > piece")]
     .map(piece => [piece.cgKey, { piece, origin: point(piece.cgKey), segments: [] }]));
   const effects = [];
+  const captures = [];
+  const renderer = globalThis.LichessCaptureAnimation;
+  const fastCaptures = renderer.enabled(settings) && renderer.rapid(duration / moves.length);
+  const animateCaptures = !fastCaptures && renderer.enabled(settings) && globalThis.chrome?.runtime?.getURL && globalThis.LichessSettings;
+  if (animateCaptures) renderer.prepare(settings);
   function effect(target, frames) {
     effects.push(new KeyframeEffect(target, frames, { duration, fill: "both" }));
   }
@@ -172,10 +178,19 @@ export function prepareBoardReplay(board, position, settings, drops = []) {
     }
     const target = tracks.get(to);
     const enPassant = piece?.classList.contains("pawn") && !target && from[0] !== to[0];
+    const victim = target ?? (enPassant && tracks.get(to[0] + from[1]));
     const contact = Math.min(end, moves[i + 1]?.start ?? end, start + .65 * (end - start));
-    if (target) hidePiece(to, contact);
-    else if (enPassant) hidePiece(to[0] + from[1], contact);
+    if (victim) {
+      // A short fade fits into the existing opacity track with no extra clock.
+      const hidden = fastCaptures ? Math.min(contact, start + .48 * (end - start)) : contact;
+      if (fastCaptures) victim.fadeAt = start + .55 * (hidden - start);
+      hidePiece(target ? to : to[0] + from[1], hidden);
+    }
     const mover = movePiece(from, to, start, end);
+    if (animateCaptures && mover && victim) {
+      captures.push({ victim, mover: mover.segments.at(-1), radius: renderer.radius(renderer.codeOf(piece)[1], settings),
+        offsetY: enPassant ? point(to)[1] - point(from)[1] : 0 });
+    }
 
     if (piece?.classList.contains("king") && Math.abs(from.charCodeAt(0) - to.charCodeAt(0)) === 2) {
       const kingSide = to[0] > from[0];
@@ -188,12 +203,13 @@ export function prepareBoardReplay(board, position, settings, drops = []) {
       addPiece(to, placed, end);
     }
   }
-  for (const { piece, origin, segments, visibleAt, hiddenAt } of allTracks) {
+  for (const { piece, origin, segments, visibleAt, hiddenAt, fadeAt } of allTracks) {
     if (visibleAt !== undefined || hiddenAt !== undefined) {
       const frames = [{ opacity: visibleAt === undefined ? 1 : 0, easing: "step-end" }];
       if (visibleAt !== undefined && !(hiddenAt <= visibleAt)) {
         frames.push({ opacity: 1, offset: visibleAt / duration, easing: "step-end" });
       }
+      if (fadeAt !== undefined && fadeAt >= (visibleAt ?? 0)) frames.push({ opacity: 1, offset: fadeAt / duration });
       if (hiddenAt !== undefined) frames.push({ opacity: 0, offset: hiddenAt / duration });
       frames.push({ opacity: frames.at(-1).opacity, offset: 1 });
       effect(piece, frames);
@@ -224,6 +240,48 @@ export function prepareBoardReplay(board, position, settings, drops = []) {
     if (frames.at(-1).offset < 1) frames.push({ ...frames.at(-1), offset: 1 });
     effect(piece, frames);
   }
+  // Sample the same cubic as the buffered pieces. The rotating face would
+  // distort DOM rectangles, so these captures need no layout reads at all.
+  if (captures.length) effects.playCaptures = epoch => {
+    let index = 0, frame;
+    const running = new Set();
+    function finish(entry) {
+      entry.victim.piece.style.removeProperty("visibility");
+      renderer.release(entry.ctx);
+      entry.ctx = entry.item = null;
+      running.delete(entry);
+    }
+    function tick(now) {
+      if (!board.isConnected || !renderer.enabled(settings)) {
+        for (const entry of running) finish(entry);
+        return;
+      }
+      const time = now - epoch;
+      while (index < captures.length && captures[index].mover.start <= time) {
+        const entry = captures[index++];
+        if (time >= entry.mover.until) continue;
+        entry.item = renderer.sprite(renderer.codeOf(entry.victim.piece), settings);
+        if (!entry.item) continue;
+        entry.ctx = renderer.layer(board);
+        entry.victim.piece.style.setProperty("visibility", "hidden", "important");
+        running.add(entry);
+      }
+      for (const entry of running) {
+        const { victim, mover, ctx, item, radius, offsetY } = entry;
+        if (time >= mover.until) { finish(entry); continue; }
+        const previous = victim.segments.at(-1);
+        const [x, y] = previous ? location(previous, time) : victim.origin;
+        const [mx, my] = location(mover, time);
+        renderer.paintFrame(ctx, item, x, y, mx - x, my - y - offsetY, radius, settings.captureStyle);
+      }
+      if (index < captures.length || running.size) frame = requestAnimationFrame(tick);
+    }
+    frame = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(frame);
+      for (const entry of running) finish(entry);
+    };
+  };
   // Only the live board shows the final move once the buffer is removed.
   return effects;
 }

@@ -153,3 +153,6 @@ input[type="checkbox"][role="switch"]:checked::after { transform: translateX(15p
   .compact-grid { gap: 10px; }
   .page-footer { align-items: flex-start; flex-direction: column; }
 }
+
+.field.capture-setting { grid-template-columns: 1fr auto minmax(130px, 49%); align-items: center; gap: 12px; }
+.capture-setting .capture-sample, .capture-sample canvas { display: block; width: 96px; height: 48px; padding: 0; border: 0; border-radius: 7px; cursor: pointer; }

@@ -28,7 +28,7 @@ test("right-click move preview stays visual and restores the live board", {
   <script id="page-init-data" type="application/json">{"cfg":{"data":{"game":{"fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","variant":{"key":"standard"}}}}}</script>
   <script>window.chrome = { runtime: { getURL: path => location.origin + "/" + path } };</script>
   <script src="/colors.js"></script><script src="/settings.js"></script>
-  <script src="/ui-icons.js"></script><script src="/board-overlay.js"></script><script src="/move-preview-board.js"></script><script src="/move-preview-motion.js"></script><script src="/move-preview.js"></script>
+  <script src="/ui-icons.js"></script><script src="/board-overlay.js"></script><script src="/move-preview-board.js"></script><script src="/capture-animation.js"></script><script src="/move-preview-motion.js"></script><script src="/move-preview.js"></script>
   <script src="/highlight-line-preview.js"></script><script src="/threat-coding.js"></script><script src="/king-movement-fields.js"></script>
   <script src="/selected-piece-wedge.js"></script><script src="/last-move-line.js"></script>
   </head><body data-board><div class="main-board analyse__board"><div class="is2d"><div class="cg-wrap orientation-white">
@@ -122,7 +122,7 @@ test("right-click move preview stays visual and restores the live board", {
       response.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M 10 10 L 90 90"/></svg>');
       return;
     }
-    if (["board-flip.mjs", "extension.css", "colors.js", "settings.js", "ui-icons.js", "board-overlay.js", "move-preview-board.js", "move-preview-motion.js", "move-preview.js", "highlight-line-preview.js", "threat-coding.js", "king-movement-fields.js", "selected-piece-wedge.js", "last-move-line.js"].includes(file)) {
+    if (["board-flip.mjs", "extension.css", "colors.js", "settings.js", "ui-icons.js", "board-overlay.js", "move-preview-board.js", "capture-animation.js", "move-preview-motion.js", "move-preview.js", "highlight-line-preview.js", "threat-coding.js", "king-movement-fields.js", "selected-piece-wedge.js", "last-move-line.js"].includes(file)) {
       response.setHeader("Content-Type", file.endsWith(".css") ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8");
       response.end(readFileSync(join(root, file)));
       return;
@@ -1164,6 +1164,154 @@ test("right-click move preview stays visual and restores the live board", {
         await viewport(512);
         await settle();
       }
+    });
+
+    await t.test("capture styles animate actual snapshot pairs in both directions and clean up on retarget", async () => {
+      const viewport = width => send("Emulation.setDeviceMetricsOverride", { width, height: 512, deviceScaleFactor: 1, mobile: false });
+      const key = name => evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "${name}" }))`);
+      await viewport(1050);
+      try {
+        await evaluate(`document.documentElement.style.width = document.body.style.width = "1050px";
+          window.captureTest = { ...previewSettings, captureStyle:"ring", boardFlipReplayPlyMs:350, boardFlipRewindPlyMs:350,
+            previewSnapshotSpeed:1, boardFlipReplaySlowdownPercent:0, previewRewindOverlapPercent:55 };
+          LichessMovePreview.update(captureTest);
+          window.captureCount = () => document.querySelectorAll('canvas[data-lfs-board-overlay="capture"]').length;
+          window.playSlot = id => document.querySelector('#lfs-preview-snapshots [data-slot="'+id+'"]')
+            .dispatchEvent(new PointerEvent("pointermove",{pointerType:"mouse"}));
+          window.waitCapture = () => new Promise(resolve => {
+            const start = performance.now();
+            function check() {
+              if (captureCount() || performance.now() - start > 1000)
+                return resolve([captureCount(),document.querySelectorAll('[data-lfs-capture-hidden]').length]);
+              requestAnimationFrame(check);
+            }
+            check();
+          });`);
+        await drag("e2", "e4");
+        await drag("d7", "d5");
+        await key("1");
+        await drag("e4", "d5");
+        await drag("d8", "d5");
+        await key("2");
+        await key("ArrowLeft");
+        assert.deepEqual(await evaluate("waitCapture()"), [1, 1]);
+        await key("ArrowRight");
+        assert.deepEqual(await evaluate("waitCapture()"), [1, 0]);
+        assert.deepEqual(await evaluate("playSlot(1); waitCapture()"), [1, 1]);
+        await waitForSnapshot();
+        assert.equal(await evaluate("captureCount()"), 0);
+        assert.deepEqual(await evaluate("playSlot(2); waitCapture()"), [1, 0]);
+        await waitForSnapshot();
+        assert.deepEqual(await evaluate("playSlot(1); waitCapture()"), [1, 1]);
+        assert.equal(await evaluate("LichessMovePreview.update({...captureTest, captureStyle:'off'}); captureCount()"), 0);
+        assert.equal(await evaluate("document.querySelectorAll('[data-lfs-capture-hidden]').length"), 0);
+        await evaluate("LichessMovePreview.restore()");
+        await settle();
+        assert.equal(await evaluate("captureCount()"), 0);
+      } finally {
+        await evaluate(`LichessMovePreview.restore(); LichessMovePreview.update(previewSettings);
+          delete window.captureTest; delete window.captureCount; delete window.playSlot; delete window.waitCapture;
+          document.documentElement.style.width = document.body.style.width = ''`);
+        await viewport(512);
+        await settle();
+      }
+    });
+
+    await t.test("rapid replay uses piece transitions only and restores the final overlays after cancellation", async () => {
+      const viewport = width => send("Emulation.setDeviceMetricsOverride", { width, height: 512, deviceScaleFactor: 1, mobile: false });
+      await viewport(1050);
+      try {
+        await evaluate(`document.documentElement.style.width = document.body.style.width = "1050px";
+          LichessMovePreview.update({ ...previewSettings, boardFlipReplayPlyMs:155, boardFlipRewindPlyMs:155,
+            previewSnapshotSpeed:1, boardFlipReplaySlowdownPercent:0, previewRewindOverlapPercent:55 });
+          window.fastSlot = n => document.querySelector('#lfs-preview-snapshots [data-slot="'+n+'"]')
+            .dispatchEvent(new PointerEvent("pointermove",{pointerType:"mouse"}));
+          window.slotKey = n => document.dispatchEvent(new KeyboardEvent("keydown",{key:n}));`);
+        await drag("e2", "e4");
+        await drag("d7", "d5");
+        await evaluate("slotKey('1')");
+        await drag("e4", "d5");
+        await drag("d8", "d5");
+        await evaluate("slotKey('2')");
+        const check = () => evaluate(`(() => {
+          const b = document.querySelector('#lfs-move-preview');
+          return [b.querySelectorAll('piece').length,b.querySelectorAll('[data-move-step]').length,
+            !!b.dataset.lfsRapidReplay,!!b.querySelector('canvas, [data-lfs-capture-hidden], piece[style*="opacity: 0"]')];
+        })()`);
+        for (const id of [1,2]) {
+          const details = await evaluate(`new Promise(resolve => {
+            const b = document.querySelector('#lfs-move-preview');
+            const original = b.querySelector('.lfs-move-preview-paths');
+            const started = performance.now();
+            fastSlot(${id});
+            function inspect() {
+              if (b.dataset.lfsRapidReplay || performance.now() - started > 900) {
+                resolve([b.dataset.lfsRapidReplay,!!b.querySelector("canvas"), original.isConnected,
+                  getComputedStyle(original).display,
+                  b.getAnimations({subtree:true}).some(a=>a.effect.getKeyframes().some(k=>'opacity' in k))]);
+              } else requestAnimationFrame(inspect);
+            }
+            inspect();
+          })`);
+          assert.deepEqual(details, ["pieces",false,true,"none",true]);
+          await waitForSnapshot();
+          assert.deepEqual(await check(), id === 1 ? [32,2,false,false] : [30,4,false,false]);
+        }
+        await evaluate("fastSlot(1)");
+        await settle();
+        await evaluate("document.querySelector('#lfs-preview-snapshots').dispatchEvent(new PointerEvent('pointerleave'))");
+        await settle();
+        assert.deepEqual(await check(), [30,4,false,false]);
+      } finally {
+        await evaluate(`LichessMovePreview.restore(); LichessMovePreview.update(previewSettings);
+          delete window.fastSlot; delete window.slotKey;
+          document.documentElement.style.width = document.body.style.width = ''`);
+        await viewport(512);
+        await settle();
+      }
+    });
+
+    await t.test("all capture styles share a bounded pool and release hidden victims on interruption", async () => {
+      const result = await evaluate(`(async () => {
+        const api = LichessCaptureAnimation;
+        const styles = Object.keys(LichessSettings.captureStyles).filter(style => style !== "off");
+        await Promise.all(["bn", "wr"].map(key => api.imageFor(key, previewSettings).decode()));
+        const board = document.createElement('cg-board');
+        const mover = document.createElement("piece"), victim = document.createElement("piece");
+        mover.className = "white rook";
+        victim.className = "black knight";
+        board.append(mover, victim);
+        const layers = new Set();
+        for (let i=0; i<300; i++) {
+          const values = { ...previewSettings, captureStyle: styles[i % styles.length] };
+          api.start(board, mover, victim, values, 350, true, 3, 3, 0, 0, [3.51, 3]);
+          const canvas = board.querySelector('canvas');
+          if (!canvas || !victim.hasAttribute("data-lfs-capture-hidden")) throw Error("missing capture " + values.captureStyle);
+          layers.add(canvas);
+          api.clear(board);
+          if (board.querySelector("canvas") || victim.hasAttribute("data-lfs-capture-hidden")) throw Error("capture leaked");
+        }
+        // Short captures use native opacity only. A reversal can replace
+        // the victim, and must immediately retire the old forward mask.
+        document.body.append(board);
+        api.start(board, mover, victim, previewSettings, 165, false, 3, 3);
+        if (!board.querySelector("i[data-lfs-board-overlay=capture]")) throw Error("missing handoff");
+        const restored = victim.cloneNode();
+        board.append(restored);
+        api.start(board, mover, restored, previewSettings, 98, true, 3, 3);
+        if (board.querySelector("canvas, i") || !restored.getAnimations().length) throw Error("stale mask");
+        api.clear(board);
+        if (restored.getAnimations().length) throw Error("short animation leaked");
+        board.remove();
+        for (const patch of [{enabled:false}, {disableAnimations:true}, {captureStyle:"off"}]) {
+          api.start(board, mover, victim, { ...previewSettings, ...patch }, 100, true, 3, 3);
+          if (board.querySelector("canvas")) throw Error("disabled capture");
+        }
+        api.start(board, mover, victim, previewSettings, 1000, true, 3, 3);
+        await new Promise(requestAnimationFrame);
+        return [layers.size, !!board.querySelector("canvas"), victim.hasAttribute("data-lfs-capture-hidden")];
+      })()`);
+      assert.deepEqual(result, [1, false, false]);
     });
 
     await t.test("numbering counts all plies, keeps repeated stops separate and survives hiding the lines", async () => {

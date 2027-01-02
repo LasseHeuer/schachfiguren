@@ -369,3 +369,8 @@ input[type="range"]::-moz-range-thumb { width: 10px; height: 10px; border: 0; bo
 #timing-length { font-size: 10px; font-variant-numeric: tabular-nums; }
 .timing-track { height: 4px; background: #414a3e; border-radius: 4px; overflow: hidden; }
 .timing-track div { height: 100%; background: #c4dbb8; transform-origin: left; }
+
+.capture-setting { margin: 4px 0 8px; }
+.capture-setting select { width: 150px; min-width: 0; }
+.capture-setting .capture-sample { margin-left: auto; }
+.capture-setting .capture-sample, .capture-sample canvas { display: block; padding: 0; border: 0; width: 76px; height: 38px; border-radius: 6px; cursor: pointer; }

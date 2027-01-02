@@ -4198,6 +4198,7 @@
   }
 
   function renderBoard(board, entry) {
+    if (board.dataset?.lfsRapidReplay) return;
     if (entry.radiusFrame) cancelAnimationFrame(entry.radiusFrame);
     entry.radiusFrame = 0;
     boardFrames.set(board, { squares: new Map(), rect: board.getBoundingClientRect() });
@@ -4830,6 +4831,7 @@
       && ![...mutation.addedNodes, ...mutation.removedNodes].some(node => node.nodeType === Node.ELEMENT_NODE && node.matches("piece, square"))
       && !mutation.target.matches?.("piece, square");
     const boardObserver = new MutationObserver(mutations => {
+      if (board.dataset?.lfsRapidReplay) return;
       // Chessground updates moving-piece transforms every frame; recalculating overlays on those writes is expensive and unnecessary.
       const relevantChange = mutations.some(mutation => !isOverlayOnlyChange(mutation)
         && !(mutation.attributeName === "style" && (mutation.target.matches?.("piece.anim, piece[data-lfs-defense-highlight]")

@@ -26,6 +26,7 @@
       updateOutput(control);
     }
     updateBoardFieldControls();
+    globalThis.LichessCapturePreview?.show(settings);
     updateThreatDisplayControls();
     updateCenterOutlineControls();
     updateEngineArrowOutlineControls(settings.engineArrowOutlineEnabled);
@@ -89,6 +90,7 @@
         : control.type === "color" ? globalThis.LichessColors.toOklch(control.value)
         : control.value;
     currentSettings[control.dataset.setting] = value;
+    globalThis.LichessCapturePreview?.show(currentSettings, control.dataset.setting);
     for (const other of controls) {
       if (other === control || other.dataset.setting !== control.dataset.setting) continue;
       other.value = control.value;

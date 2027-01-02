@@ -31,6 +31,16 @@ test("an empty install, reset and export use the same complete settings", async 
   }
 });
 
+test("capture styles round-trip, including off, while invalid values fall back to reveal", async () => {
+  assert.equal(defaults.captureStyle, "reveal");
+  for (const captureStyle of Object.keys(LichessSettings.captureStyles)) {
+    assert.equal((await exportProfile({ captureStyle })).settings.captureStyle, captureStyle);
+  }
+  for (const captureStyle of [null, "constructor", {}, "unknown"]) {
+    assert.equal(normalize({ captureStyle }).captureStyle, "reveal");
+  }
+});
+
 test("popup and options controls, including every slider endpoint and curve, survive export", async () => {
   const limits = [{}, {}];
   for (const file of ["popup.html", "options.html"]) {

@@ -494,6 +494,7 @@ export function animateBufferedBoardFlip(first, second, settings, finish, replay
     stopSound = sound;
     stop.startTime = start = stopSound?.startTime == null ? epoch : stopSound.startTime - delay;
     for (const [motion, offset] of tracks) motion.startTime = start + offset;
+    if (replay.playCaptures) cleanup.push(replay.playCaptures(start + cut));
     if (replayDuration) stopReplaySound = globalThis.LichessSoundCatalog?.playReplay?.(replayDuration, start + cut);
   }
   // A busy game page can spend a whole frame in layout after creating the
