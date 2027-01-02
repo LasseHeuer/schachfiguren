@@ -76,7 +76,7 @@ setup.onsubmit = async event => {
   const side = data.get("side");
   const giver = side === "player" ? player : opposite(player);
   for (const [role, count] of Object.entries(odds)) position.pockets[giver][role] -= count;
-  game = { player, elo: Number(data.get("elo")), line: [{ position }], view: 0 };
+  game = { player, elo: Number(data.get("elo")), line: [{ position }], view: 0, previewGame: "bot:" + crypto.randomUUID() };
   send("game-started");
   advance();
 };
@@ -163,6 +163,7 @@ function render() {
     }
   }
   send("board-state", {
+    previewGame: game.previewGame, previewNode: view,
     fen: positionToFen(position).replace(/\[.*\]/, ""), variant: "deploymentchess",
     orientation: player, turn: position.turn, check: position.isCheck(), reserve,
     lastMove: move ? [move.from, move.to].filter(Number.isInteger).map(squareName) : null,
@@ -236,7 +237,11 @@ window.addEventListener("message", event => {
       const target = parseSquare(square);
       if (position.dropTargets(game.role).has(target)) play({ role: game.role, to: target });
     } else if (type === "lfs-maia-board-move" && !game.role) {
-      const matches = getLegalMoves(position).filter(m => squareName(m.from) === from && squareName(m.to) === to);
+      const { preview, promotion } = event.data;
+      if (preview && (preview.game !== game.previewGame || preview.node !== game.view ||
+          preview.fen !== positionToFen(position).replace(/\[.*\]/, ""))) return;
+      const matches = getLegalMoves(position).filter(m => squareName(m.from) === from && squareName(m.to) === to &&
+        (!promotion || m.promotion === promotion));
       if (matches.length === 1) return play(matches[0]);
       if (matches.length) game.promotions = matches;
       render();

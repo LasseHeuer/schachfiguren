@@ -70,7 +70,7 @@
   function alignSessionLayers(session) {
     const rect = session.board.getBoundingClientRect();
     session.bounds = measureLayers(session.board, session.wrapper, rect);
-    for (const layer of [session.overlay, session.mixOverlay, pending?.layer, pendingPromotion?.layer]) {
+    for (const layer of [session.overlay, session.mixOverlay, session.playButton, pending?.layer, pendingPromotion?.layer]) {
       alignPreviewLayer(layer, session.bounds);
     }
     if (session.snapshotPanel) alignSnapshotPanel(session, rect);
@@ -1152,6 +1152,7 @@
       session.wrapper.insertBefore(overlay, session.mixOverlay?.parentElement === session.wrapper ? session.mixOverlay : null);
     }
     ensurePreviewMix(session);
+    syncPlayButton(session);
     if (!session.provisional && !pending && !pendingPromotion) syncSnapshotPanel(session);
     document.dispatchEvent(new CustomEvent("lfs-hover-preview-change", { detail: overlay }));
   }
@@ -1248,6 +1249,7 @@
     session.diagramObserver?.disconnect();
     if (session.diagramFrame) cancelAnimationFrame(session.diagramFrame);
     session.snapshotPanel?.remove();
+    session.playButton?.remove();
     if (session.snapshotPanel) document.dispatchEvent(new CustomEvent("lfs-preview-panel", { detail: false }));
     session.board.removeAttribute("data-lfs-move-preview-active");
     session.board.removeAttribute("data-lfs-move-preview-turn");
@@ -1527,11 +1529,16 @@
     if (snapshotGames.delete(game) || !loaded) void archiveRequest("end", { game });
   }
 
-  function setLocalPosition(game, node) {
-    if (!game ? !localPosition : localPosition?.game === game && localPosition?.node === node) return;
+  function setLocalPosition(game, node, play) {
+    if (!game && !localPosition) return;
+    if (game && localPosition?.game === game && localPosition.node === node) {
+      localPosition.play = play;
+      if (active) syncPlayButton(active);
+      return;
+    }
     if (active || pending || pendingPromotion) restore();
     const previous = localPosition?.game;
-    localPosition = game ? { game, node } : null;
+    localPosition = game ? { game, node, play } : null;
     if (previous?.startsWith("bot:") && previous !== game) endGame(previous);
     if (locked && snapshotGames.has(game)) requestAnimationFrame(() => reopenSnapshots());
   }
@@ -1778,22 +1785,31 @@
   }
 
   function snapshotForStep(session, direction) {
-    const { states, index, snapshotByState, snapshotOrder } = session;
-    const current = session.hoverSnapshot ?? (index === 0 ? session.snapshotBase : snapshotByState.get(states[index]));
-    if (current) return snapshotOrder[snapshotOrder.indexOf(current) + direction];
+    const { snapshotByState, snapshotBase, hoverSnapshot } = session;
+    const index = hoverSnapshot?.index ?? session.index;
+    const otherBranch = hoverSnapshot && session.states[index] !== hoverSnapshot.states[index];
+    const states = otherBranch ? hoverSnapshot.states : session.states;
+    const current = hoverSnapshot ?? (index === 0 ? snapshotBase : snapshotByState.get(states[index]));
+    if (direction < 0) {
+      if (!current) return snapshotAncestor(session, index);
+      // Keep the hovered continuation for the trip back down through a fork.
+      if (otherBranch && current.parent) {
+        Object.assign(session, copyPreviewLine(hoverSnapshot));
+      }
+      return current.parent;
+    }
 
-    // Between snapshots the highlighted tile is the origin, not the cursor.
-    // Follow this variation's actual plies, even when a sibling is closer in the grid.
-    if (direction < 0) return snapshotAncestor(session, index);
+    // Follow the retained moves across shared ancestors. A fresh selection
+    // without forward moves can only descend into its own subtree.
     for (let i = index + 1; i < states.length; i++) {
       const saved = snapshotByState.get(states[i]);
       if (saved) return saved;
     }
+    if (index === states.length - 1) return current?.children[0];
   }
 
   function layoutSnapshotTree(session) {
     const root = session.snapshotBase;
-    // Keyboard order follows the grid, even after a fork or a reused slot ID.
     const order = session.snapshotOrder = [root];
     let columns = 0;
     // The first continuation shares its parent's row. Each sibling starts
@@ -1828,7 +1844,7 @@
   // Coordinates are in tile pitches, independent of the current window size.
   function packSnapshotTree(order, origin) {
     // Pin each fork on the selected line to x=0. Only reorder the layout
-    // copies, never the saved tree or the keyboard traversal.
+    // copies, never the saved tree.
     const branch = new Map();
     for (let child = origin; child.parent; child = child.parent) branch.set(child.parent, child);
     const nodes = new Map();
@@ -2302,16 +2318,18 @@
     const side = left >= width + gap ? "left" : right >= width + gap ? "right"
       : Math.max(left, right) > Math.max(rect.top, bottom) ? (left >= right ? "left" : "right")
       : rect.top > bottom ? "above" : "below";
+    // Leave room for the play button without shifting the tiles on every undo.
+    const distance = side === "below" && session.playButton ? 56 : gap;
     const horizontal = side === "above" || side === "below";
     const room = (side === "left" ? left : right) - gap;
-    const height = (side === "above" ? rect.top : bottom) - gap;
+    const height = (side === "above" ? rect.top : bottom) - distance;
     if (panel.dataset.side !== side) panel.dataset.side = side;
     // The start and add controls take 28 + 32 px plus two 6 px gaps.
     session.snapshotRoom = {
       width: Math.max(28, Math.floor(horizontal ? rect.width - 72 : room)),
       height: Math.max(28, Math.floor(horizontal ? height : rect.height - 72))
     };
-    panel.style.setProperty("--lfs-snapshot-gap", gap + "px");
+    panel.style.setProperty("--lfs-snapshot-gap", distance + "px");
     panel.style.setProperty("--lfs-snapshot-room", session.snapshotRoom.width + "px");
     panel.style.setProperty("--lfs-snapshot-height", session.snapshotRoom.height + "px");
     fitSnapshots(session);
@@ -2511,10 +2529,77 @@
     return settings?.enabled !== false && settings?.userArrowMode === "rightClickPreview";
   }
 
+  function firstMove(session) {
+    if (analysisMode || !session.index || session.provisional || session.hoverSnapshot ||
+        session.replay || pending || pendingPromotion) return null;
+    const { from, to, color } = session.moves[0];
+    if (color !== session.baseState.turn) return null;
+    const pawn = session.baseState.board[from.row][from.col][1] === "P";
+    const role = session.states[1].board[to.row][to.col][1];
+    return boardLogic.squareKey(from) + boardLogic.squareKey(to) + (pawn && role !== "P" ? role.toLowerCase() : "");
+  }
+
+  function requestMove(session, uci, commit = false) {
+    const { board, baseState } = session;
+    if (!board.isConnected || board.closest("[inert], [data-lfs-self-play-flipping], [data-lfs-maia-task]")) return false;
+    if (localPosition) return localPosition.play?.(uci, commit);
+    const detail = JSON.stringify({ uci, commit, placement: boardLogic.getPlacement(baseState),
+      turn: baseState.turn, identity: baseState.identity });
+    return !board.dispatchEvent(new CustomEvent("lfs-preview-move", { detail, bubbles: true, cancelable: true }));
+  }
+
+  function syncPlayButton(session) {
+    const uci = firstMove(session);
+    if (!uci || !requestMove(session, uci)) {
+      if (session.playButton) session.playButton.hidden = true;
+      return;
+    }
+    let button = session.playButton;
+    if (!button) {
+      button = session.playButton = document.createElement("button");
+      button.id = "lfs-preview-play";
+      button.type = "button";
+      button.append(LichessIcons.create("confirmMove", 24));
+      button.addEventListener("click", () => {
+        const move = firstMove(session);
+        if (active !== session || !move || button.hidden || button.dataset.uci !== move || !requestMove(session, move)) return;
+        button.hidden = true;
+        if (locked) toggleLock(session.board, move);
+        else rewind(session, move);
+      });
+      alignPreviewLayer(button, session.bounds);
+      session.wrapper.append(button);
+      if (session.snapshotPanel?.dataset.side === "below") session.snapshotMaxWidth = null;
+    }
+    if (button.dataset.uci !== uci) {
+      button.dataset.uci = uci;
+      const promotion = ({ q: "=D", r: "=T", b: "=L", n: "=S" })[uci[4]] ?? "";
+      button.ariaLabel = button.title = uci.slice(0, 2) + "–" + uci.slice(2, 4) + promotion + " spielen";
+    }
+    button.hidden = false;
+  }
+
+  async function finishConfirmedMove(session, replay, move) {
+    // Even an instantaneous rewind can be followed by a Zen slide in
+    // this same task. Keep the position observers alive until both land.
+    await Promise.resolve();
+    await globalThis.LichessZenLayout?.waitForSlide?.(session.board);
+    if (settings.previewMovePauseMs > 0) {
+      await new Promise(resolve => setTimeout(resolve, settings.previewMovePauseMs));
+    }
+    if (active !== session || session.replay !== replay) return;
+    const current = readBaseState(session.board);
+    const valid = isPreviewEnabled() && !document.hidden && current && getCurrentMainBoard() === session.board &&
+      session.game === gameKey() && session.position === positionKey(current);
+    stopReplay(session, true);
+    restore();
+    if (valid) requestMove(session, move, true);
+  }
+
   let modeButton, lockButton;
   const lockKey = "lfs-preview-lock";
   let locked = sessionStorage.getItem(lockKey) === "1";
-  function toggleLock(board) {
+  function toggleLock(board, move) {
     locked = !locked;
     globalThis.LichessSoundCatalog?.emit(locked ? "previewon" : "previewoff");
     sessionStorage.setItem(lockKey, locked ? "1" : "0");
@@ -2536,7 +2621,7 @@
       showTint(idleMix.mixOverlay, locked);
       lockButton.ariaPressed = String(locked);
     } else syncModeButton(board);
-    if (!locked && active) rewind(active);
+    if (!locked && active) rewind(active, move);
     else syncZenPreview(board);
   }
 
@@ -2601,13 +2686,14 @@
     }
   }
 
-  function rewind(session) {
+  function rewind(session, move) {
     // Return the board while the moves rewind. restore() may run immediately
     // or at the end of the replay and must not restart this slide.
     session.placed = false;
+    if (session.playButton) session.playButton.hidden = true;
     if (analysisMode || !session.index || session.replay?.closing || pending) restore();
     else {
-      playPreview(session, null);
+      playPreview(session, null, move);
       if (session.replay?.closing) syncTintVisibility(session);
     }
     syncZenPreview(session.board);
@@ -2615,7 +2701,7 @@
 
   // The target follows the pointer, while the cursor follows the plies.
   // A new hover starts at that cursor without changing the editable line.
-  async function playPreview(session, snapshot) {
+  async function playPreview(session, snapshot, move) {
     const from = visibleLine(session);
     if (session.stepMotion) {
       session.stepMotion.cancel();
@@ -2634,6 +2720,7 @@
     stopReplay(session, false, true);
     session.hoverSnapshot = returning ? null : snapshot;
     function finish() {
+      if (!snapshot && move) return finishConfirmedMove(session, replay, move);
       stopReplay(session, true);
       if (!snapshot) return restore();
       markSnapshot(session, session.hoverSnapshot);
@@ -2712,7 +2799,8 @@
   }
 
   document.addEventListener("pointerdown", event => {
-    if (lockButton?.contains(event.target) || active?.snapshotPanel?.contains(event.target)) return;
+    if (lockButton?.contains(event.target) || active?.snapshotPanel?.contains(event.target) ||
+        active?.playButton?.contains(event.target)) return;
     clearSnapshotHover(active);
     if (pendingPromotion) {
       const choice = event.target?.closest?.("#lfs-move-promotion-choice [data-promotion]");

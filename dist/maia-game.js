@@ -423,6 +423,88 @@
     return () => cancel();
   }
 
+  // clock-intro.mjs
+  function halfPath(x, y, radius, rounded, side) {
+    const control = rounded ? radius * 0.55228475 : 0;
+    const edge = y * side, bend = (y - radius) * side;
+    const end = x - radius;
+    return `M${-x} 0 L${-x} ${bend} C${-x} ${bend + side * control} ${-end - control} ${edge} ${-end} ${edge} L${end} ${edge} C${end + control} ${edge} ${x} ${bend + side * control} ${x} ${bend} L${x} 0`;
+  }
+  function createClockIntro(face, settings, orientation, preview = false) {
+    const duration = settings.boardFlipClockDurationMs;
+    if (!duration || settings.disableAnimations || document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const strength2 = settings.boardFlipClockEasePercent / 100;
+    const x = 0.25 + 0.25 * strength2, y = 0.25 * (1 - strength2);
+    const easing = `cubic-bezier(${x},${y},${1 - x},${1 - y})`;
+    function node(parent, tag, attributes) {
+      const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
+      parent.append(element);
+      return element;
+    }
+    const svg = node(face, "svg", { class: "lfs-clock-intro", viewBox: "-500 -500 1000 1000", "aria-hidden": "true" });
+    svg.style.cssText = "position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:2147483647";
+    const color = (side) => preview ? settings[side + "PieceColor"] : `var(--lfs-${side}-piece-color, ${settings[side + "PieceColor"]})`;
+    const opponent = orientation === "white" ? "black" : "white";
+    const radius = preview ? 106 : 64;
+    const scale = radius / 8;
+    const details = node(svg, "g", {
+      transform: `scale(${scale})`,
+      fill: color(orientation),
+      stroke: color(orientation),
+      "stroke-width": ".65",
+      "stroke-linejoin": "round"
+    });
+    node(details, "circle", { r: 8, fill: "var(--c-bg-box, #262626)", stroke: "none" });
+    node(details, "path", {
+      d: "M-3 -12H3L2 -10H.9V-8H-.9V-10H-2Z M5 -8L6.5 -9.5L9 -7L7.5 -5.5Z",
+      fill: color(opponent),
+      stroke: color(opponent)
+    });
+    node(details, "path", { d: "M-5.8 -.55H-4.3V.55H-5.8Z M-.55 4.3H.55V5.8H-.55Z M4.3 -.55H5.8V.55H4.3Z" });
+    const hand = node(details, "path", { d: "M0 -6.2L1.1 .2L0 1.6L-1.1 .2Z" });
+    hand.animate({ transform: ["rotate(-50deg)", "rotate(310deg)"] }, { duration: 1050, iterations: Infinity });
+    const halves = [-1, 1].map((side) => node(svg, "path", {
+      d: halfPath(radius, radius, radius, true, side),
+      pathLength: 100,
+      fill: "none",
+      stroke: color(side < 0 ? opponent : orientation),
+      "stroke-width": scale * 2
+    }));
+    let end;
+    function remove() {
+      if (end) end.onfinish = end.oncancel = null;
+      for (const animation of svg.getAnimations({ subtree: true })) animation.cancel();
+      svg.remove();
+    }
+    return {
+      remove,
+      expand(live, target, finish) {
+        if (live !== face) live.append(svg);
+        const {
+          halfWidth = 495,
+          halfHeight = 495,
+          corner = settings.boardRoundPercent * 0.625,
+          rounded = true,
+          thickness = 10,
+          progress = [100, 100]
+        } = target ?? {};
+        details.animate({ opacity: [1, 0] }, { duration: duration * 0.4, easing: "ease-out", fill: "forwards" });
+        halves.forEach((path, i) => {
+          const to = halfPath(halfWidth, halfHeight, corner, rounded, i ? 1 : -1);
+          end = path.animate([
+            { d: `path("${path.getAttribute("d")}")`, strokeWidth: scale * 2, strokeDasharray: "100 100" },
+            { d: `path("${to}")`, strokeWidth: thickness, strokeDasharray: progress[i] + " 100" }
+          ], { duration, easing, fill: "both" });
+        });
+        end.onfinish = end.oncancel = () => {
+          remove();
+          finish();
+        };
+      }
+    };
+  }
+
   // snapshot-shortcut.js
   globalThis.LichessSnapshotShortcut = (currentSession, save) => {
     let pressed;
@@ -3418,11 +3500,15 @@
         handleBoardSquare(square.charCodeAt(0) - 97 + 8 * (Number(square[1]) - 1));
       }
     } else if (event.data?.type === "lfs-maia-board-move") {
-      const { from, to } = event.data;
+      const { from, to, preview, promotion } = event.data;
       if (![from, to].every((key) => typeof key === "string" && /^[a-h][1-8]$/.test(key))) return;
       const index = (key) => key.charCodeAt(0) - 97 + 8 * (Number(key[1]) - 1);
+      if (preview) {
+        const position = game.analysis ?? game.history[game.view]?.position ?? game.position;
+        if (preview.game !== (selfPlay ? "self:" + game.tree.id : game.previewGame) || preview.node !== (selfPlay ? selfPlaySnapshot().nodeId : game.view ?? game.moves.length) || preview.fen !== positionToFen(position).replace(/\[.*\]/, "") || game.pendingChoice || game.dropRole) return;
+      }
       if (game.analysis && !selfPlay) {
-        const moves2 = getLegalMoves(game.analysis).filter((move) => move.from === index(from) && boardMoveDestination(game.analysis, move, game.variant) === index(to));
+        const moves2 = getLegalMoves(game.analysis).filter((move) => move.from === index(from) && boardMoveDestination(game.analysis, move, game.variant) === index(to) && (!promotion || move.promotion === promotion));
         if (moves2.length === 1) game.analysis.play(moves2[0]);
         else if (moves2.length) requestMoveChoice(moves2);
         renderBoard();
@@ -3431,7 +3517,7 @@
       if (selfPlay && game.pendingChoice) return;
       game.dropRole = null;
       game.selectedFrom = index(from);
-      handleBoardSquare(index(to));
+      handleBoardSquare(index(to), promotion);
       if (!savingSelfPlay) renderBoard();
     }
   });
@@ -3763,6 +3849,7 @@
           image.alt = "";
           image.draggable = false;
           image.dataset.color = piece.color;
+          if (piece.color !== orientation) image.style.rotate = "180deg";
           button.append(image);
         }
         const endgameGlyph = piece?.role === "king" ? endgameGlyphForColor(endgame, piece.color) : void 0;
@@ -3798,11 +3885,29 @@
     }
     if ((flip || entering) && canFlipBoard(ui.board, pieceSettings)) {
       ui.board.inert = true;
-      stopLocalFlip = animateBoardFlip(ui.board, pieceSettings, showPosition, () => {
+      let intro;
+      const finish = () => {
         ui.board.inert = false;
         stopLocalFlip = null;
         syncGameClock();
+      };
+      const stop = animateBoardFlip(ui.board, pieceSettings, () => {
+        showPosition();
+        if (gameClock) intro = createClockIntro(ui.board, pieceSettings, orientation, true);
+        return ui.board;
+      }, () => {
+        if (!intro) return finish();
+        stopLocalFlip = () => {
+          intro.remove();
+          finish();
+        };
+        intro.expand(ui.board, null, finish);
       }, { from: ui.board.dataset.turnColor ?? lineColor, to: lineColor }, finishedTransition, entering);
+      stopLocalFlip = () => {
+        intro?.remove();
+        intro = null;
+        stop();
+      };
     } else {
       showPosition();
       if (selfPlay) requestAnimationFrame(syncGameClock);
@@ -4151,8 +4256,14 @@
     clearInterval(selfPlayTaskTimer);
     finishingSelfPlayTask = false;
     document.querySelector(".maia-board-layout").hidden = true;
-    document.querySelector("#self-play-task-card").hidden = false;
+    const card = document.querySelector("#self-play-task-card");
+    card.hidden = false;
+    card.style.setProperty("--task-knight", `url("${pieceAssetUrl("white", "knight")}")`);
+    card.style.setProperty("--task-white", pieceSettings.whitePieceColor);
+    card.style.setProperty("--task-black", pieceSettings.blackPieceColor);
+    card.style.setProperty("--task-round", String(pieceSettings.boardRoundPercent / 100));
     document.querySelector("#self-play-task-text").textContent = task.text;
+    document.querySelector("#self-play-task-text").scrollTop = 0;
     ui.gameVariant.textContent = "Aufgabe";
     ui.gameStart.textContent = `Aufgabe ${task.id}`;
     ui.gameStatus.textContent = "Die Zeit l\xE4uft";
@@ -4848,7 +4959,7 @@
     ui.resign.hidden = false;
     updateGameLabels();
   }
-  function handleBoardSquare(square) {
+  function handleBoardSquare(square, promotion) {
     if (!game) return;
     const position = selfPlay ? selfPlaySnapshot().position : game.history[game.view]?.position ?? game.position;
     if (selfPlay ? savingSelfPlay || game.pendingChoice || !canRemoveSelfPlayPosition() : game.pendingChoice || !canPlayBotPosition(position)) return;
@@ -4859,9 +4970,9 @@
     game.dropRole = null;
     const allMoves = getLegalMoves(position);
     if (game.selectedFrom !== null) {
-      const matches = allMoves.filter((move) => move.from === game.selectedFrom && boardMoveDestination(position, move, game.variant) === square);
+      const matches = allMoves.filter((move) => move.from === game.selectedFrom && boardMoveDestination(position, move, game.variant) === square && (!promotion || move.promotion === promotion));
       if (matches.length === 1) {
-        if (matches[0].promotion) requestMoveChoice(matches);
+        if (matches[0].promotion && !promotion) requestMoveChoice(matches);
         else {
           if (!selfPlay) resumeBotGame();
           playMove(matches[0]);

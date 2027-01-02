@@ -245,6 +245,12 @@
 
   globalThis.LichessMoveAnimation = {
     update,
+    isMoving(board) {
+      for (const state of activeAnimations.values()) {
+        if (state.board === board && state.animation.playState === "running") return true;
+      }
+      return false;
+    },
     clearBoard(board) {
       confirmedPreviews.delete(board);
       globalThis.LichessCaptureAnimation?.clear(board);

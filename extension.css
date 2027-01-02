@@ -3809,7 +3809,10 @@ html[data-lfs-zen-mode] #lfs-board-icon-menu .act-confirm > .fbt.no,
 .lfs-maia-game-page.round[data-lfs-self-play][data-lfs-maia-task] > iframe {
   grid-area: 1 / 2;
   min-height: min(70dvh, 42rem);
-  z-index: 1;
+  /* Like the board, keep the prompt above the page tint. */
+  z-index: 2147483645;
+  background: transparent;
+  color-scheme: normal;
 }
 .lfs-maia-board-stack[hidden] { display: none; }
 html:not([data-lfs-disabled]) .lfs-self-play-turn-outline {
@@ -3954,7 +3957,7 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode] :is(.lfs-maia-task-dialog, .lfs
 }
 
 .lfs-maia-game-page[data-lfs-maia-task] .lfs-maia-task-active,
-body:has(.lfs-maia-game-page[data-lfs-maia-task]) :is(.lfs-self-play-zen-actions, #lfs-zen-toggle, #lfs-analysis-toolbar) {
+body:has(.lfs-maia-game-page[data-lfs-maia-task]) :is(#lfs-board-icon-menu, .lfs-self-play-zen-actions, #lfs-zen-toggle, #lfs-analysis-toolbar) {
   display: none !important;
 }
 
@@ -4100,6 +4103,7 @@ html:not([data-lfs-disabled]) body .lfs-maia-board-stack .material.lfs-deploymen
   mask: center / contain no-repeat;
   transition: transform 120ms ease;
 }
+.lfs-deployment-reserve.material-top button span { rotate: 180deg; }
 .lfs-deployment-reserve button[aria-pressed="true"] span { transform: scale(1.2); }
 .lfs-deployment-reserve button:enabled:not([aria-pressed="true"]):hover span { transform: scale(1.12); }
 .lfs-deployment-reserve button.empty { opacity: .16; }
@@ -4199,6 +4203,56 @@ html:not([data-lfs-disabled]) #lfs-board-icon-menu #lfs-preview-lock[aria-presse
 
 html:not([data-lfs-disabled]) .cg-wrap:has(> #lfs-preview-snapshots) {
   overflow: visible !important;
+}
+
+html:not([data-lfs-disabled]) body .cg-wrap #lfs-preview-play:not([hidden]),
+html:not([data-lfs-disabled]) body .cg-wrap #lfs-preview-play:not([hidden]) * {
+  visibility: visible !important;
+}
+#lfs-preview-play:not([hidden]) {
+  position: absolute;
+  top: calc(var(--lfs-preview-top, 0%) + var(--lfs-preview-height, 100%) + 12px);
+  left: calc(var(--lfs-preview-left, 0%) + var(--lfs-preview-width, 100%) / 2);
+  translate: -50% 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2147483647;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 50% !important;
+  background: var(--c-bg-box, #262626);
+  color: var(--c-font-clear, #fafafa);
+  box-shadow: 0 2px 8px #0003;
+  cursor: pointer;
+  pointer-events: auto;
+}
+@keyframes lfs-check-in {
+  from { clip-path: inset(0 100% 0 0); transform: scale(.75) rotate(-12deg); }
+  75% { clip-path: inset(0); transform: scale(1.12); }
+  to { clip-path: inset(0); transform: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-lfs-disable-animations]) #lfs-preview-play svg {
+    animation: lfs-check-in 230ms ease-out;
+    transition: scale 130ms ease-out;
+  }
+  html:not([data-lfs-disable-animations]) #lfs-preview-play:is(:hover, :focus-visible) svg { scale: 1.15; }
+  html:not([data-lfs-disable-animations]) #lfs-preview-play:active svg { scale: .88; }
+}
+#lfs-preview-play svg { color: var(--lfs-white-piece-color); }
+.orientation-black #lfs-preview-play svg { color: var(--lfs-black-piece-color); }
+#lfs-preview-play:is(:hover, :focus-visible) { outline: 2px solid currentColor; }
+[data-lfs-timed] #lfs-preview-play:not([hidden]) {
+  left: calc(var(--lfs-preview-left, 0%) + var(--lfs-preview-width, 100%));
+  translate: -100% 0;
+}
+.lfs-maia-board-stack:has(.lfs-deployment-reserve) #lfs-preview-play:not([hidden]),
+.cg-wrap:has(#lfs-preview-snapshots[data-side="below"]) #lfs-preview-play:not([hidden]) {
+  left: var(--lfs-preview-left, 0%);
+  translate: 0;
 }
 
 html:not([data-lfs-disabled]) body #lfs-preview-snapshots:not([hidden]),
@@ -4594,6 +4648,11 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode] body .lfs-replay-drop {
 .lfs-game-clocks time.running { background: color-mix(in srgb, var(--c-good, #629924) 35%, var(--c-bg-box, #262626)); }
 .lfs-maia-game-page[data-lfs-timed] .cg-wrap:not([data-lfs-self-play-flipping]) > cg-container > .lfs-self-play-turn-outline {
   display: none;
+}
+/* The expanding dial owns the two strokes until it reaches the live paths. */
+html:has([data-lfs-clock-expanding]) #lfs-zen-clock-overlay,
+[data-lfs-clock-expanding] > cg-container > .lfs-self-play-turn-outline {
+  opacity: 0 !important;
 }
 html:not([data-lfs-disabled]) body .lfs-clock-result {
   visibility: visible !important;

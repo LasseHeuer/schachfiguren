@@ -193,7 +193,7 @@
     if (control.dataset.setting === "boardFlipSwings") return control.value;
     if (control.dataset.setting === "boardFlipReplayMaxMs") return Number(control.value) ? control.value + " ms" : "Unbegrenzt";
     if (control.dataset.setting.startsWith("boardFlip") && control.dataset.setting.endsWith("Deg")) return `${control.value}\u00b0`;
-    if (["boardFlipDurationMs", "boardFlipReplayPlyMs", "boardFlipRewindPlyMs", "boardFlipEndFadeMs", "moveAnimationDuration", "zenPreviewSlideMs", "zenPreviewFadeMs"].includes(control.dataset.setting)) return `${control.value} ms`;
+    if (["boardFlipDurationMs", "boardFlipClockDurationMs", "boardFlipReplayPlyMs", "boardFlipRewindPlyMs", "boardFlipEndFadeMs", "moveAnimationDuration", "zenPreviewSlideMs", "previewMovePauseMs", "zenPreviewFadeMs"].includes(control.dataset.setting)) return `${control.value} ms`;
     if (control.dataset.setting === "moveAnimationDistanceFactor") return `${Number(control.value).toFixed(2)}x`;
     if (control.dataset.setting === "zenClockBlinkFrequency") return `${Number(control.value).toFixed(1)} Hz`;
     if (control.dataset.setting === "threatCenterHatchSpeed") return `${Number(control.value).toFixed(2)} Felder/s`;

@@ -31,6 +31,37 @@
     window.site?.asset?.removeCssPath?.("round");
   });
   const channel = "lfs-move-preview-fen";
+  // Only the page world can reach the original controller. Both the
+  // availability check and the final move must match this exact board.
+  document.addEventListener("lfs-preview-move", event => {
+    const board = event.target;
+    if (document.documentElement.hasAttribute("data-lfs-disabled") ||
+        !board.matches?.("cg-board") || board.closest(".lfs-maia-game-page")) return;
+    let request;
+    try { request = JSON.parse(event.detail); } catch { return; }
+    if (!/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(request?.uci)) return;
+    const { uci, placement, turn, identity, commit } = request;
+    const analysis = board.closest(".analyse__board, .study__board") && window.site?.analysis;
+    const puzzle = board.closest(".puzzle__board") && window.lichess?.puzzle;
+    const ground = analysis?.chessground ?? window.lichess?.chessground?.();
+    const state = ground?.state;
+    if (!state || state.dom?.elements?.board !== board || state.viewOnly ||
+        state.turnColor?.[0] !== turn || ground.getFen?.() !== placement) return;
+    if (analysis && identity && identity !== `${analysis.data?.game?.id ?? ""}:${analysis.path ?? ""}:${analysis.node?.ply ?? ""}`) return;
+    const from = uci.slice(0, 2), to = uci.slice(2, 4);
+    const { color, dests, free } = state.movable;
+    if ((color !== "both" && color !== state.turnColor) || (!free && !dests?.get(from)?.includes(to))) return;
+    const controller = puzzle || analysis;
+    if (!controller?.playUci && !ground.selectSquare) return;
+    event.preventDefault();
+    if (!commit) return;
+    if (controller?.playUci) controller.playUci(uci);
+    else {
+      ground.selectSquare(null);
+      ground.selectSquare(from);
+      ground.selectSquare(to);
+    }
+  });
   let scheduled = false;
   let liveGame;
   let subscribedEvents = null;

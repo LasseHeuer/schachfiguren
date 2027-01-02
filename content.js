@@ -982,7 +982,24 @@
     return new DOMRect(rect.left - zenSlide.dx * (1 - progress), rect.top, rect.width, rect.height);
   }
 
-  globalThis.LichessZenLayout = { rect: zenLayoutRect };
+  globalThis.LichessZenLayout = {
+    rect: zenLayoutRect,
+    clockTarget(board) {
+      if (!zenBoard?.contains(board)) return;
+      syncZenClockOverlayForBoard();
+      const { top, bottom } = zenClockRows ?? {};
+      if (!top?.rim || top.row.hidden || bottom.row.hidden) return;
+      return { ...top.rim, progress: [top.progress, bottom.progress] };
+    },
+    async waitForSlide(board) {
+      while (zenSlide && zenBoard?.contains(board)) {
+        const { motion } = zenSlide;
+        // A resize can cancel or replace the slide before its finish event.
+        await motion.finished.catch(() => {});
+        if (zenSlide?.motion === motion) break;
+      }
+    }
+  };
 
   function stopZenSlide() {
     if (!zenSlide) return;
@@ -1371,6 +1388,11 @@
     const rounded = corner > 0 && settings.boardFieldShape === "round";
     // Slightly overlap the board to avoid an antialiasing gap.
     const radius = corner > 0 ? corner + distance * (rounded ? 1 : 2 - Math.SQRT2) : 0;
+    if (!timeline && side === "top") {
+      const scale = 1000 / boardRect.width;
+      clockRow.rim = { halfWidth: (width - thickness) * scale / 2, halfHeight: (height - thickness) * scale / 2,
+        corner: radius * scale, rounded, thickness: thickness * scale };
+    }
     const left = thickness / 2;
     const right = width - left;
     const edge = side === "top" ? left : height - left;
@@ -1562,7 +1584,8 @@
     zenClockOverlay.style.setProperty("--lfs-zen-clock-line-thickness", `${lineThickness}px`);
     zenClockOverlay.style.setProperty("--lfs-zen-clock-line-gap", `${settings.zenClockLineGapPx * scale}px`);
 
-    if (isPuzzle || (isSelfPlay && (!clocks.length || isFlippingBoard(zenBoard?.querySelector(liveBoardSelector))))) {
+    const flipping = isSelfPlay && isFlippingBoard(zenBoard.querySelector(liveBoardSelector));
+    if (isPuzzle || (isSelfPlay && (!clocks.length || (flipping && !flipping.hasAttribute("data-lfs-clock-expanding"))))) {
       zenClockSources = { top: null, bottom: null };
       for (const side of ["top", "bottom"]) {
         const clockRow = zenClockRows[side];

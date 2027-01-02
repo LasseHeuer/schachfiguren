@@ -267,6 +267,74 @@ test("right-click move preview stays visual and restores the live board", {
     }
     assert.equal(await evaluate("Boolean(window.LichessMovePreview)"), true);
 
+    await t.test("confirming a locked line waits for the slide, plays only its first move and rejects a replaced node", async () => {
+      await evaluate(`(() => {
+        window.played = [];
+        window.LichessZenLayout = { waitForSlide: () => new Promise(resolve => { window.land = resolve; }) };
+        LichessMovePreview.update({ ...previewSettings, disableAnimations:true, previewMovePauseMs:120 });
+        LichessMovePreview.setLocalPosition('self:42', 1, (uci, commit) => {
+          if (commit) played.push([uci, LichessMovePreview.isActive()]);
+          return true;
+        });
+        document.querySelector('#lfs-preview-lock').click();
+      })()`);
+      try {
+        await drag("e2", "e4");
+        await drag("e7", "e5");
+        await drag("g1", "f3");
+        const click = `(() => {
+          const button = document.querySelector('#lfs-preview-play');
+          if (button.textContent || !button.querySelector('svg') || !button.ariaLabel) throw Error('Expected labelled icon');
+          button.dispatchEvent(new PointerEvent('pointerdown', { bubbles:true, button:0 }));
+          button.click();
+          button.click();
+          return [button.dataset.uci, document.querySelector('#lfs-preview-lock').ariaPressed, played.length];
+        })()`;
+        assert.deepEqual(await evaluate(click), ["e2e4", "false", 0]);
+        assert.equal(await evaluate("(async () => { land(); await new Promise(resolve => setTimeout(resolve, 35)); return played.length })()"), 0);
+        await evaluate("new Promise(resolve => setTimeout(resolve, 160))");
+        assert.deepEqual(await evaluate("played"), [["e2e4", false]]);
+        await drag("d2", "d4");
+        assert.deepEqual(await evaluate(click), ["d2d4", "false", 1]);
+        await evaluate("LichessMovePreview.setLocalPosition('self:42', 2); land()");
+        await settle();
+        assert.equal(await evaluate("played.length"), 1);
+      } finally {
+        await evaluate(`LichessMovePreview.restore(); LichessMovePreview.setLocalPosition(null, null);
+          delete window.land; delete window.played; delete window.LichessZenLayout;
+          LichessMovePreview.update(previewSettings)`);
+      }
+    });
+
+    await t.test("puzzle confirmation preserves a black underpromotion and checks live Chessground destinations", async () => {
+      await evaluate(readFileSync(join(root, "move-preview-main.js"), "utf8"));
+      await evaluate(`(() => {
+        const fen = '4k3/8/8/8/8/8/p7/4K3 b - - 0 1';
+        setBoardFen(fen);
+        document.querySelector('.main-board').className = 'main-board puzzle__board';
+        window.played = [];
+        const ground = { getFen: () => fen.split(' ')[0], state: { turnColor:'black', dom:{ elements:{ board } },
+          movable:{ color:'black', dests:new Map([['a2',['a1']]]) } } };
+        window.lichess = { chessground:() => ground, puzzle:{ playUci:move => played.push(move) } };
+        LichessMovePreview.update({ ...previewSettings, disableAnimations:true, previewMovePauseMs:0 });
+      })()`);
+      try {
+        await drag("a2", "a1");
+        await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key:'n' }))");
+        assert.equal(await evaluate("document.querySelector('#lfs-preview-play').dataset.uci"), "a2a1n");
+        await evaluate("document.querySelector('#lfs-preview-play').click()");
+        await settle();
+        assert.deepEqual(await evaluate("played"), ["a2a1n"]);
+        await drag("e8", "d8");
+        assert.equal(await evaluate("!!document.querySelector('#lfs-preview-play:not([hidden])')"), false);
+      } finally {
+        await evaluate(`LichessMovePreview.restore(); delete window.lichess; delete window.played;
+          document.querySelector('.main-board').className = 'main-board analyse__board';
+          setBoardFen('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
+          LichessMovePreview.update(previewSettings)`);
+      }
+    });
+
     await t.test("right Alt works before page handlers on focused controls and only the lock stays highlighted", async () => {
       const results = await evaluate(`(() => {
         const mode = document.querySelector('#lfs-preview-mode'), lock = document.querySelector('#lfs-preview-lock');
@@ -1044,24 +1112,39 @@ test("right-click move preview stays visual and restores the live board", {
         assert.equal(await position(), e5, "go back to the saved start of the interval");
         await key("ArrowUp");
         assert.equal(await origin(), "1", "only a second press goes to the preceding snapshot");
-        // The last two saved continuations belong in the middle of the grid.
+        // Returning through the shared base preserves the chosen branch.
         await loadSlot("s");
-        for (const id of ["1", "2", "3", "6", "7", "4", "5", "5"]) {
+        for (const id of ["1", "2", "7", "7"]) {
           assert.equal(await key("ArrowDown"), false);
           assert.equal(await origin(), id);
           if (id === "2") assert.equal(await position(), e5);
         }
-        for (const id of ["4", "7", "6", "3", "2", "1", "s", "s"]) {
+        for (const id of ["2", "1", "s", "s"]) {
           assert.equal(await key("ArrowUp"), false);
           assert.equal(await origin(), id);
+        }
+        await evaluate(`document.querySelector('[data-slot="2"]').dispatchEvent(new PointerEvent("pointermove"))`);
+        await key("ArrowDown");
+        assert.equal(await origin(), "7", "hovering a shared ancestor keeps the active continuation");
+        for (const [leaf, parent] of [["3", "2"], ["6", "2"], ["4", "1"], ["5", "s"]]) {
+          await loadSlot(leaf);
+          await key("ArrowDown");
+          assert.equal(await origin(), leaf, "stop at the last snapshot");
+          await key("ArrowUp");
+          assert.equal(await origin(), parent);
+          await key("ArrowDown");
+          assert.equal(await origin(), leaf, "return to the same continuation");
         }
         await evaluate(`document.querySelector('[data-slot="3"]').dispatchEvent(new PointerEvent("pointermove"))`);
         await key("ArrowUp");
         await waitForSnapshot();
         assert.equal(await position(), e5, "a keyboard selection replaces a running hover replay");
+        await key("ArrowDown");
+        assert.equal(await origin(), "3");
+        await key("ArrowUp");
         await evaluate(`document.querySelector('[data-slot="3"]').dispatchEvent(new MouseEvent("contextmenu"))`);
         await key("ArrowDown");
-        assert.equal(await origin(), "6", "a deleted tile is no longer a keyboard target");
+        assert.equal(await origin(), "2", "deleting the continuation never selects a sibling");
         await key("Escape");
         assert.equal(await key("ArrowRight"), true);
         assert.equal(await key("ArrowDown"), true);
@@ -2874,6 +2957,9 @@ test("right-click move preview stays visual and restores the live board", {
         assert.ok(await aligned(1,2,3));
       }
       await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown'}))");
+      await settledTree();
+      assert.ok(await aligned(1,2,3), 'the last snapshot keeps its branch centered');
+      await loadSlot("4");
       await settledTree();
       assert.ok(await aligned(1,4));
       await loadSlot("5");

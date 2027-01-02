@@ -7,6 +7,16 @@ import { boardFlipFrames, animateBoardFlip, animateBufferedBoardFlip, prepareBuf
 
 const { defaults, normalize } = globalThis.LichessSettings;
 
+test("the clock expansion can be disabled or tuned independently of board rotation", () => {
+  const off = normalize({ boardFlipClockDurationMs: 0, boardFlipClockEasePercent: -1 });
+  assert.equal(off.boardFlipClockDurationMs, 0);
+  assert.equal(off.boardFlipClockEasePercent, 0);
+  const high = normalize({ boardFlipClockDurationMs: 3000, boardFlipClockEasePercent: 105 });
+  assert.equal(high.boardFlipClockDurationMs, 1500);
+  assert.equal(high.boardFlipClockEasePercent, 100);
+  assert.deepEqual(high.boardFlipCurve, defaults.boardFlipCurve);
+});
+
 test("replay limit scales slowdown and overlap together only for longer sequences", () => {
   const settings = normalize({ boardFlipReplayPlyMs: 200, boardFlipReplaySlowdownPercent: 100,
     previewRewindOverlapPercent: 50 });

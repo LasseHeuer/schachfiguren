@@ -298,18 +298,6 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.9rem; font-s
 .maia-self-play-task-editor textarea { resize: vertical; }
 .maia-self-play-task-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 #self-play-fallback-nav { display: flex; flex-wrap: wrap; gap: 0.45rem; padding-top: 0.65rem; }
-.maia-self-play-task-card { display: grid; justify-items: start; gap: 0.8rem; width: min(100%, 760px); margin: 1rem auto; }
-.maia-self-play-task-card h2,
-.maia-self-play-task-card p { margin: 0; }
-.maia-self-play-task-card #self-play-task-text { font-size: clamp(1.2rem, 3vw, 1.8rem); line-height: 1.4; white-space: pre-wrap; }
-#self-play-edit-task {
-  grid-row: 3;
-  justify-self: end;
-  align-self: end;
-  min-height: 0;
-  padding: 0.2rem 0.45rem;
-  font-size: 0.75rem;
-}
 :root[data-self-play].maia-native-board #game-screen { padding: 0; }
 :root[data-self-play].maia-native-board .maia-game-topbar,
 :root[data-self-play].maia-native-board .maia-board-layout > :not(#self-play-setup) { display: none; }
@@ -334,7 +322,7 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.9rem; font-s
 .maia-player-mark { width: 0.9rem; height: 0.9rem; border: 1px solid #555; border-radius: 50%; }
 .maia-white-mark { background: #eee; }
 .maia-black-mark { background: #252525; }
-.maia-board { display: grid; width: 100%; aspect-ratio: 1; grid-template-columns: repeat(8, minmax(0, 1fr)); grid-template-rows: repeat(8, minmax(0, 1fr)); overflow: hidden; touch-action: manipulation; }
+.maia-board { position: relative; display: grid; width: 100%; aspect-ratio: 1; grid-template-columns: repeat(8, minmax(0, 1fr)); grid-template-rows: repeat(8, minmax(0, 1fr)); overflow: hidden; touch-action: manipulation; }
 .maia-square { position: relative; display: grid; place-items: center; min-width: 0; min-height: 0; padding: 0; border: 0; cursor: pointer; }
 .maia-square-light { background: var(--light-square); }
 .maia-square-dark { background: var(--dark-square); }
@@ -409,13 +397,6 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.9rem; font-s
 
 :root.light .maia-square img[data-color="white"] { filter: brightness(0) invert(1) drop-shadow(0 2px 2px #0008); }
 
-.maia-self-play-task-card {
-  justify-items: center;
-  text-align: center;
-  align-content: center;
-  min-height: min(60vh, 30rem);
-}
-
 #self-play-task-editor {
   width: min(28rem, calc(100% - 2rem));
   margin: auto;
@@ -429,20 +410,6 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.9rem; font-s
 #self-play-task-error { margin: 0; }
 #self-play-task-error:empty { display: none; }
 :root:has(#self-play-task-editor[open]) .maia-shell { visibility: hidden; }
-
-.maia-self-play-task-card {
-  position: relative;
-  grid-template-rows: 1fr auto 1fr;
-  justify-items: stretch;
-  padding: 1.5rem clamp(1.25rem, 5vw, 3rem);
-  text-align: left;
-}
-.maia-self-play-task-card #self-play-task-text {
-  grid-row: 2;
-  text-align: justify;
-  text-align-last: left;
-  overflow-wrap: anywhere;
-}
 
 :root:has(#self-play-task-editor[open]),
 :root:has(#self-play-task-editor[open]) body { background: transparent; }
@@ -462,12 +429,80 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.9rem; font-s
   clip-path: inset(50%);
 }
 
+/* A grid contains the card's spacing even when it is the only content
+   in the iframe. A first child's collapsed margin would extend the body. */
+:root.maia-native-board:has(#self-play-task-card:not([hidden])) { color-scheme: normal; }
+:root.maia-native-board body:has(#self-play-task-card:not([hidden])) { background: transparent; }
+:root.maia-native-board #game-screen:has(#self-play-task-card:not([hidden])) {
+  display: grid;
+  place-items: center;
+  height: 100dvh;
+  padding: min(3vmin, 16px);
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
 .maia-self-play-task-card {
-  background: var(--light-square);
+  --task-radius: clamp(14px, calc(5.5vmin * var(--task-round, 1)), 32px);
+  --task-paper: color-mix(in srgb, var(--light-square) 74%, var(--dark-square));
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: clamp(10px, 3vh, 24px);
+  width: min(100%, 44rem);
+  height: clamp(16rem, 65dvh, 31rem);
+  max-height: 100%;
+  margin: 0 auto;
+  padding: clamp(14px, 5vmin, 32px) clamp(18px, 6vw, 44px);
+  border-radius: var(--task-radius);
+  background: var(--task-paper);
   color: var(--text);
-  color: contrast-color(var(--light-square));
-  border: 0;
-  box-shadow: none;
+  color: color-mix(in srgb, contrast-color(var(--task-paper)) 88%, var(--task-paper));
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+.maia-task-heading, .maia-task-heading span {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+}
+.maia-task-heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  font-size: .82rem;
+  font-weight: 650;
+  letter-spacing: .035em;
+}
+.maia-task-heading span::before {
+  content: "";
+  width: clamp(26px, 6vw, 38px);
+  aspect-ratio: 1;
+  mask: var(--task-knight) center / contain no-repeat;
+  background: linear-gradient(135deg, var(--task-white) 48%, var(--task-black) 49%);
+}
+#self-play-edit-task {
+  min-height: 2rem;
+  padding: .35rem .8rem;
+  border-radius: calc(.5 * var(--task-radius));
+  color: inherit;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  font-size: .78rem;
+}
+#self-play-edit-task:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, currentColor 15%, transparent);
+}
+#self-play-task-text {
+  align-self: center;
+  max-height: 100%;
+  min-height: 0;
+  margin: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, currentColor 32%, transparent) transparent;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  font-size: clamp(1.05rem, 3.65vw, 1.65rem);
+  font-weight: 500;
+  line-height: 1.45;
+  letter-spacing: -.012em;
 }
 .maia-self-play-task-editor label:has(input[type="checkbox"]) {
   display: flex;
@@ -504,10 +539,11 @@ body:has(#setup-screen:not([hidden])) .maia-footer { padding-top: 0.9rem; font-s
   y: 2px;
   width: calc(100% - 4px);
   height: calc(100% - 4px);
-  rx: 9px;
+  rx: calc(var(--task-radius) - 2px);
   fill: none;
   stroke: var(--accent);
-  stroke-width: 3px;
+  stroke-linecap: round;
+  stroke-width: 4px;
 }
 #lc0-setup { display: grid; gap: 1rem; }
 .lc0-odds { min-width: 0; margin: 0; padding: 0; border: 0; }

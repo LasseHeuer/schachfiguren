@@ -7,6 +7,7 @@
   const shapes = {
     home: "M1.5 11.4 12 2l10.5 9.4-1.8 2L12 5.6l-8.7 7.8ZM5 13l7-6.2 7 6.2v8h-5v-6h-4v6H5Z",
     play: "M5 2.8 21 12 5 21.2Z",
+    confirmMove: "M2 12.4l2.4-2.5 5 5L19.6 4.7H23l-.2 1.8L9.4 20Z",
     reverb: "M2 2h2v20H2Zm4 3h2v14H6Zm4 2h2v10h-2Zm4 2h2v6h-2Zm4 1.5h2v3h-2Z",
     wave: "M2 9h2v6H2Zm4-4h2v14H6Zm5-3h2v20h-2Zm5 5h2v10h-2Zm4 3h2v4h-2Z",
     preview: ring(5.5, 18.5, 3.7) + ring(5.5, 18.5, 1.6)

@@ -1065,7 +1065,17 @@
     }
     const app = maiaPage?.querySelector(".round__app");
     if (app && typeof state.fen === "string") app.dataset.fen = state.fen;
-    globalThis.LichessMovePreview?.setLocalPosition?.(state.previewGame, state.previewNode);
+    globalThis.LichessMovePreview?.setLocalPosition?.(state.previewGame, state.previewNode, (uci, commit) => {
+      const from = uci.slice(0, 2), to = uci.slice(2, 4);
+      if (!maiaFrame || maiaTaskActive || state.color !== state.turn || app?.dataset.fen !== state.fen ||
+          !state.dests?.some(([key, targets]) => key === from && targets.includes(to))) return false;
+      const promotion = ({ q: "queen", r: "rook", b: "bishop", n: "knight" })[uci[4]];
+      if (commit) maiaFrame.contentWindow.postMessage({
+        type: "lfs-maia-board-move", from, to, promotion,
+        preview: { game: state.previewGame, node: state.previewNode, fen: state.fen }
+      }, extensionOrigin());
+      return true;
+    });
     if (app && localGameMode === "self-play") {
       app.dataset.lfsSelfPlayTurn = state.turn === "black" ? "black" : "white";
       const face = app.querySelector("cg-container");

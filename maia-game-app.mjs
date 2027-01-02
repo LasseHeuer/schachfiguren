@@ -1,4 +1,5 @@
 import { animateBoardFlip, canFlipBoard } from "./board-flip.mjs";
+import { createClockIntro } from "./clock-intro.mjs";
 import "./snapshot-shortcut.js";
 import { renderFigureOdds } from "./figure-odds.mjs";
 import { DEPLOYMENT_ROLES } from "./deployment-chess.mjs";
@@ -276,11 +277,18 @@ window.addEventListener("message", event => {
       handleBoardSquare(square.charCodeAt(0) - 97 + 8 * (Number(square[1]) - 1));
     }
   } else if (event.data?.type === "lfs-maia-board-move") {
-    const { from, to } = event.data;
+    const { from, to, preview, promotion } = event.data;
     if (![from, to].every(key => typeof key === "string" && /^[a-h][1-8]$/.test(key))) return;
     const index = key => key.charCodeAt(0) - 97 + 8 * (Number(key[1]) - 1);
+    if (preview) {
+      const position = game.analysis ?? game.history[game.view]?.position ?? game.position;
+      if (preview.game !== (selfPlay ? "self:" + game.tree.id : game.previewGame) ||
+          preview.node !== (selfPlay ? selfPlaySnapshot().nodeId : game.view ?? game.moves.length) ||
+          preview.fen !== positionToFen(position).replace(/\[.*\]/, "") || game.pendingChoice || game.dropRole) return;
+    }
     if (game.analysis && !selfPlay) {
-      const moves = getLegalMoves(game.analysis).filter(move => move.from === index(from) && boardMoveDestination(game.analysis, move, game.variant) === index(to));
+      const moves = getLegalMoves(game.analysis).filter(move => move.from === index(from) && boardMoveDestination(game.analysis, move, game.variant) === index(to)
+        && (!promotion || move.promotion === promotion));
       if (moves.length === 1) game.analysis.play(moves[0]);
       else if (moves.length) requestMoveChoice(moves);
       renderBoard();
@@ -289,7 +297,7 @@ window.addEventListener("message", event => {
     if (selfPlay && game.pendingChoice) return;
     game.dropRole = null;
     game.selectedFrom = index(from);
-    handleBoardSquare(index(to));
+    handleBoardSquare(index(to), promotion);
     if (!savingSelfPlay) renderBoard();
   }
 });
@@ -621,6 +629,7 @@ function renderBoard({ flip = false, entering = false, committedMove, soundSan, 
         image.alt = "";
         image.draggable = false;
         image.dataset.color = piece.color;
+        if (piece.color !== orientation) image.style.rotate = "180deg";
         button.append(image);
       }
       const endgameGlyph = piece?.role === "king" ? endgameGlyphForColor(endgame, piece.color) : undefined;
@@ -656,11 +665,22 @@ function renderBoard({ flip = false, entering = false, committedMove, soundSan, 
   }
   if ((flip || entering) && canFlipBoard(ui.board, pieceSettings)) {
     ui.board.inert = true;
-    stopLocalFlip = animateBoardFlip(ui.board, pieceSettings, showPosition, () => {
+    let intro;
+    const finish = () => {
       ui.board.inert = false;
       stopLocalFlip = null;
       syncGameClock();
+    };
+    const stop = animateBoardFlip(ui.board, pieceSettings, () => {
+      showPosition();
+      if (gameClock) intro = createClockIntro(ui.board, pieceSettings, orientation, true);
+      return ui.board;
+    }, () => {
+      if (!intro) return finish();
+      stopLocalFlip = () => { intro.remove(); finish(); };
+      intro.expand(ui.board, null, finish);
     }, { from: ui.board.dataset.turnColor ?? lineColor, to: lineColor }, finishedTransition, entering);
+    stopLocalFlip = () => { intro?.remove(); intro = null; stop(); };
   } else {
     showPosition();
     if (selfPlay) requestAnimationFrame(syncGameClock);
@@ -1016,8 +1036,14 @@ function showSelfPlayTask({ taskId, startedAt }, flip = false, finishedTransitio
   clearInterval(selfPlayTaskTimer);
   finishingSelfPlayTask = false;
   document.querySelector(".maia-board-layout").hidden = true;
-  document.querySelector("#self-play-task-card").hidden = false;
+  const card = document.querySelector("#self-play-task-card");
+  card.hidden = false;
+  card.style.setProperty("--task-knight", `url("${pieceAssetUrl("white", "knight")}")`);
+  card.style.setProperty("--task-white", pieceSettings.whitePieceColor);
+  card.style.setProperty("--task-black", pieceSettings.blackPieceColor);
+  card.style.setProperty("--task-round", String(pieceSettings.boardRoundPercent / 100));
   document.querySelector("#self-play-task-text").textContent = task.text;
+  document.querySelector("#self-play-task-text").scrollTop = 0;
   ui.gameVariant.textContent = "Aufgabe";
   ui.gameStart.textContent = `Aufgabe ${task.id}`;
   ui.gameStatus.textContent = "Die Zeit läuft";
@@ -1726,7 +1752,7 @@ function resumeBotGame() {
   updateGameLabels();
 }
 
-function handleBoardSquare(square) {
+function handleBoardSquare(square, promotion) {
   if (!game) return;
   const position = selfPlay ? selfPlaySnapshot().position : game.history[game.view]?.position ?? game.position;
   if (selfPlay ? savingSelfPlay || game.pendingChoice || !canRemoveSelfPlayPosition() : game.pendingChoice || !canPlayBotPosition(position)) return;
@@ -1737,9 +1763,10 @@ function handleBoardSquare(square) {
   game.dropRole = null;
   const allMoves = getLegalMoves(position);
   if (game.selectedFrom !== null) {
-    const matches = allMoves.filter((move) => move.from === game.selectedFrom && boardMoveDestination(position, move, game.variant) === square);
+    const matches = allMoves.filter((move) => move.from === game.selectedFrom && boardMoveDestination(position, move, game.variant) === square
+      && (!promotion || move.promotion === promotion));
     if (matches.length === 1) {
-      if (matches[0].promotion) requestMoveChoice(matches);
+      if (matches[0].promotion && !promotion) requestMoveChoice(matches);
       else {
         if (!selfPlay) resumeBotGame();
         playMove(matches[0]);

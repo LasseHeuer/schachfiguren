@@ -7,6 +7,7 @@ import { disconnectChessgroundResize } from "./chessground-resize.mjs";
 import { endgameShapes } from "./maia-endgame-glyphs.mjs";
 import { animateBoardFlip, canFlipBoard, prepareBufferedFlip } from "./board-flip.mjs";
 import { matchBoardLayer, prepareIncomingFace, playBoardTransition } from "./board-replay.mjs";
+import { createClockIntro } from "./clock-intro.mjs";
 
 // A reserve piece starts outside the rotating board. Only these icons need
 // viewport measurements while their destination moves in perspective.
@@ -29,6 +30,9 @@ function replayDrops(stack, drops, startTime) {
       button.setAttribute("aria-label", button.title);
       if (!drop.rect.width || elapsed >= drop.move.end) continue;
       const icon = drop.icon = source.cloneNode(false);
+      // The flying copy leaves its oriented wrapper. Keep the destination
+      // perspective, even when the outgoing board faced the other player.
+      drop.inverted = !drop.piece.closest(".cg-wrap").classList.contains("orientation-" + color);
       icon.className = "lfs-replay-drop";
       icon.setAttribute("aria-hidden", "true");
       icon.style.backgroundColor = getComputedStyle(source).backgroundColor;
@@ -48,7 +52,8 @@ function replayDrops(stack, drops, startTime) {
       const mix = (a, b) => a + (b - a) * progress;
       const x = mix(rect.left, target.left), y = mix(rect.top, target.top);
       icon.style.transform = "translate(" + x + "px," + y + "px) scale(" +
-        mix(rect.width, target.width) / 100 + "," + mix(rect.height, target.height) / 100 + ")";
+        mix(rect.width, target.width) / 100 + "," + mix(rect.height, target.height) / 100 + ")" +
+        (drop.inverted ? " translate(100%,100%) rotate(180deg)" : "");
     }
     if (active.size || index < drops.length) frame = requestAnimationFrame(tick);
   }
@@ -72,6 +77,7 @@ export function createBoard(element, onMove, onSelect) {
   let pendingUpdate;
   let releasePieces;
   let prepareFrame;
+  let committedMotion;
 
   function cancelPreparation() {
     if (prepareFrame == null) return;
@@ -134,14 +140,79 @@ export function createBoard(element, onMove, onSelect) {
     stopFlip?.();
   }
 
+  // A drag is already on its destination. A confirmed preview reaches us
+  // as a FEN update, so the move can still be in flight when saving ends.
+  function waitForCommittedMove(proceed) {
+    if (!committedMotion) return false;
+    committedMotion = false;
+    const surface = board.state.dom.elements.board;
+    const moving = () => board.state.animation.current || globalThis.LichessMoveAnimation?.isMoving?.(surface);
+    if (!moving()) return false;
+    stack.inert = true;
+    element.setAttribute("data-lfs-self-play-flipping", "");
+    let frame = requestAnimationFrame(check);
+    function check() {
+      if (moving() && surface.isConnected) frame = requestAnimationFrame(check);
+      else {
+        stopFlip = null;
+        stack.inert = false;
+        element.removeAttribute("data-lfs-self-play-flipping");
+        proceed();
+      }
+    }
+    stopFlip = () => { cancelAnimationFrame(frame); finishFlip(); };
+    return true;
+  }
+
   function syncLastMove() {
     board.state.dom.elements.board.dispatchEvent(new Event("lfs-last-move-sync", { bubbles: true }));
   }
 
-  function finishFlip() {
+  function openBoard(state, settings) {
+    // The first position can still be hidden while Zen measures the flat
+    // board. Start the rotation in the reveal microtask, before it paints.
+    const root = document.documentElement;
+    const page = element.closest(".lfs-maia-game-page");
+    const pending = () => root.hasAttribute("data-lfs-board-layout-pending") ||
+      page?.hasAttribute("data-lfs-maia-layout-pending");
+    stack.inert = true;
+    if (pending()) {
+      const observer = new MutationObserver(() => {
+        if (pending()) return;
+        observer.disconnect();
+        openBoard(state, settings);
+      });
+      observer.observe(root, { attributes: true, attributeFilter: ["data-lfs-board-layout-pending"] });
+      if (page) observer.observe(page, { attributes: true, attributeFilter: ["data-lfs-maia-layout-pending"] });
+      stopFlip = () => { observer.disconnect(); finishFlip(); };
+      return;
+    }
+    const face = board.state.dom.elements.container;
+    if (!face.offsetWidth || !canFlipBoard(face, settings)) return finishFlip();
+    element.setAttribute("data-lfs-self-play-flipping", "");
+    useFlatBounds();
+    let intro = state.clockId && createClockIntro(face, settings, state.orientation);
+    const stop = animateBoardFlip(face, settings, () => face, () => {
+      finishFlip(intro);
+      prepareNextFlip(settings);
+    }, null, false, true);
+    stopFlip = () => { intro?.remove(); intro = null; stop(); };
+  }
+
+  function finishFlip(intro) {
+    if (intro) {
+      // The board is flat now. Keep it inert and the clock paused through
+      // the handoff from the two dial arcs to the real remaining times.
+      element.setAttribute("data-lfs-clock-expanding", "");
+      stopFlip = () => { intro.remove(); finishFlip(); };
+      const { container, board: surface } = board.state.dom.elements;
+      intro.expand(container, globalThis.LichessZenLayout?.clockTarget?.(surface), finishFlip);
+      return;
+    }
     stopFlip = null;
     releasePieces?.();
     stack.inert = false;
+    element.removeAttribute("data-lfs-clock-expanding");
     element.removeAttribute("data-lfs-self-play-flipping");
     // The pieces are already on their final squares. Restore hit testing without repositioning them.
     restoreBounds?.();
@@ -182,6 +253,7 @@ export function createBoard(element, onMove, onSelect) {
       } else if (reverse) board.toggleOrientation();
       else current.dom.redrawNow();
     } else board.set(update);
+    committedMotion = Boolean(state.beforeFlip && board.state.animation.current);
     onPosition?.(state);
   }
 
@@ -196,6 +268,7 @@ export function createBoard(element, onMove, onSelect) {
     const width = parseFloat(layer.style.width) || element.clientWidth;
     const hadReserve = !!stack.querySelector(".lfs-deployment-reserve");
     const incoming = prepareIncomingFace(layer, state, settings);
+    const intro = state.clockId && createClockIntro(incoming.face, settings, state.orientation);
     // Both sides use the same playing surface. Copy the already measured
     // path before connecting the replay, avoiding a forced layout of every
     // incoming piece. Clock/resize updates still refresh both outlines.
@@ -240,7 +313,8 @@ export function createBoard(element, onMove, onSelect) {
       } finally {
         detachLayer();
         layer.remove();
-        finishFlip();
+        if (!completed) intro?.remove();
+        finishFlip(completed && intro);
       }
     }
     const cancel = playBoardTransition(outgoing, incoming, settings, () => finish(true), {
@@ -261,6 +335,7 @@ export function createBoard(element, onMove, onSelect) {
         swap();
         return;
       }
+      if (waitForCommittedMove(() => this.transitionTo(swap, settings, fade))) return;
       stack.inert = true;
       element.setAttribute("data-lfs-self-play-flipping", "");
       useFlatBounds();
@@ -303,15 +378,7 @@ export function createBoard(element, onMove, onSelect) {
         renderResized(board.state);
         board.state.dom.redrawNow();
         syncLastMove();
-        const face = board.state.dom.elements.container;
-        if (!face.offsetWidth || !canFlipBoard(face, settings)) return;
-        stack.inert = true;
-        element.setAttribute("data-lfs-self-play-flipping", "");
-        useFlatBounds();
-        stopFlip = animateBoardFlip(face, settings, () => face, () => {
-          finishFlip();
-          prepareNextFlip(settings);
-        }, null, false, true);
+        if (canFlipBoard(element, settings)) openBoard(state, settings);
         return;
       }
       if (!state.flip || !canFlipBoard(element, settings)) {
@@ -320,6 +387,7 @@ export function createBoard(element, onMove, onSelect) {
         return;
       }
       // Chessground measures .cg-wrap on resize. Only rotate its contents.
+      if (waitForCommittedMove(() => this.update(state, onPosition, settings))) return;
       useFlatBounds();
       freezeOutgoing();
       bufferedUpdate(state, onPosition, settings);

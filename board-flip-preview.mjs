@@ -1,4 +1,5 @@
 import { animateBufferedBoardFlip, rewindSettings, snapshotTiming, replayDistance, replayTiming, replaySchedule } from "./board-flip.mjs";
+import { createClockIntro } from "./clock-intro.mjs";
 
 export { replayTiming };
 
@@ -43,10 +44,17 @@ export function createFlipPreview(panel) {
     board.before(first);
     side = 1 - side;
     paint();
-    function finish() { first.remove(); cancel = null; }
+    const intro = createClockIntro(board, settings, side ? "black" : "white", true);
+    function finish() {
+      first.remove();
+      cancel = null;
+      if (!intro) return;
+      intro.expand(board, null, () => { cancel = null; });
+      cancel = intro.remove;
+    }
     const stop = animateBufferedBoardFlip(first, board, silent ? { ...settings, boardFlipSound: null } : settings,
       finish, [], { colors: { from: first.style.color, to: board.style.color } });
-    cancel = () => { stop(); finish(); };
+    cancel = () => { stop(); first.remove(); intro?.remove(); cancel = null; };
     return stop.startTime;
   }
 

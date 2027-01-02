@@ -2752,13 +2752,19 @@ function replaySchedule(settings, count, distances) {
     ctx.restore();
   }
   const pool = [];
-  function layer(board) {
+  function inverted(board, piece) {
+    const orientation = board.closest(".cg-wrap")?.classList;
+    return orientation?.contains(piece.classList.contains("white") ? "orientation-black" : "orientation-white");
+  }
+  function layer(board, victim) {
     const canvas = pool.pop() ?? tile();
     canvas.dataset.lfsBoardOverlay = "capture";
     canvas.setAttribute("aria-hidden", "true");
     canvas.style.cssText = "position:absolute;left:0;top:0;width:12.5%;height:12.5%;pointer-events:none;z-index:3";
     const ctx = canvas.getContext("2d");
-    ctx.setTransform(size, 0, 0, size, size / 2, size / 2);
+    ctx.lfsDirection = victim && inverted(board, victim) ? -1 : 1;
+    const scale = size * ctx.lfsDirection;
+    ctx.setTransform(scale, 0, 0, scale, size / 2, size / 2);
     ctx.clearRect(-0.5, -0.5, 1, 1);
     board.append(canvas);
     return ctx;
@@ -2771,7 +2777,7 @@ function replaySchedule(settings, count, distances) {
     const transform2 = "translate(" + x * 100 + "%, " + y * 100 + "%)";
     if (ctx.canvas.style.transform !== transform2) ctx.canvas.style.transform = transform2;
     ctx.clearRect(-0.5, -0.5, 1, 1);
-    draw(ctx, item, dx, dy, radius2, style2);
+    draw(ctx, item, dx * ctx.lfsDirection, dy * ctx.lfsDirection, radius2, style2);
   }
   const rapid = (duration) => duration <= 200;
   const handoff = [{ opacity: 0 }, { opacity: 0, offset: 0.52 }, { opacity: 1, offset: 0.74 }, { opacity: 1 }];
@@ -2787,6 +2793,7 @@ function replaySchedule(settings, count, distances) {
       target = document.createElement("i");
       target.dataset.lfsBoardOverlay = "capture";
       target.style.cssText = "position:absolute;width:12.5%;height:12.5%;pointer-events:none;z-index:3;left:" + x * 12.5 + "%;top:" + y * 12.5 + "%;background:var(--lfs-" + (code[0] === "w" ? "white" : "black") + "-piece-color);mask:var(--lfs-piece-" + code + ") center/contain no-repeat";
+      if (inverted(board, victim)) target.style.rotate = "180deg";
       board.append(target);
     }
     const animation = fade(target, duration, reverse);
@@ -2916,7 +2923,7 @@ function replaySchedule(settings, count, distances) {
         }
       }
     }
-    job.ctx = layer(board);
+    job.ctx = layer(board, victim);
     if (reverse) victim.setAttribute("data-lfs-capture-hidden", "");
     else if (victim.classList.contains("fading")) victim.setAttribute("data-lfs-capture-fade", "");
     if (origin || !reverse) {
@@ -3230,7 +3237,7 @@ function prepareBoardReplay(board, position, settings, drops = []) {
         if (time >= entry.mover.until) continue;
         entry.item = renderer.sprite(renderer.codeOf(entry.victim.piece), settings);
         if (!entry.item) continue;
-        entry.ctx = renderer.layer(board);
+        entry.ctx = renderer.layer(board, entry.victim.piece);
         entry.victim.piece.style.setProperty("visibility", "hidden", "important");
         running.add(entry);
       }
@@ -3254,6 +3261,88 @@ function prepareBoardReplay(board, position, settings, drops = []) {
     };
   };
   return effects;
+}
+
+// clock-intro.mjs
+function halfPath(x, y, radius, rounded, side) {
+  const control = rounded ? radius * 0.55228475 : 0;
+  const edge = y * side, bend = (y - radius) * side;
+  const end3 = x - radius;
+  return `M${-x} 0 L${-x} ${bend} C${-x} ${bend + side * control} ${-end3 - control} ${edge} ${-end3} ${edge} L${end3} ${edge} C${end3 + control} ${edge} ${x} ${bend + side * control} ${x} ${bend} L${x} 0`;
+}
+function createClockIntro(face, settings, orientation, preview = false) {
+  const duration = settings.boardFlipClockDurationMs;
+  if (!duration || settings.disableAnimations || document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const strength = settings.boardFlipClockEasePercent / 100;
+  const x = 0.25 + 0.25 * strength, y = 0.25 * (1 - strength);
+  const easing2 = `cubic-bezier(${x},${y},${1 - x},${1 - y})`;
+  function node(parent, tag, attributes) {
+    const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
+    parent.append(element);
+    return element;
+  }
+  const svg = node(face, "svg", { class: "lfs-clock-intro", viewBox: "-500 -500 1000 1000", "aria-hidden": "true" });
+  svg.style.cssText = "position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:2147483647";
+  const color = (side) => preview ? settings[side + "PieceColor"] : `var(--lfs-${side}-piece-color, ${settings[side + "PieceColor"]})`;
+  const opponent = orientation === "white" ? "black" : "white";
+  const radius = preview ? 106 : 64;
+  const scale = radius / 8;
+  const details = node(svg, "g", {
+    transform: `scale(${scale})`,
+    fill: color(orientation),
+    stroke: color(orientation),
+    "stroke-width": ".65",
+    "stroke-linejoin": "round"
+  });
+  node(details, "circle", { r: 8, fill: "var(--c-bg-box, #262626)", stroke: "none" });
+  node(details, "path", {
+    d: "M-3 -12H3L2 -10H.9V-8H-.9V-10H-2Z M5 -8L6.5 -9.5L9 -7L7.5 -5.5Z",
+    fill: color(opponent),
+    stroke: color(opponent)
+  });
+  node(details, "path", { d: "M-5.8 -.55H-4.3V.55H-5.8Z M-.55 4.3H.55V5.8H-.55Z M4.3 -.55H5.8V.55H4.3Z" });
+  const hand = node(details, "path", { d: "M0 -6.2L1.1 .2L0 1.6L-1.1 .2Z" });
+  hand.animate({ transform: ["rotate(-50deg)", "rotate(310deg)"] }, { duration: 1050, iterations: Infinity });
+  const halves = [-1, 1].map((side) => node(svg, "path", {
+    d: halfPath(radius, radius, radius, true, side),
+    pathLength: 100,
+    fill: "none",
+    stroke: color(side < 0 ? opponent : orientation),
+    "stroke-width": scale * 2
+  }));
+  let end3;
+  function remove() {
+    if (end3) end3.onfinish = end3.oncancel = null;
+    for (const animation of svg.getAnimations({ subtree: true })) animation.cancel();
+    svg.remove();
+  }
+  return {
+    remove,
+    expand(live, target, finish) {
+      if (live !== face) live.append(svg);
+      const {
+        halfWidth = 495,
+        halfHeight = 495,
+        corner = settings.boardRoundPercent * 0.625,
+        rounded = true,
+        thickness = 10,
+        progress = [100, 100]
+      } = target ?? {};
+      details.animate({ opacity: [1, 0] }, { duration: duration * 0.4, easing: "ease-out", fill: "forwards" });
+      halves.forEach((path, i) => {
+        const to = halfPath(halfWidth, halfHeight, corner, rounded, i ? 1 : -1);
+        end3 = path.animate([
+          { d: `path("${path.getAttribute("d")}")`, strokeWidth: scale * 2, strokeDasharray: "100 100" },
+          { d: `path("${to}")`, strokeWidth: thickness, strokeDasharray: progress[i] + " 100" }
+        ], { duration, easing: easing2, fill: "both" });
+      });
+      end3.onfinish = end3.oncancel = () => {
+        remove();
+        finish();
+      };
+    }
+  };
 }
 
 // node_modules/@badrap/result/dist/mjs/index.mjs
@@ -4497,6 +4586,7 @@ function replayDrops(stack, drops, startTime) {
       button.setAttribute("aria-label", button.title);
       if (!drop2.rect.width || elapsed >= drop2.move.end) continue;
       const icon = drop2.icon = source.cloneNode(false);
+      drop2.inverted = !drop2.piece.closest(".cg-wrap").classList.contains("orientation-" + color);
       icon.className = "lfs-replay-drop";
       icon.setAttribute("aria-hidden", "true");
       icon.style.backgroundColor = getComputedStyle(source).backgroundColor;
@@ -4515,7 +4605,7 @@ function replayDrops(stack, drops, startTime) {
       const progress = t < 0.5 ? 4 * t ** 3 : 1 - 4 * (1 - t) ** 3;
       const mix = (a, b) => a + (b - a) * progress;
       const x = mix(rect.left, target.left), y = mix(rect.top, target.top);
-      icon.style.transform = "translate(" + x + "px," + y + "px) scale(" + mix(rect.width, target.width) / 100 + "," + mix(rect.height, target.height) / 100 + ")";
+      icon.style.transform = "translate(" + x + "px," + y + "px) scale(" + mix(rect.width, target.width) / 100 + "," + mix(rect.height, target.height) / 100 + ")" + (drop2.inverted ? " translate(100%,100%) rotate(180deg)" : "");
     }
     if (active.size || index < drops.length) frame = requestAnimationFrame(tick);
   }
@@ -4538,6 +4628,7 @@ function createBoard(element, onMove, onSelect) {
   let pendingUpdate;
   let releasePieces;
   let prepareFrame;
+  let committedMotion;
   function cancelPreparation() {
     if (prepareFrame == null) return;
     cancelIdleCallback(prepareFrame);
@@ -4588,13 +4679,82 @@ function createBoard(element, onMove, onSelect) {
   function cancelFlip() {
     stopFlip?.();
   }
+  function waitForCommittedMove(proceed) {
+    if (!committedMotion) return false;
+    committedMotion = false;
+    const surface = board.state.dom.elements.board;
+    const moving = () => board.state.animation.current || globalThis.LichessMoveAnimation?.isMoving?.(surface);
+    if (!moving()) return false;
+    stack.inert = true;
+    element.setAttribute("data-lfs-self-play-flipping", "");
+    let frame = requestAnimationFrame(check);
+    function check() {
+      if (moving() && surface.isConnected) frame = requestAnimationFrame(check);
+      else {
+        stopFlip = null;
+        stack.inert = false;
+        element.removeAttribute("data-lfs-self-play-flipping");
+        proceed();
+      }
+    }
+    stopFlip = () => {
+      cancelAnimationFrame(frame);
+      finishFlip();
+    };
+    return true;
+  }
   function syncLastMove() {
     board.state.dom.elements.board.dispatchEvent(new Event("lfs-last-move-sync", { bubbles: true }));
   }
-  function finishFlip() {
+  function openBoard(state, settings) {
+    const root = document.documentElement;
+    const page = element.closest(".lfs-maia-game-page");
+    const pending = () => root.hasAttribute("data-lfs-board-layout-pending") || page?.hasAttribute("data-lfs-maia-layout-pending");
+    stack.inert = true;
+    if (pending()) {
+      const observer = new MutationObserver(() => {
+        if (pending()) return;
+        observer.disconnect();
+        openBoard(state, settings);
+      });
+      observer.observe(root, { attributes: true, attributeFilter: ["data-lfs-board-layout-pending"] });
+      if (page) observer.observe(page, { attributes: true, attributeFilter: ["data-lfs-maia-layout-pending"] });
+      stopFlip = () => {
+        observer.disconnect();
+        finishFlip();
+      };
+      return;
+    }
+    const face = board.state.dom.elements.container;
+    if (!face.offsetWidth || !canFlipBoard(face, settings)) return finishFlip();
+    element.setAttribute("data-lfs-self-play-flipping", "");
+    useFlatBounds();
+    let intro = state.clockId && createClockIntro(face, settings, state.orientation);
+    const stop2 = animateBoardFlip(face, settings, () => face, () => {
+      finishFlip(intro);
+      prepareNextFlip(settings);
+    }, null, false, true);
+    stopFlip = () => {
+      intro?.remove();
+      intro = null;
+      stop2();
+    };
+  }
+  function finishFlip(intro) {
+    if (intro) {
+      element.setAttribute("data-lfs-clock-expanding", "");
+      stopFlip = () => {
+        intro.remove();
+        finishFlip();
+      };
+      const { container, board: surface } = board.state.dom.elements;
+      intro.expand(container, globalThis.LichessZenLayout?.clockTarget?.(surface), finishFlip);
+      return;
+    }
     stopFlip = null;
     releasePieces?.();
     stack.inert = false;
+    element.removeAttribute("data-lfs-clock-expanding");
     element.removeAttribute("data-lfs-self-play-flipping");
     restoreBounds?.();
     restoreBounds = null;
@@ -4634,6 +4794,7 @@ function createBoard(element, onMove, onSelect) {
       } else if (reverse) board.toggleOrientation();
       else current.dom.redrawNow();
     } else board.set(update);
+    committedMotion = Boolean(state.beforeFlip && board.state.animation.current);
     onPosition?.(state);
   }
   function bufferedUpdate(state, onPosition, settings) {
@@ -4647,6 +4808,7 @@ function createBoard(element, onMove, onSelect) {
     const width = parseFloat(layer.style.width) || element.clientWidth;
     const hadReserve = !!stack.querySelector(".lfs-deployment-reserve");
     const incoming = prepareIncomingFace(layer, state, settings);
+    const intro = state.clockId && createClockIntro(incoming.face, settings, state.orientation);
     const outline = settings.selfPlayTurnOutline && outgoing.querySelector(".lfs-self-play-turn-outline");
     const reuseOutline = outline?.lfsFlipRim && outline.lfsFlipRim.boardWidth === board.state.dom.elements.board.clientWidth;
     if (reuseOutline) {
@@ -4688,7 +4850,8 @@ function createBoard(element, onMove, onSelect) {
       } finally {
         detachLayer();
         layer.remove();
-        finishFlip();
+        if (!completed) intro?.remove();
+        finishFlip(completed && intro);
       }
     }
     const cancel3 = playBoardTransition(outgoing, incoming, settings, () => finish(true), {
@@ -4710,6 +4873,7 @@ function createBoard(element, onMove, onSelect) {
         swap();
         return;
       }
+      if (waitForCommittedMove(() => this.transitionTo(swap, settings, fade))) return;
       stack.inert = true;
       element.setAttribute("data-lfs-self-play-flipping", "");
       useFlatBounds();
@@ -4744,15 +4908,7 @@ function createBoard(element, onMove, onSelect) {
         renderResized(board.state);
         board.state.dom.redrawNow();
         syncLastMove();
-        const face = board.state.dom.elements.container;
-        if (!face.offsetWidth || !canFlipBoard(face, settings)) return;
-        stack.inert = true;
-        element.setAttribute("data-lfs-self-play-flipping", "");
-        useFlatBounds();
-        stopFlip = animateBoardFlip(face, settings, () => face, () => {
-          finishFlip();
-          prepareNextFlip(settings);
-        }, null, false, true);
+        if (canFlipBoard(element, settings)) openBoard(state, settings);
         return;
       }
       if (!state.flip || !canFlipBoard(element, settings)) {
@@ -4760,6 +4916,7 @@ function createBoard(element, onMove, onSelect) {
         if (!state.beforeFlip) prepareNextFlip(settings);
         return;
       }
+      if (waitForCommittedMove(() => this.update(state, onPosition, settings))) return;
       useFlatBounds();
       freezeOutgoing();
       bufferedUpdate(state, onPosition, settings);

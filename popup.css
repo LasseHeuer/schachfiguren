@@ -226,6 +226,7 @@ input[type="range"]::-moz-range-thumb { width: 10px; height: 10px; border: 0; bo
 .flip-mount { position: relative; }
 .flip-mount .flip-board { outline: 1px solid currentColor; }
 .flip-board {
+  position: relative;
   width: 144px;
   aspect-ratio: 1;
   display: grid;

@@ -205,13 +205,21 @@
   // Only transient visuals go into this pool. A layer never contains a
   // chess piece or any session state. At most four detached tiles survive.
   const pool = [];
-  function layer(board) {
+  function inverted(board, piece) {
+    const orientation = board.closest(".cg-wrap")?.classList;
+    return orientation?.contains(piece.classList.contains("white") ? "orientation-black" : "orientation-white");
+  }
+  function layer(board, victim) {
     const canvas = pool.pop() ?? tile();
     canvas.dataset.lfsBoardOverlay = "capture";
     canvas.setAttribute("aria-hidden", "true");
     canvas.style.cssText = "position:absolute;left:0;top:0;width:12.5%;height:12.5%;pointer-events:none;z-index:3";
     const ctx = canvas.getContext("2d");
-    ctx.setTransform(size, 0, 0, size, size / 2, size / 2);
+    // Rotate the mask about the victim's centre. Express the contact
+    // vector in the same coordinates so the cut still faces the attacker.
+    ctx.lfsDirection = victim && inverted(board, victim) ? -1 : 1;
+    const scale = size * ctx.lfsDirection;
+    ctx.setTransform(scale, 0, 0, scale, size / 2, size / 2);
     ctx.clearRect(-.5, -.5, 1, 1);
     board.append(canvas);
     return ctx;
@@ -224,7 +232,7 @@
     const transform = "translate(" + x * 100 + "%, " + y * 100 + "%)";
     if (ctx.canvas.style.transform !== transform) ctx.canvas.style.transform = transform;
     ctx.clearRect(-.5, -.5, 1, 1);
-    draw(ctx, item, dx, dy, radius, style);
+    draw(ctx, item, dx * ctx.lfsDirection, dy * ctx.lfsDirection, radius, style);
   }
 
   // Below twelve frames at 60 Hz a short hand-off is enough. The browser
@@ -248,6 +256,7 @@
       target.style.cssText = "position:absolute;width:12.5%;height:12.5%;pointer-events:none;z-index:3;left:" +
         x * 12.5 + "%;top:" + y * 12.5 + "%;background:var(--lfs-" + (code[0] === "w" ? "white" : "black") +
         "-piece-color);mask:var(--lfs-piece-" + code + ") center/contain no-repeat";
+      if (inverted(board, victim)) target.style.rotate = "180deg";
       board.append(target);
     }
     const animation = fade(target, duration, reverse);
@@ -369,7 +378,7 @@
         }
       }
     }
-    job.ctx = layer(board);
+    job.ctx = layer(board, victim);
     if (reverse) victim.setAttribute("data-lfs-capture-hidden", "");
     else if (victim.classList.contains("fading")) victim.setAttribute("data-lfs-capture-fade", "");
     if (origin || !reverse) {

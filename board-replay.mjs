@@ -262,7 +262,7 @@ export function prepareBoardReplay(board, position, settings, drops = []) {
         if (time >= entry.mover.until) continue;
         entry.item = renderer.sprite(renderer.codeOf(entry.victim.piece), settings);
         if (!entry.item) continue;
-        entry.ctx = renderer.layer(board);
+        entry.ctx = renderer.layer(board, entry.victim.piece);
         entry.victim.piece.style.setProperty("visibility", "hidden", "important");
         running.add(entry);
       }

@@ -6079,6 +6079,100 @@ ${marker}`));
       assert.deepEqual(result, [[true,true,true,150,50,false,1], [true,true,true,200,300,false,1]]);
     });
 
+    await t.test("Self Play releases the clock only after the dial expands, and replays drops from the new side", async () => {
+      const result = await evaluate(`(async () => {
+        const { createBoard } = await import('/dist/maia-board.js');
+        const host = document.createElement('div');
+        host.className = 'lfs-maia-game-page is2d';
+        host.dataset.lfsSelfPlay = '';
+        host.innerHTML = '<div class="lfs-maia-board-stack"><div class="main-board"><div style="width:400px;height:400px"></div></div>'
+          + '<div class="material material-top lfs-deployment-reserve"><button data-reserve-color="white" data-reserve-role="pawn">'
+          + '<span style="display:block;width:32px;height:32px"></span>1</button></div></div>'
+          + '<style>.main-board :is(cg-board,cg-container){display:block;position:absolute;inset:0;width:100%;height:100%}</style>';
+        document.body.prepend(host);
+        const stack = host.firstChild;
+        const wrap = host.querySelector('.main-board').firstChild;
+        const api = createBoard(wrap);
+        const config = { ...LichessSettings.defaults, boardFlipDurationMs:200, boardFlipSound:null,
+          boardFlipReplayPlyMs:650, boardFlipReplayMoves:1, boardFlipClockDurationMs:1200 };
+        const reserve = count => ({ white:[{ role:'pawn', label:'Bauer', count }] });
+        const state = { orientation:'white', turn:'white', dests:[], instant:true, fen:'4k3/8/8/8/8/8/8/4K3', reserve:reserve(1) };
+        const wait = async fn => {
+          const until = performance.now() + 3000;
+          while (!fn() && performance.now() < until) await new Promise(requestAnimationFrame);
+        };
+        let ends = 0;
+        wrap.addEventListener('lfs-self-play-flip-end', () => ends++);
+        const dial = () => wrap.querySelector('.lfs-clock-intro');
+        const expanding = () => wrap.hasAttribute('data-lfs-clock-expanding');
+        const drop = () => document.querySelector('.lfs-replay-drop');
+        try {
+          host.dataset.lfsMaiaLayoutPending = '';
+          api.update({ ...state, entering:true, clockId:1 }, null, config);
+          const waiting = stack.inert && !dial() && !ends;
+          delete host.dataset.lfsMaiaLayoutPending;
+          await wait(dial);
+          const opening = waiting && !!dial() && !expanding();
+          await wait(expanding);
+          const held = stack.inert && !ends && !!dial();
+          for (const arc of dial().querySelectorAll(':scope > path')) arc.getAnimations()[0].finish();
+          await wait(() => ends);
+          const released = !stack.inert && !dial() && !expanding() && ends === 1;
+          api.update({ ...state, orientation:'black', turn:'black', flip:true, clockId:2,
+            lastMove:['e2'], fen:'4k3/8/8/8/8/8/4P3/4K3', reserve:reserve(0), replay:[state] }, null, config);
+          await wait(drop);
+          const inverted = drop()?.style.transform.includes('rotate(180deg)') &&
+            getComputedStyle(stack.querySelector('button span')).rotate === '180deg';
+          const replay = !!dial() && !expanding() && ends === 1;
+          await wait(expanding);
+          const pending = stack.inert && expanding() && !drop() && ends === 1;
+          api.cancelFlip();
+          const cancelled = !stack.inert && !dial() && !expanding() && ends === 2;
+          api.update({ ...state, flip:true }, null, config);
+          return { opening, held, released, inverted, replay, pending, cancelled, untimed:!dial() };
+        } finally { api.destroy(); host.remove(); }
+      })()`);
+      assert.deepEqual(result, { opening:true, held:true, released:true, inverted:true, replay:true,
+        pending:true, cancelled:true, untimed:true });
+    });
+
+    await t.test("task backgrounds follow their timer at both widths and only overflowing text scrolls", async () => {
+      const source = readFileSync(join(root, "maia-game.html"), "utf8");
+      const card = source.match(/<section id="self-play-task-card"[\s\S]*?<\/section>/)[0];
+      const css = ["maia-game.css", "game-controls.css"].map(file => readFileSync(join(root, file), "utf8")).join("\n");
+      const page = `<!doctype html><html class="maia-native-board" data-self-play><style>${css}</style>
+        <body><div class="maia-shell"><main><section id="game-screen" class="maia-game-screen">
+        ${card.replace(" hidden ", " ")}</section></main></div></body></html>`;
+      const result = await evaluate(`(async () => {
+        const frame = document.createElement('iframe');
+        frame.style.border = 'none';
+        const loaded = new Promise(resolve => frame.onload = resolve);
+        frame.srcdoc = ${JSON.stringify(page)};
+        document.body.append(frame);
+        try {
+          await loaded;
+          const doc = frame.contentDocument;
+          const card = doc.querySelector('#self-play-task-card');
+          const text = doc.querySelector('#self-play-task-text');
+          const timer = doc.querySelector('#self-play-task-outline');
+          return [[340,661], [660,588]].map(([width,height]) => {
+            frame.width = width;
+            frame.height = height;
+            text.textContent = 'Welche Felder kann der schwarze Springer danach erreichen?';
+            const radius = parseFloat(getComputedStyle(card).borderTopLeftRadius);
+            const edge = getComputedStyle(timer);
+            const fit = () => doc.scrollingElement.scrollHeight === height && doc.scrollingElement.scrollWidth === width;
+            const short = fit() && text.scrollHeight === text.clientHeight;
+            const aligned = radius > 0 && Math.abs(radius - parseFloat(edge.rx) - parseFloat(edge.strokeWidth) / 2) < .1;
+            text.textContent = 'Ein langer Aufgabentext. '.repeat(20);
+            text.scrollTop = 100;
+            return { short, aligned, long:fit() && text.scrollTop > 0 };
+          });
+        } finally { frame.remove(); }
+      })()`);
+      assert.deepEqual(result, Array(2).fill({ short:true, aligned:true, long:true }));
+    });
+
     await t.test("resignation keeps the entire hit area under the pointer in the table and in Zen", async () => {
       const source = readFileSync(join(root, "puzzle-playlist.js"), "utf8");
       const buttons = source.slice(source.indexOf("      const button = (label, action, index)"), source.indexOf("      function createRemoveButton()"));

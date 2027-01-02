@@ -164,6 +164,7 @@
           <div class="bounce-curve-heading"><span><strong>Zen · Brettbewegung</strong><small>Griffe ziehen oder mit Pfeiltasten bewegen. Minibrett zum Testen anklicken.</small></span><button type="button" data-bezier-reset>Standardkurve</button></div>
           <div class="range-grid single-range">
             <label class="range-setting"><span>Gleitdauer</span><output data-value-for="zenPreviewSlideMs"></output><input type="range" min="0" max="1000" step="10" data-setting="zenPreviewSlideMs"></label>
+            <label class="range-setting" title="Wartezeit nach dem Zur&uuml;ckgleiten bis zum best&auml;tigten Zug"><span>Pause vor dem Zug</span><output data-value-for="previewMovePauseMs"></output><input type="range" min="0" max="1000" step="10" data-setting="previewMovePauseMs"></label>
           </div>
           <div class="bezier-editor" data-bezier-editor="zenPreviewSlideCurve" data-bounded-progress data-slide-preview></div>
         </div>
@@ -449,6 +450,8 @@
           <label class="range-setting" title="Nach vorne oder hinten kippen"><span>Kippen</span><output data-value-for="boardFlipPitchDeg"></output><input type="range" min="-12" max="12" step="0.1" data-setting="boardFlipPitchDeg"></label>
           <label class="range-setting" title="Verkleinerung beim Wechsel der Brettseite"><span>Verkleinerung</span><output data-value-for="boardFlipShrinkPercent"></output><input type="range" min="0" max="40" step="0.5" data-setting="boardFlipShrinkPercent"></label>
           <label class="switch-setting"><span>Richtung umkehren</span><input type="checkbox" data-setting="boardFlipReverse" role="switch"></label>
+          <label class="range-setting" title="Nach dem Aufdrehen wächst die Stoppuhr zur Zeitlinie. Bei 0 ms startet die Zeit sofort nach der Drehung."><span>Self Play · Stoppuhr</span><output data-value-for="boardFlipClockDurationMs"></output><input type="range" min="0" max="1500" step="10" data-setting="boardFlipClockDurationMs"></label>
+          <label class="range-setting" title="0 % für gleichmäßige Bewegung, 100 % für sanftes Beschleunigen und Abbremsen"><span>Stoppuhr · Ease-in / Ease-out</span><output data-value-for="boardFlipClockEasePercent"></output><input type="range" min="0" max="100" step="1" data-setting="boardFlipClockEasePercent"></label>
         </div>
         <div class="flip-sliders" data-flip-group="wobble" hidden>
           <label class="range-setting" title="Gesamtausschlag beim Nachwippen. 0 schaltet es aus."><span>St&auml;rke</span><output data-value-for="boardFlipWobblePercent"></output><input type="range" min="0" max="200" step="1" data-setting="boardFlipWobblePercent"></label>
