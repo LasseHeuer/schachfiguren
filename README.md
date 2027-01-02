@@ -35,6 +35,12 @@ Bei einem Tab- oder Fensterwechsel verstummen die Brettklänge. Beim Zurückkehr
 
 Auf dem Brett gelten die Lichess-Lautstärke und die Stummschaltung für die erzeugten Klänge. Falls der Browser die Audioausgabe beim ersten Hover sperrt, klicke einmal auf die Seite. Die Erweiterung bleibt bei laufenden eigenen Onlinepartien wie bisher auf die Brettgestaltung beschränkt.
 
+## Zufall im Klangmodul
+
+Wähle unter **Sounds** ein Ereignis wie **Hover · Figurenglanz** und öffne **Klang**. Für Pegel, Hochpass, Tiefpass, Tonhöhe, Panorama und Tonanteil gibt es jeweils einen **Zufall**-Regler. Bei 0 % bleibt die Spur unverändert. Das orange Band zeigt die Grenzen um die grüne Grundkurve. Die Stärke variiert für jede Spur unabhängig. Für häufige Brettklänge werden drei bis acht Varianten vorbereitet. Das Klangmodul wählt bei jeder Auslösung zufällig eine andere aus.
+
+Als Einstieg für Hover eignen sich bei **Tonhöhe** etwa ±1,2 Halbtöne (HT) und bei **Hochpass** 5 %. Über **Verlauf** bearbeitest du die orange Kurve im selben Diagramm. Setze zum Beispiel den ersten Punkt auf 100 % und den letzten auf 0 %. Dann variiert der Anschlag, während der Klang immer zum selben Ziel zurückkehrt. **Grundkurve** wechselt zurück. Bei Loops bleibt die gewählte Variante über alle Wiederholungen eines Durchlaufs gleich.
+
 ## Gemeinsamer Hall
 
 Unter **Sounds → Gemeinsamer Hall** spielt **Probehören** die Klangvorlagen für Auswahl, Schlag und Drehung kurz hintereinander. Schalte **Hall aktiv** zum Vergleichen aus und wieder ein. Die vier Vorlagen **Studio**, **Kammer**, **Saal** und **Wolke** reichen vom kurzen Raum bis zum langen Ausklang. Das Standardprofil verwendet 25 % Hallanteil und 2,06 Sekunden Nachhallzeit.
@@ -68,21 +74,21 @@ Bei aktiver Vorausahnung fängt ein schmaler Bereich an der Feldgrenze kleine Ha
 
 Jeder Halbzug erhält auf seinem Zielfeld eine fortlaufende Nummer über beide Farben hinweg. Bei mehreren Besuchen desselben Felds bleiben die einzelnen Nummern sichtbar. Unter **Pfeile → Größe der Zugnummern** stellst du die Zahlen in Vorschau und Wegeanalyse von 60 bis 150 % ein. Mit **Zuglinien in der Vorschau** blendest du die Linien unabhängig von den Zahlen aus. **Hintergrund der Vorschau färben** verlegt die Tönung vom Brett auf seine Umgebung. Farbe und Deckkraft bleiben für beide Ansichten getrennt gespeichert.
 
-Nach dem ersten Vorschauzug erscheint die **Basis** als kleines Startsymbol. Mit **+** speicherst du die aktuelle Stellung samt Zugfolge als Minibrett. Die ersten zehn Snapshots erhalten eine freie Ziffer (**1–9**, **0**). Eine freie Zifferntaste speichert direkt die angezeigte Stellung samt Zugfarbe. Das gilt auch, wenn du gerade ein Minibrett mit der Maus ansiehst oder nach dem ersten Klick ein mögliches Zielfeld ausprobierst. Die laufende Variante bleibt dabei erhalten. Weitere Stellungen fügst du mit **+** hinzu und rufst sie per Maus auf.
+Nach dem ersten Vorschauzug erscheint die **Basis** als kleines Startsymbol. Mit **S** oder **+** speicherst du die angezeigte Stellung samt Zugfolge und Zugfarbe als Minibrett. Das geht auch beim Betrachten eines Snapshots oder beim Ausprobieren eines Zielfelds nach dem ersten Klick. Die laufende Variante bleibt dabei erhalten. Die Zifferntasten sind frei.
 
-Sobald ein Slot gespeichert ist, bleibt die Vorschau bei Klicks außerhalb des Bretts geöffnet. **AltGr** und das Augensymbol fragen dann am Mauszeiger nach, bevor du die dauerhafte Vorschau umschaltest. Beim Aktivieren bleiben die Slots erhalten, beim Beenden werden sie gelöscht. Mit **Abbrechen**, **Esc** oder einem Klick neben die Rückfrage schließt du nur das Fenster.
+Mit **AltGr** oder dem Augensymbol schließt du die dauerhafte Vorschau ohne Rückfrage. Öffnest du sie am selben Zug der Partie wieder, erscheint der gespeicherte Baum. Zugvorschau und Wegeanalyse haben jeweils eigene Bäume. Die Erweiterung speichert die Zugfolgen im Sitzungsspeicher für diesen Tab. Sie überstehen ein Neuladen der Seite. Am Partieende werden alle Snapshots dieser Partie gelöscht. Beim Schließen des Tabs werden die übrigen Snapshots des Tabs entfernt.
 
 Fortsetzungen stehen in derselben Reihe neben ihrem Ausgangssnapshot. Weitere Varianten zweigen darunter ab. Die dezente weiße Umrandung markiert die letzte gespeicherte Stellung auf deinem aktuellen Zugweg oder die Basis.
 
-Wenn du mit der Maus zwischen den Minibrettern wechselst, ziehen die Figuren auf dem Hauptbrett vor oder zurück. Beim Astwechsel gehen sie bis zum letzten gemeinsamen Halbzug zurück und spielen dann den anderen Ast vor. Die farbige Umrandung folgt dem Zugweg. In Lücken bleibt die Vorschau erhalten. Am **+** oder außerhalb des Baums erscheint wieder deine bisherige Variante. Mit einem Klick oder der zugehörigen Taste übernimmst du die gewählte Stellung.
+Beim Wechsel zwischen Minibrettern ziehen die Figuren bis zum letzten gemeinsamen Halbzug zurück und spielen dann den anderen Ast vor. Die farbige Umrandung folgt dem Zugweg. Verlässt du den Baum oder bewegst die Maus auf **+**, spielen die Figuren auf demselben Weg zu deiner aktuellen Stellung zurück. Ein Klick übernimmt die gewählte Stellung.
 
 Unter **Zugzeiten → Snapshot-Tempo** stellst du die Geschwindigkeit von 0,25× bis 4× ein. Die maximale Zeit gilt für den gesamten Weg. Bei raschen Mausbewegungen kürzt die Vorschau den Ablauf ab und berücksichtigt nur das neueste Ziel.
 
 Unter **Pfeile** oder in den Optionen unter **Zugmarkierungen** stellst du die **Breite der Snapshot-Bretter** und den **Snapshot-Zoom bei Hover** ein. Größere Bäume verkleinern sich automatisch. Ab 28 Pixeln pro Minibrett kannst du bei Platzmangel scrollen. Bei 1× bleibt die Größe beim Überfahren gleich.
 
-Ein **Rechtsklick** löscht den einzelnen Snapshot und gibt seine Ziffer frei. Die Fortsetzungen bleiben erhalten. Die übrigen Ziffern ändern sich dabei nicht.
+Ein **Rechtsklick** löscht einen Snapshot. Seine Fortsetzungen bleiben erhalten.
 
-**Basis** oder **S** bringt dich zur Ausgangsstellung der Vorschau zurück. Alle Snapshots bleiben dabei erhalten. Beim Beenden der Vorschau oder beim Moduswechsel werden sie gelöscht.
+Ein Klick auf **Basis** bringt dich zur Ausgangsstellung der Vorschau zurück. Alle Snapshots bleiben dabei erhalten.
 
 ## Installation
 

@@ -410,9 +410,16 @@
             <output id="synth-ms"></output>
           </div>
           <div class="synth-lanes" role="group" aria-label="Automationsspur"></div>
+          <div class="synth-row synth-spread">
+            <label title="Jeder Klang erhält pro Spur einen neuen Zufallswert. Bei 0 % bleibt die Spur unverändert.">Zufall
+              <input id="synth-spread" type="range" min="0" max="100" step="1">
+              <output id="synth-amount"></output>
+            </label>
+            <button type="button" id="synth-variation" aria-pressed="false" title="Die Stärke des Zufalls im Zeitverlauf bearbeiten">Verlauf</button>
+          </div>
           <svg class="synth-graph" viewBox="0 0 320 100" tabindex="0" role="group" aria-label="Klangkurve. Pfeiltasten bewegen, Bild auf und ab wechseln den Punkt. Einfügen und Entf bearbeiten Punkte.">
             <path class="synth-grid" d="M8 8H312M8 50H312M8 92H312M84 8V92M160 8V92M236 8V92"/>
-            <path class="synth-fill"/><path class="synth-line"/><g></g>
+            <path class="synth-fill"/><path class="synth-band"/><path class="synth-line"/><path class="synth-depth"/><g></g>
             <path class="synth-head" d="M8 4V96"/>
           </svg>
           <div class="synth-row synth-tools">
@@ -422,7 +429,7 @@
             <button id="synth-add" title="Punkt einfügen" aria-label="Punkt einfügen" type="button">+</button>
             <button id="synth-delete" title="Punkt entfernen" aria-label="Punkt entfernen" type="button">−</button>
           </div>
-          <small>Klicken setzt Punkte. Ziehen verschiebt sie. Rechtsklick löscht.</small>
+          <small class="synth-help">Klicken setzt Punkte. Ziehen verschiebt sie. Rechtsklick löscht.</small>
         </div>
         <div class="flip-sliders" data-flip-group="turn">
           <label class="range-setting" title="Dauer des Verblassens nach Partieende"><span>Verblassen nach Partieende</span><output data-value-for="boardFlipEndFadeMs"></output><input type="range" min="100" max="3000" step="50" data-setting="boardFlipEndFadeMs"></label>

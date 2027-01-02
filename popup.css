@@ -318,6 +318,15 @@ input[type="range"]::-moz-range-thumb { width: 10px; height: 10px; border: 0; bo
 .synth-lanes button[aria-pressed=true] { color: #172519; background: #b9d5a9; font-weight: 600; }
 .synth-lanes svg { width: 40px; height: 14px; display: block; margin: 0 auto 2px; }
 .synth-graph { width: 100%; background: #191e19; touch-action: none; cursor: crosshair; }
+.synth-spread label, .synth-spread input { flex: 1; min-width: 0; }
+.synth-spread input[type=range] { accent-color: #efbe7b; }
+.synth-spread output { min-width: 46px; }
+.synth-spread button[aria-pressed=true] { background: #efbe7b; color: #211908; }
+.synth-lanes button[data-spread] { box-shadow: inset 0 -2px #e6a14c; }
+.synth-band { fill: #f0ae5140; stroke: #efbe7b; stroke-width: .7; }
+.synth-depth { stroke: #ffcb86; stroke-width: 1.6; fill: none; }
+.synth-graph[data-variation] .synth-line { opacity: .6; }
+.synth-graph[data-variation] circle { stroke: #ffcb86; }
 .synth-graph:focus-visible { outline: 1px solid #e6bf84; }
 .synth-grid { stroke: #394137; }
 .synth-fill { fill: #b5e69b19; }

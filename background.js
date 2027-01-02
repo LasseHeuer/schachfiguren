@@ -101,11 +101,49 @@ async function playSound(url, volume, patch) {
   return chrome.runtime.sendMessage({ type: "lfs-offscreen-play", url, volume, patch, soundReverb });
 }
 
+// Private, tab-scoped storage. Serialize changes so an earlier save cannot
+// recreate a game after its final delete, even during a fast board switch.
+const previewWrites = new Map();
+function previewArchive(tabId, message) {
+  const key = "previewSnapshots:" + tabId;
+  const run = async () => {
+    if (message.action === "close") return chrome.storage.session.remove(key);
+    const rows = (await chrome.storage.session.get(key))[key] ?? [];
+    if (message.action === "get") return rows;
+    const games = new Map(rows);
+    if (message.action === "end") {
+      if (!games.delete(message.game)) return true;
+    } else if (message.action === "put") {
+      const positions = new Map(games.get(message.game));
+      if (message.value) positions.set(message.position, message.value);
+      else positions.delete(message.position);
+      if (positions.size) games.set(message.game, [...positions]);
+      else games.delete(message.game);
+    } else return;
+    if (games.size) await chrome.storage.session.set({ [key]: [...games] });
+    else await chrome.storage.session.remove(key);
+    return true;
+  };
+  const task = (previewWrites.get(tabId) ?? Promise.resolve()).then(run, run);
+  previewWrites.set(tabId, task);
+  const release = () => { if (previewWrites.get(tabId) === task) previewWrites.delete(tabId); };
+  task.then(release, release);
+  return task;
+}
+
 chrome.tabs.onRemoved.addListener(tabId => {
+  void previewArchive(tabId, { action: "close" }).catch(console.warn);
   void chrome.storage.session.remove(`botAnalysis:${tabId}`);
 });
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.type === "lfs-preview-archive" && _sender.tab && _sender.frameId === 0 && _sender.origin === "https://lichess.org") {
+    void previewArchive(_sender.tab.id, message).then(sendResponse, error => {
+      console.warn("Snapshot-Speicher nicht verfügbar", error);
+      sendResponse(null);
+    });
+    return true;
+  }
   if (message?.type === "deployment-search" && _sender.url?.startsWith(chrome.runtime.getURL("deployment-game.html"))) {
     ensureOffscreenDocument().then(() => chrome.runtime.sendMessage({ ...message, type: "deployment-host" }))
       .then(sendResponse, error => sendResponse({ error: error.message }));
@@ -159,9 +197,25 @@ function resumeSelfPlay() {
     queueSelfPlay(localSelfPlay?.games?.filter(game => game.nodes.length > 1 || game.finished) ?? []));
 }
 
+// A tab may have navigated away before another tab finishes the game.
+async function forgetSelfPlaySnapshots(gameId) {
+  const tabs = new Set(previewWrites.keys());
+  const keys = chrome.storage.session.getKeys ? await chrome.storage.session.getKeys()
+    : Object.keys(await chrome.storage.session.get(null));
+  for (const key of keys) {
+    const match = /^previewSnapshots:(\d+)$/.exec(key);
+    if (match) tabs.add(Number(match[1]));
+  }
+  await Promise.all([...tabs].map(id => previewArchive(id, { action: "end", game: "self:" + gameId })));
+}
+
 chrome.storage.onChanged.addListener(({ localSelfPlay }, area) => {
   if (area !== "local" || !localSelfPlay?.newValue?.games) return;
   const previous = localSelfPlay.oldValue?.games;
+  const ended = localSelfPlay.newValue.lastResult?.gameId;
+  if (ended && !previous?.[ended - 1]?.finished && localSelfPlay.newValue.games[ended - 1]?.finished) {
+    void forgetSelfPlaySnapshots(ended).catch(console.warn);
+  }
   void queueSelfPlay(localSelfPlay.newValue.games.filter((game, i) => game.lastStep !== previous?.[i]?.lastStep && (game.finished || game.nodes.length > 1)));
 });
 chrome.runtime.onStartup.addListener(resumeSelfPlay);

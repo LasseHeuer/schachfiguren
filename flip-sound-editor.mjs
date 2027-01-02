@@ -7,12 +7,16 @@ export function createSoundEditor(panel, save, prefix = "") {
   const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
   let patch, variants, linkedDuration, cursor, drag;
   let key = "level", selected = 0;
-  const points = () => patch.points[key];
+  let variation = false;
+  const spread = () => ((patch.spread ??= {})[key] ??= { amount: 0, points: [[0, 100], [1, 100]], linear: false });
+  const points = () => variation ? spread().points : patch.points[key];
+  const axis = () => variation ? synth.spreadLane : lanes[key];
+  const linear = () => variation ? spread().linear : patch.linear[key];
   const duration = () => patch.sync && !patch.loop ? linkedDuration : patch.duration;
   const svg = tag => document.createElementNS(graph.namespaceURI, tag);
   const x = t => 8 + 304 * t;
-  const y = v => 92 - 84 * toUnit(lanes[key], v);
-  const unitValue = u => Math.round(fromUnit(lanes[key], clamp(u, 0, 1)));
+  const y = v => 92 - 84 * toUnit(axis(), v);
+  const unitValue = u => Math.round(fromUnit(axis(), clamp(u, 0, 1)));
 
   function commit(preview = true) {
     save({ ...patch, variants }, preview);
@@ -35,17 +39,45 @@ export function createSoundEditor(panel, save, prefix = "") {
     miniatures.set(id, { button, path });
     button.onclick = () => {
       key = id;
+      variation = false;
       selected = 0;
       draw();
     };
   }
 
   function draw() {
-    const lane = lanes[key], list = points();
+    const lane = axis(), list = points();
     const [time, value] = list[selected];
     const edge = selected === 0 || selected === list.length - 1;
-    const path = Array.from({ length: 153 }, (_, i) =>
-      x(i / 152) + " " + y(sample(patch, key, i / 152)).toFixed(2)).join("L");
+    const amount = patch.spread?.[key]?.amount ?? 0;
+    const label = lanes[key].label;
+    get("spread").value = amount;
+    get("spread").setAttribute("aria-label", label + " · Zufallsbreite");
+    const amountText = amount && key === "pitch" ? "±" + +(amount * .12).toFixed(2) + " HT" : amount + " %";
+    get("amount").textContent = amountText;
+    get("spread").setAttribute("aria-valuetext", key === "pitch" ? "Bis zu " + +(amount * .12).toFixed(2) + " Halbtöne" : amountText);
+    get("variation").setAttribute("aria-pressed", String(variation));
+    get("variation").textContent = variation ? "Grundkurve" : "Verlauf";
+    get("variation").title = variation ? "Grundkurve bearbeiten" : "Zeitlichen Verlauf der Zufallsbreite bearbeiten";
+    panel.querySelector(".synth-help").textContent = variation
+      ? "Orange regelt die Zufallsbreite von 0 bis 100 % des Reglers. Grün zeigt den Grundwert."
+      : amount ? "Das orange Band zeigt die mögliche Abweichung bei jedem Abspielen."
+      : "Klicken setzt Punkte. Ziehen verschiebt sie. Rechtsklick löscht.";
+    graph.toggleAttribute("data-variation", variation);
+    const upper = [], lower = [], depth = [];
+    const path = Array.from({ length: 153 }, (_, i) => {
+      const t = i / 152, value = sample(patch, key, t);
+      const point = unit => x(t) + " " + (92 - 84 * unit).toFixed(2);
+      if (amount) {
+        const [lo, hi] = synth.bounds(patch, key, t, value);
+        upper.push(point(hi));
+        lower.push(point(lo));
+      }
+      if (variation) depth.push(point(synth.spreadAt(patch, key, t) / 100));
+      return point(toUnit(lanes[key], value));
+    }).join("L");
+    graph.querySelector(".synth-band").setAttribute("d", amount ? "M" + upper.concat(lower.reverse()).join("L") + "Z" : "");
+    graph.querySelector(".synth-depth").setAttribute("d", variation ? "M" + depth.join("L") : "");
     graph.querySelector(".synth-line").setAttribute("d", "M" + path);
     graph.querySelector(".synth-fill").setAttribute("d", "M" + path + "L312 92H8Z");
     graph.querySelector("g").replaceChildren(...list.map(([t, v], i) => {
@@ -58,6 +90,7 @@ export function createSoundEditor(panel, save, prefix = "") {
     }));
     for (const [id, { button, path }] of miniatures) {
       button.setAttribute("aria-pressed", String(key === id));
+      button.toggleAttribute("data-spread", !!patch.spread?.[id]?.amount);
       path.setAttribute("d", "M" + Array.from({ length: 41 }, (_, i) =>
         (i + 1) + " " + (13 - 12 * toUnit(lanes[id], sample(patch, id, i / 40))).toFixed(1)).join("L"));
     }
@@ -67,11 +100,11 @@ export function createSoundEditor(panel, save, prefix = "") {
     get("value").min = lane.min;
     get("value").max = lane.max;
     get("unit").textContent = lane.unit;
-    get("shape").textContent = patch.linear[key] ? "Linear" : "Weich";
+    get("shape").textContent = linear() ? "Linear" : "Weich";
     get("delete").disabled = edge;
     get("add").disabled = list.length >= 24;
     get("ms").textContent = duration() + " ms";
-    graph.setAttribute("aria-description", lane.label + ", Punkt " + (selected + 1) +
+    graph.setAttribute("aria-description", label + (variation ? " Zufallsverlauf" : "") + ", Punkt " + (selected + 1) +
       " von " + list.length + ", " + get("time").value + " ms, " + value + " " + lane.unit);
   }
 
@@ -91,6 +124,7 @@ export function createSoundEditor(panel, save, prefix = "") {
     patch = normalize({ ...(reset ? {} : variants[id]), preset: id, enabled: patch.enabled,
       volume: patch.volume, sync: patch.sync, duration: patch.duration, loop: patch.loop });
     delete variants[id];
+    variation = false;
     selected = 0;
     render();
     commit();
@@ -108,14 +142,25 @@ export function createSoundEditor(panel, save, prefix = "") {
     };
     control.onchange = () => commit();
   }
+  get("spread").oninput = () => {
+    spread().amount = get("spread").valueAsNumber;
+    draw();
+  };
+  get("spread").onchange = () => commit();
+  get("variation").onclick = () => {
+    variation = !variation;
+    selected = 0;
+    draw();
+  };
   get("shape").onclick = () => {
-    patch.linear[key] = !patch.linear[key];
+    if (variation) spread().linear = !spread().linear;
+    else patch.linear[key] = !patch.linear[key];
     draw();
     commit();
   };
 
   function move(time, value) {
-    const list = points(), lane = lanes[key];
+    const list = points(), lane = axis();
     const t = !selected ? 0 : selected === list.length - 1 ? 1 :
       clamp(time, list[selected - 1][0] + .004, list[selected + 1][0] - .004);
     list[selected] = [t, clamp(value, lane.min, lane.max)];
@@ -145,7 +190,7 @@ export function createSoundEditor(panel, save, prefix = "") {
       const width = list[i][0] - list[i - 1][0];
       if (width > gap) { gap = width; t = list[i][0] - width / 2; }
     }
-    if (add(t, Math.round(sample(patch, key, t)))) commit();
+    if (add(t, Math.round(variation ? synth.spreadAt(patch, key, t) : sample(patch, key, t)))) commit();
   };
   for (const id of ["time", "value"]) get(id).onchange = () => {
     const value = get(id).valueAsNumber;
@@ -201,7 +246,7 @@ export function createSoundEditor(panel, save, prefix = "") {
     else if (event.key.startsWith("Arrow")) {
       const dx = Number(event.key === "ArrowRight") - Number(event.key === "ArrowLeft");
       const dy = Number(event.key === "ArrowUp") - Number(event.key === "ArrowDown");
-      const next = unitValue(toUnit(lanes[key], v) + dy * step);
+      const next = unitValue(toUnit(axis(), v) + dy * step);
       move(t + dx * step, dy && next === v ? v + dy : next);
       commit(!event.repeat);
     } else return;
@@ -211,6 +256,7 @@ export function createSoundEditor(panel, save, prefix = "") {
   return {
     show(value, durationMs, syncLabel = "Mit Drehung", replay = false) {
       linkedDuration = durationMs;
+      variation = false;
       get("loop").parentElement.hidden = !replay;
       patch = normalize({ ...value, loop: replay && value?.loop });
       if (!durationMs) patch.sync = false;

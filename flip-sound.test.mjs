@@ -78,6 +78,84 @@ function audioContext() {
     createBuffer: (_, length) => ({ getChannelData: () => new Float32Array(length) }) };
 }
 
+test("random lanes share editor bounds, keep loop seams and sanitize malformed depths", () => {
+  const shape = [[0,100],[.5,0],[1,75]];
+  for (const [key, lane] of Object.entries(synth.lanes)) {
+    const patch = synth.normalize({ loop:true, spread:{ [key]:{ amount:140, points:shape } } });
+    assert.deepEqual(patch.spread[key].points, [[0,100],[.5,0],[1,100]]);
+    assert.equal(patch.spread[key].amount, 100);
+    assert.equal(shape[2][1], 75);
+    assert.deepEqual(synth.normalize(patch), patch);
+    for (let i = 0; i <= 100; i++) {
+      const t = i / 100, value = synth.toUnit(lane, synth.sample(patch, key, t));
+      const [lo, hi] = synth.bounds(patch, key, t);
+      assert.ok(lo >= 0 && hi <= 1 && lo <= value + 1e-8 && hi >= value - 1e-8);
+      if (i === 50) near(lo, hi);
+    }
+  }
+  const bad = synth.normalize({spread:{pan:{amount:Infinity, points:[[0,1],[0,2],[1,3]]}}});
+  assert.deepEqual(bad.spread.pan, {amount:0, linear:false, points:[[0,100],[1,100]]});
+});
+
+test("live preview draws again on each trigger without re-rendering clips or mutating the base", () => {
+  const ctx = audioContext();
+  const draws = [0, 1, .5];
+  const isolated = { document:{ hidden:false, addEventListener() {} }, performance:{ now:() => 5 },
+    Math:Object.assign(Object.create(Math), { random:() => draws.shift() }),
+    OfflineAudioContext: class { constructor() { assert.fail("live preview must not render a fixed clip"); } } };
+  vm.runInNewContext(readFileSync(new URL("./flip-sound.js", import.meta.url), "utf8"), isolated);
+  const fx = isolated.LichessFlipSound;
+  const patch = { tone:"sine", points:{pitch:[[0,440],[1,440]], mix:[[0,100],[1,100]]},
+    spread:{pitch:{amount:100, points:[[0,100],[.5,0],[1,100]]}} };
+  fx.prepare(patch, undefined, 180, false, "preview");
+  for (const hz of [220,880,440]) {
+    const stop = fx.play(patch, 5, 180, false, {ctx}, {channel:"preview"});
+    const pitch = ctx.curves.at(-1).samples;
+    near(pitch[0], hz);
+    near(pitch[128], 440);
+    near(pitch[256], hz);
+    stop();
+  }
+  assert.equal(draws.length, 0);
+  assert.deepEqual(patch.points.pitch, [[0,440],[1,440]]);
+});
+
+test("prepared hover and loop choices stay bounded and never repeat consecutively", async () => {
+  for (const loop of [false, true]) {
+    const ctx = audioContext(), rendered = [];
+    const isolated = { document:{ hidden:false, addEventListener() {} }, performance:{ now:() => 5 },
+      OfflineAudioContext: class {
+        constructor(channels, length, sampleRate) {
+          const offline = audioContext();
+          const buffer = { length, sampleRate, getChannelData: () => new Float32Array(length) };
+          return { ...offline, startRendering: async () => {
+            rendered.push(buffer);
+            return buffer;
+          } };
+        }
+      } };
+    vm.runInNewContext(readFileSync(new URL("./flip-sound.js", import.meta.url), "utf8"), isolated);
+    const fx = isolated.LichessFlipSound, channel = loop ? "movereplay" : "hover";
+    const patch = { duration:150, loop, spread:{pitch:{amount:50}} };
+    fx.prepare(patch, undefined, 150, false, channel);
+    await new Promise(setImmediate);
+    assert.equal(rendered.length, 8);
+    let previous;
+    for (let i = 0; i < 80; i++) {
+      const stop = fx.play(patch, 5, 150, false, {ctx}, {channel});
+      const source = ctx.sources.at(-1);
+      assert.ok(rendered.includes(source.buffer));
+      assert.notEqual(source.buffer, previous);
+      assert.equal(!!source.loop, loop);
+      previous = source.buffer;
+      source.onended();
+      await stop.finished;
+    }
+    assert.equal(rendered.length, 8);
+    assert.equal(ctx.curves.length, 0);
+  }
+});
+
 test("voices have common start/stop times, bounded automation and reusable noise", () => {
   const ctx = audioContext();
   for (const noise of ["white", "pink", "brown"]) {

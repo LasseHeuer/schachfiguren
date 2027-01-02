@@ -48,9 +48,28 @@ piece, square {display:block;position:absolute;width:12.5%;height:12.5%}</style>
     await popup.selectOption("#event-synth-preset", "air");
     await popup.selectOption("#event-synth-preset", "shimmer");
     assert.deepEqual((await storage()).hover.patch.points, edited.points);
+    await popup.click('#sound-editor [data-lane="pitch"]');
+    await popup.locator("#event-synth-spread").press("ArrowRight");
+    await popup.locator("#event-synth-spread").press("PageUp");
+    assert.ok(await popup.locator("#sound-editor .synth-band").getAttribute("d"));
+    await popup.click("#event-synth-variation");
+    await popup.click("#event-synth-add");
+    await popup.fill("#event-synth-value", "0");
+    await popup.press("#event-synth-value", "Enter");
+    const spread = (await storage()).hover.patch.spread.pitch;
+    assert.ok(spread.amount > 0);
+    assert.deepEqual(spread.points, [[0,100],[.5,0],[1,100]]);
+    assert.deepEqual((await storage()).hover.patch.points, edited.points);
+    assert.ok(await popup.locator("#sound-editor .synth-depth").getAttribute("d"));
+    await popup.click("#event-synth-variation");
+    await popup.click('#sound-editor [data-lane="high"]');
+    assert.equal(await popup.inputValue("#event-synth-spread"), "0");
+    await popup.click('#sound-editor [data-lane="pitch"]');
+    assert.equal(await popup.inputValue("#event-synth-spread"), String(spread.amount));
     if (process.env.SOUND_SCREENSHOT) await popup.screenshot({path:process.env.SOUND_SCREENSHOT});
     assert.ok(await popup.evaluate(() => document.documentElement.scrollWidth <= 340));
     assert.equal(await popup.isVisible("#event-synth-loop"), false);
+    await popup.click('#sound-editor [data-lane="level"]');
     await activate("movereplay");
     await popup.uncheck("#event-synth-sync");
     await popup.check("#event-synth-loop");
@@ -79,6 +98,7 @@ piece, square {display:block;position:absolute;width:12.5%;height:12.5%}</style>
     assert.equal(await popup.isVisible("#event-synth-loop"), false);
     await popup.selectOption("#sound-copy", "hover");
     assert.deepEqual((await storage()).move.patch.points, edited.points);
+    assert.deepEqual((await storage()).move.patch.spread.pitch, spread);
     await popup.selectOption("#event-synth-preset", "wood");
     await popup.click(".sound-select-trigger");
     await popup.getByRole("option", {name:/choose.wav/}).click();
@@ -232,7 +252,8 @@ piece, square {display:block;position:absolute;width:12.5%;height:12.5%}</style>
     await page.waitForFunction(() => calls.some(([key]) => key === "previewmove"));
     await page.keyboard.press("1");
     await page.keyboard.press("s");
-    await page.keyboard.press("1");
+    await page.locator("#lfs-preview-snapshots [data-base]").evaluate(button => button.click());
+    await page.locator("#lfs-preview-snapshots [data-slot]").evaluate(button => button.click());
     const preview = await page.evaluate(() => calls.map(([key]) => key));
     console.log("Preview", preview);
     assert.deepEqual(preview.filter(key => key !== "select"), ["previewon", "previewmove", "snapshotsave", "snapshotload", "snapshotload"]);
@@ -296,6 +317,17 @@ piece, square {display:block;position:absolute;width:12.5%;height:12.5%}</style>
     assert.equal(file.ok, true);
     console.log("Native output, cached file voices and offscreen playback passed");
 
+    const archives = () => popup.evaluate(async () =>
+      Object.keys(await chrome.storage.session.get(null)).filter(key => key.startsWith("previewSnapshots:")));
+    assert.equal((await archives()).length, 1);
+    await page.reload();
+    await page.waitForSelector("#lfs-preview-snapshots [data-slot]");
+    await page.locator("#lfs-preview-snapshots [data-slot]").evaluate(button => button.click());
+    assert.match(await page.getAttribute("#lfs-move-preview", "data-position"), /4P3.* b$/);
+    await page.close();
+    for (let i = 0; i < 50 && (await archives()).length; i++) await popup.waitForTimeout(20);
+    assert.deepEqual(await archives(), []);
+    console.log("Snapshot reload and tab cleanup passed");
     assert.deepEqual(errors, []);
   } finally {
     if (errors.length) console.error(errors);

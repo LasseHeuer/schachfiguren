@@ -2734,6 +2734,11 @@
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
+    // Self Play can be completed in another tab.
+    const result = changes.localSelfPlay?.newValue?.lastResult;
+    if (result && changes.localSelfPlay.oldValue?.lastResult?.gameId !== result.gameId) {
+      globalThis.LichessMovePreview?.endGame?.("self:" + result.gameId);
+    }
     if (changes.lfsZenByMode) zenModePreferences = changes.lfsZenByMode.newValue ?? {};
     const changedKeys = Object.keys(changes);
     if (changes.soundReverb) {

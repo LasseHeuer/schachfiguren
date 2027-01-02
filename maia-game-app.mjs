@@ -303,7 +303,7 @@ window.addEventListener("keydown", event => {
   }
   if (step) event.preventDefault();
   else if (key !== "AltGraph" && code !== "AltRight" && !(key === "Alt" && location === 2) && key.toLowerCase() !== "p"
-    && !(plain && /^[s0-9]$/i.test(key))) return;
+    && !(plain && key.toLowerCase() === "s")) return;
   window.parent.postMessage({ type: "lfs-maia-preview-shortcut", key, code, location, repeat,
     ctrlKey, metaKey, altKey, shiftKey }, "https://lichess.org");
 }, true);
@@ -534,6 +534,8 @@ function renderBoard({ flip = false, entering = false, committedMove, soundSan, 
     // Send SAN with the first displayed position. Persistence can complete
     // many frames later, when the next board is already ready to turn.
     window.parent.postMessage({ type: "lfs-maia-board-state", flip, entering, finishedTransition,
+      previewGame: selfPlay ? "self:" + game.tree.id : game.previewGame,
+      previewNode: selfPlay ? selfPlaySnapshot().nodeId : game.view ?? game.moves.length,
       soundSan: committedMove ? makeSan(source, committedMove) : soundSan, beforeFlip: !!committedMove,
       clockId: gameClock && !savingSelfPlay ? clockId : null, fen: positionToFen(position).replace(/\[.*\]/, ""),
       replay: selfPlay && flip ? game.history.slice(-11, -1).map(entry => ({
@@ -693,6 +695,7 @@ function updateGameLabels() {
 function startGame(setup) {
   const playerColor = setup.playerColor;
   game = {
+    previewGame: "bot:" + crypto.randomUUID(),
     variant: setup.variant,
     seed: setup.seed,
     position: positionFromFen(setup.fen),
@@ -1241,6 +1244,7 @@ async function saveSelfPlayMove(move, resign = false) {
       if (outcome) notifyResultSound(outcome.winner ? "win" : "draw");
     }
     const finished = result && (timeout || resign || (playedMove && selfPlayState.lastResult?.gameId === gameId));
+    if (finished) notifyParent("preview-end", { game: "self:" + gameId });
     const finishedTransition = finished ? selfPlayState.lastResult?.winner ?? true : false;
     if (selfPlayState.active) {
       showSelfPlayActive(selfPlayState.active, playedMove || finishedTransition, finishedTransition);
@@ -1739,6 +1743,7 @@ async function unlockBotLevel(finishedGame) {
 function finishGame(result, message, reason) {
   if (!game || game.ended) return;
   game.ended = true;
+  notifyParent("preview-end", { game: game.previewGame });
   game.result = result;
   notifyResultSound(result);
   if (!isLc0() && game.ratingEligible !== false && result === "win" &&

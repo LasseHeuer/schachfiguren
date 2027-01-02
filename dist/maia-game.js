@@ -2951,7 +2951,7 @@
       return;
     }
     if (step) event.preventDefault();
-    else if (key !== "AltGraph" && code !== "AltRight" && !(key === "Alt" && location2 === 2) && key.toLowerCase() !== "p" && !(plain && /^[s0-9]$/i.test(key))) return;
+    else if (key !== "AltGraph" && code !== "AltRight" && !(key === "Alt" && location2 === 2) && key.toLowerCase() !== "p" && !(plain && key.toLowerCase() === "s")) return;
     window.parent.postMessage({
       type: "lfs-maia-preview-shortcut",
       key,
@@ -3176,6 +3176,8 @@
         flip,
         entering,
         finishedTransition,
+        previewGame: selfPlay ? "self:" + game.tree.id : game.previewGame,
+        previewNode: selfPlay ? selfPlaySnapshot().nodeId : game.view ?? game.moves.length,
         soundSan: committedMove ? makeSan(source, committedMove) : soundSan,
         beforeFlip: !!committedMove,
         clockId: gameClock && !savingSelfPlay ? clockId : null,
@@ -3340,6 +3342,7 @@
   function startGame(setup) {
     const playerColor = setup.playerColor;
     game = {
+      previewGame: "bot:" + crypto.randomUUID(),
       variant: setup.variant,
       seed: setup.seed,
       position: positionFromFen(setup.fen),
@@ -3880,6 +3883,7 @@
         if (outcome) notifyResultSound(outcome.winner ? "win" : "draw");
       }
       const finished = result && (timeout || resign || playedMove && selfPlayState.lastResult?.gameId === gameId);
+      if (finished) notifyParent("preview-end", { game: "self:" + gameId });
       const finishedTransition = finished ? selfPlayState.lastResult?.winner ?? true : false;
       if (selfPlayState.active) {
         showSelfPlayActive(selfPlayState.active, playedMove || finishedTransition, finishedTransition);
@@ -4379,6 +4383,7 @@
   function finishGame(result, message, reason) {
     if (!game || game.ended) return;
     game.ended = true;
+    notifyParent("preview-end", { game: game.previewGame });
     game.result = result;
     notifyResultSound(result);
     if (!isLc0() && game.ratingEligible !== false && result === "win" && game.lowestBotElo === unlockedBotElo[botProfileKey(game.engine, game.variant)]) void unlockBotLevel(game);

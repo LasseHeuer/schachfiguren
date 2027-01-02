@@ -27,6 +27,7 @@
   let pageDataText = null;
   const pageDataFens = new Map();
   let pageVariantKey = "standard";
+  let pageGameId;
   let mainFenInfo = null;
 
   function getWrapper(board) {
@@ -185,6 +186,7 @@
     if (!text) return pageDataFens;
     try {
       const data = JSON.parse(text);
+      pageGameId = data?.cfg?.data?.game?.id ?? data?.data?.game?.id ?? data?.game?.id;
       pageVariantKey = data?.cfg?.data?.game?.variant?.key ?? data?.data?.game?.variant?.key
         ?? data?.game?.variant?.key ?? pageVariantKey;
       const collect = (value, depth = 0) => {
@@ -224,20 +226,24 @@
 
   window.addEventListener("message", event => {
     if (event.source !== window || event.origin !== location.origin || event.data?.channel !== "lfs-move-preview-fen") return;
+    if (localPosition) return;
     const identity = typeof event.data.identity === "string" ? event.data.identity : null;
     const variant = typeof event.data.variant === "string" ? event.data.variant : null;
     const state = mainFenInfo && mainFenInfo.fen === event.data.fen ? mainFenInfo.state : boardLogic.parseFen(event.data.fen);
     if (!state) return;
+    const changedNode = identity !== mainFenInfo?.identity;
     mainFenInfo = {
       fen: event.data.fen,
       variant, identity, state, placement: boardLogic.getPlacement(state)
     };
+    if (event.data.finished === true && identity && gameKey() === "game:" + identity.split(":", 1)[0]) endGame();
     const rightsKey = value => `${[...value.castling].sort().join("")}|${value.enPassant ? `${value.enPassant.row},${value.enPassant.col}` : "-"}`;
     const stateChanged = base => (mainFenInfo.identity && base.identity !== mainFenInfo.identity)
       || mainFenInfo.placement !== boardLogic.getPlacement(base)
       || state.turn !== base.turn || rightsKey(state) !== rightsKey(base);
     if (active && stateChanged(active.baseState)) restore();
     if (pendingPromotion && !active && stateChanged(pendingPromotion.state)) cancelPromotion();
+    if (changedNode && locked && !active && snapshotGames.size && snapshotGames.has(gameKey())) requestAnimationFrame(() => reopenSnapshots());
     if (pending && !active) {
       const refreshed = readBaseState(pending.board);
       if (refreshed && boardLogic.getPlacement(refreshed) === boardLogic.getPlacement(pending.state)) pending.state = refreshed;
@@ -287,7 +293,14 @@
     const displayedTurn = getTurn(board, parsed.position, lastMove);
     const placement = boardLogic.getPlacement({ board: parsed.position });
     // The current analysis node already has authoritative turn, castling and en passant rights.
-    const mainMatches = mainFenInfo?.placement === placement && (!displayedTurn || mainFenInfo.state.turn === displayedTurn);
+    if (localPosition) {
+      const fen = board.closest(".round__app")?.dataset.fen;
+      if (fenPlacement(fen) === placement) {
+        const state = boardLogic.parseFen(fen);
+        if (state) return { ...state, board: parsed.position, blackOrientation: parsed.blackOrientation, lastMove, identity: null };
+      }
+    }
+    const mainMatches = !localPosition && mainFenInfo?.placement === placement && (!displayedTurn || mainFenInfo.state.turn === displayedTurn);
     if (mainMatches) {
       if (!mainFenInfo.variant) readPageDataFens();
       if (!["standard", "fromPosition"].includes(getVariantKey())) return null;
@@ -322,7 +335,7 @@
   }
 
   function getVariantKey() {
-    if (mainFenInfo?.variant) return mainFenInfo.variant;
+    if (!localPosition && mainFenInfo?.variant) return mainFenInfo.variant;
     const match = location.pathname.match(/^\/analysis\/([^/]+)/);
     return match?.[1] === "standard" || match?.[1] === "fromPosition" ? match[1] : pageVariantKey;
   }
@@ -1213,7 +1226,7 @@
     pending = null;
     cancelPromotion();
     if (!session) return;
-    closeLockPrompt(session);
+    clearTimeout(session.gapTimer);
     stopReplay(session);
     session.stepMotion?.cancel();
     if (session.overlay) globalThis.LichessCaptureAnimation?.clear(session.overlay);
@@ -1313,13 +1326,185 @@
     documentObserver.observe(document.documentElement, { childList: true, subtree: true });
   }
 
+  // Only moves and tree edges survive a preview. The session owns all DOM
+  // nodes, board arrays, observers and animations, never the archive.
+  const snapshotGames = new Map();
+  let localPosition = null, loaded = false;
+  const changedDuringLoad = new Set();
+
+  // Spectator rounds can end while the preview is closed. Observe only a
+  // round with saved positions and stop as soon as the result arrives.
+  let watchedRound;
+  function watchRound() {
+    if (watchedRound && !watchedRound.round.isConnected) unwatchRound(watchedRound.game);
+    if (watchedRound || localPosition || !snapshotGames.size) return;
+    const game = gameKey();
+    if (!game.startsWith("game:") || !snapshotGames.has(game)) return;
+    const round = document.querySelector(".round__app");
+    const result = ".result-wrap, .follow-up .new-opponent";
+    if (!round || round.querySelector(result)) return;
+    const observer = new MutationObserver(records => {
+      for (const record of records) {
+        if (!record.addedNodes.length || record.target.closest(".main-board")) continue;
+        if (round.querySelector(result)) endGame(game);
+        break;
+      }
+    });
+    watchedRound = { game, observer, round };
+    observer.observe(round, { childList: true, subtree: true });
+  }
+
+  function unwatchRound(game) {
+    if (watchedRound?.game !== game) return;
+    watchedRound.observer.disconnect();
+    watchedRound = null;
+  }
+
+  function gameKey() {
+    if (localPosition) return localPosition.game;
+    const id = mainFenInfo?.identity?.split(":", 1)[0] || pageGameId;
+    const route = location.pathname.match(/^\/(?:game\/)?(\w{8})(?:\w{4}|[wb])?(?:\/(?:white|black))?\/?$/);
+    return id && id !== "synthetic" ? "game:" + id : route ? "game:" + route[1] : "page:" + location.pathname;
+  }
+
+  function positionKey(state) {
+    return JSON.stringify([analysisMode, localPosition?.node ?? state.identity, state.fullmove,
+      boardLogic.getPlacement(state), state.turn, [...state.castling].sort().join(""),
+      state.enPassant && boardLogic.squareKey(state.enPassant)]);
+  }
+
+  function archiveRequest(action, data = {}) {
+    if (!globalThis.chrome?.runtime?.id || !chrome.runtime.sendMessage) return Promise.resolve(null);
+    return chrome.runtime.sendMessage({ type: "lfs-preview-archive", action, ...data }).catch(error => {
+      console.warn("Snapshot-Sitzung nicht verfügbar", error);
+      return null;
+    });
+  }
+
+  function saveSnapshots(session) {
+    const { game, position } = session;
+    const nodes = [], slots = [], ids = new Map([[session.baseState, 0]]);
+    // A shared prefix is encoded once, including any promotion choice.
+    const stack = session.snapshotBase.children.slice().reverse();
+    while (stack.length) {
+      const line = stack.pop();
+      const key = line.tile.dataset.slot;
+      for (let i = line.children.length - 1; i >= 0; i--) stack.push(line.children[i]);
+      let fork = line.index;
+      while (fork > 0 && !ids.has(line.states[fork])) fork--;
+      for (let i = fork + 1; i <= line.index; i++) {
+        const { from, to } = line.moves[i - 1];
+        const role = line.states[i].board[to.row][to.col][1];
+        const promotion = line.states[i - 1].board[from.row][from.col][1] === "P" && role !== "P" ? role : "";
+        ids.set(line.states[i], nodes.push([ids.get(line.states[i - 1]), boardLogic.squareKey(from) + boardLogic.squareKey(to) + promotion]));
+      }
+      slots.push([key, ids.get(line.states[line.index]), line.parent.tile.dataset.slot ?? null]);
+    }
+    const value = slots.length ? { nodes, slots } : null;
+    const positions = snapshotGames.get(game) ?? new Map();
+    if (value) positions.set(position, value);
+    else positions.delete(position);
+    if (positions.size) {
+      snapshotGames.set(game, positions);
+      watchRound();
+    } else {
+      snapshotGames.delete(game);
+      unwatchRound(game);
+    }
+    if (!loaded) changedDuringLoad.add(JSON.stringify([game, position]));
+    void archiveRequest("put", { game, position, value });
+  }
+
+  function addSnapshot(session, key, line, parent) {
+    session.snapshots.set(key, line);
+    session.snapshotByState.set(line.states[line.index], line);
+    line.tile = createSnapshotTile(session, key, line);
+    line.parent = parent;
+    parent.children.push(line);
+    session.snapshotList.append(line.tile);
+  }
+
+  function readSnapshots(session) {
+    const saved = snapshotGames.get(session.game)?.get(session.position);
+    if (!saved) return;
+    // Replay each edge just once. Reference identity is used by fork
+    // detection and the highlight of the nearest saved ancestor.
+    const tree = [{ state: session.baseState, pieceIds: session.pieceIdStates[0] }];
+    for (const [parent, uci] of saved.nodes) {
+      const prev = tree[parent];
+      const from = boardLogic.parseSquare(uci.slice(0, 2)), to = boardLogic.parseSquare(uci.slice(2, 4));
+      if (!prev || !from || !to || !prev.state.board[from.row][from.col]) return;
+      const state = previewMove(prev.state, from, to, uci[4] ?? "Q");
+      if (!state) return;
+      const pieceIds = movePieceIds(prev.state, prev.pieceIds, from, to, analysisMode);
+      tree.push({ state, pieceIds, prev, move: { from, to, pieceId: prev.pieceIds[from.row][from.col],
+        color: prev.state.board[from.row][from.col][0], captured: prev.state.board[to.row][to.col] } });
+    }
+    for (const [key, id, parentKey] of saved.slots) {
+      const path = [];
+      for (let node = tree[id]; node; node = node.prev) path.push(node);
+      if (path.length < 2) continue;
+      path.reverse();
+      const line = { index: path.length - 1, children: [], states: path.map(node => node.state),
+        pieceIdStates: path.map(node => node.pieceIds), moves: path.slice(1).map(node => node.move) };
+      addSnapshot(session, key, line, session.snapshots.get(parentKey) ?? session.snapshotBase);
+    }
+    layoutSnapshotTree(session);
+  }
+
+  function reopenSnapshots(board = getCurrentMainBoard()) {
+    if (!locked || active || pending || pendingPromotion || !board || !isPreviewEnabled()) return;
+    const saved = snapshotGames.get(gameKey());
+    if (!saved) return;
+    const state = readBaseState(board);
+    if (!state || !saved.has(positionKey(state))) return;
+    const session = startSession(board, state);
+    if (session) render(session);
+  }
+
+  function endGame(game = gameKey()) {
+    unwatchRound(game);
+    if (active?.game === game || ((pending || pendingPromotion) && game === gameKey())) restore();
+    if (!loaded) changedDuringLoad.add(game);
+    if (snapshotGames.delete(game) || !loaded) void archiveRequest("end", { game });
+  }
+
+  function setLocalPosition(game, node) {
+    if (!game ? !localPosition : localPosition?.game === game && localPosition?.node === node) return;
+    if (active || pending || pendingPromotion) restore();
+    const previous = localPosition?.game;
+    localPosition = game ? { game, node } : null;
+    if (previous?.startsWith("bot:") && previous !== game) endGame(previous);
+    if (locked && snapshotGames.has(game)) requestAnimationFrame(() => reopenSnapshots());
+  }
+
+  function loadArchive() {
+    void archiveRequest("get").then(games => {
+      for (const [game, rows] of games ?? []) {
+        if (changedDuringLoad.has(game)) continue;
+        const positions = snapshotGames.get(game) ?? new Map();
+        for (const [key, data] of rows) {
+          if (!changedDuringLoad.has(JSON.stringify([game, key]))) positions.set(key, data);
+        }
+        if (positions.size) snapshotGames.set(game, positions);
+      }
+      loaded = true;
+      changedDuringLoad.clear();
+      watchRound();
+      if (active?.snapshotPanel && !active.snapshots.size && !active.replay?.closing) {
+        readSnapshots(active);
+        syncSnapshotPanel(active);
+      } else if (locked && settings && snapshotGames.size) reopenSnapshots();
+    });
+  }
+
   function startSession(board, baseState, bounds) {
     const wrapper = getWrapper(board);
     if (!wrapper) return null;
     const session = {
       board, wrapper, bounds: bounds ?? measureLayers(board, wrapper), baseState, states: [baseState], moves: [], index: 0,
       pieceIdStates: [createPieceIds(baseState.board)], snapshots: new Map(),
-      blackOrientation: baseState.blackOrientation, baseIdentity: baseState.identity,
+      blackOrientation: baseState.blackOrientation, game: gameKey(), position: positionKey(baseState),
       provisional: false, dragPreview: null, dragPreviewKey: null,
       overlay: null, svg: null, wheelDelta: 0
     };
@@ -1492,7 +1677,7 @@
     };
   }
 
-  // A digit can save the displayed position before a second click confirms
+  // S can save the displayed position before a second click confirms
   // the move. Keep the candidate and its turn together, leaving the working line intact.
   function copyVisibleLine(session) {
     const line = copyPreviewLine(visibleLine(session));
@@ -1521,8 +1706,7 @@
 
   function clearSnapshotHover(session) {
     if (!session?.hoverSnapshot || active !== session) return;
-    resetSnapshotHover(session);
-    render(session);
+    playPreview(session, session);
   }
 
   // A state object belongs to one exact ply of one variation. A transposition
@@ -1578,6 +1762,7 @@
     parent.children.splice(parent.children.indexOf(snapshot), 1, ...children);
     for (const child of children) child.parent = parent;
     tile.remove();
+    saveSnapshots(session);
     layoutSnapshotTree(session);
     if (session.hoverSnapshot) clearSnapshotHover(session);
     else syncSnapshotPanel(session);
@@ -1599,26 +1784,19 @@
 
   function useSnapshot(session, key) {
     if (active !== session || session.replay?.closing) return;
-    if (key === "+") {
-      key = [..."1234567890"].find(digit => !session.snapshots.has(digit));
-      if (!key) {
-        let next = 11;
-        while (session.snapshots.has(String(next))) next++;
-        key = String(next);
-      }
-    }
     const snapshot = session.snapshots.get(key);
-    if (key !== "s" && !snapshot) {
+    if (key === "+") {
       if (pendingPromotion || (pending && !pending.waiting)) return;
       const line = { ...copyVisibleLine(session), children: [] };
       if (!line.index) return;
+      if (!session.snapshotPanel) createSnapshotPanel(session);
+      session.provisional = false;
+      let id = 1;
+      while (session.snapshots.has(String(id))) id++;
+      key = String(id);
       const parent = snapshotAncestor(session, line.index - 1, line.states);
-      session.snapshots.set(key, line);
-      session.snapshotByState.set(line.states[line.index], line);
-      line.tile = createSnapshotTile(session, key, line);
-      line.parent = parent;
-      parent.children.push(line);
-      session.snapshotList.append(line.tile);
+      addSnapshot(session, key, line, parent);
+      saveSnapshots(session);
       layoutSnapshotTree(session);
       syncSnapshotPanel(session);
       globalThis.LichessSoundCatalog?.emit("snapshotsave");
@@ -1746,11 +1924,10 @@
     button.type = "button";
     const state = snapshot.states[snapshot.index];
     button.style.setProperty("--lfs-snapshot-turn", state.turn === "w" ? "var(--lfs-white-piece-color)" : "var(--lfs-black-piece-color)");
-    if (key === "s") button.dataset.base = "";
+    if (key === "base") button.dataset.base = "";
     else button.dataset.slot = key;
-    if (key.length === 1) button.setAttribute("aria-keyshortcuts", key.toUpperCase());
-    button.setAttribute("aria-label", key === "s" ? "Zur Ausgangsstellung der Vorschau" : "Snapshot " + key + " wiederherstellen");
-    if (key === "s") button.append(LichessIcons.create("snapshotStart", 16));
+    button.setAttribute("aria-label", key === "base" ? "Zur Ausgangsstellung der Vorschau" : "Snapshot " + key + " wiederherstellen");
+    if (key === "base") button.append(LichessIcons.create("snapshotStart", 16));
     else {
       button.setAttribute("aria-description", "Rechtsklick löscht diesen Snapshot und behält seine Fortsetzungen.");
       button.append(snapshotDiagram(state));
@@ -1781,21 +1958,31 @@
     panel.id = "lfs-preview-snapshots";
     panel.setAttribute("role", "group");
     panel.setAttribute("aria-label", "Snapshots der Vorschau");
-    // Keep the last board and its highlight through gaps, including empty
-    // cells between branches. Only a new tile changes the preview.
-    panel.addEventListener("pointerleave", () => clearSnapshotHover(session));
+    // Bridge narrow gaps on the way to another tile. Resting over an empty
+    // grid cell has the same effect as leaving the panel.
+    panel.addEventListener("pointerover", event => {
+      clearTimeout(session.gapTimer);
+      if (session.hoverSnapshot && !event.target.closest("button")) {
+        session.gapTimer = setTimeout(() => clearSnapshotHover(session), 120);
+      }
+    });
+    panel.addEventListener("pointerleave", () => {
+      clearTimeout(session.gapTimer);
+      clearSnapshotHover(session);
+    });
     const list = document.createElement("div");
     list.className = "lfs-snapshot-list";
     const add = document.createElement("button");
     add.type = "button";
     add.className = "lfs-snapshot-add";
-    add.title = "Aktuelle Stellung als Snapshot speichern";
+    add.title = "Aktuelle Stellung als Snapshot speichern (S)";
+    add.setAttribute("aria-keyshortcuts", "S");
     add.setAttribute("aria-label", add.title);
     add.append(LichessIcons.create("plus", 18));
     add.addEventListener("pointerenter", () => clearSnapshotHover(session));
     add.addEventListener("click", () => useSnapshot(session, "+"));
     const base = { ...copyPreviewLine(session, 0), children: [] };
-    base.tile = createSnapshotTile(session, "s", base);
+    base.tile = createSnapshotTile(session, "base", base);
     panel.append(base.tile, list, add);
     session.snapshotBase = base;
     session.snapshotByState = new WeakMap();
@@ -1803,6 +1990,7 @@
     session.snapshotList = list;
     alignSnapshotPanel(session, session.board.getBoundingClientRect());
     session.wrapper.insertBefore(panel, session.mixOverlay);
+    readSnapshots(session);
   }
 
   function syncSnapshotPanel(session) {
@@ -1832,68 +2020,6 @@
   let modeButton, lockButton;
   const lockKey = "lfs-preview-lock";
   let locked = sessionStorage.getItem(lockKey) === "1";
-  let lastPointerX, lastPointerY;
-
-  function positionLockPrompt(dialog) {
-    const { width, height } = dialog.getBoundingClientRect();
-    const x = lastPointerX ?? innerWidth / 2, y = lastPointerY ?? innerHeight / 2;
-    const top = y + 12 + height <= innerHeight - 8 ? y + 12 : y - height - 12;
-    dialog.style.left = Math.max(8, Math.min(x - width / 2, innerWidth - width - 8)) + "px";
-    dialog.style.top = Math.max(8, Math.min(top, innerHeight - height - 8)) + "px";
-  }
-
-  function closeLockPrompt(session) {
-    const dialog = session.lockPrompt;
-    if (!dialog) return;
-    session.lockPrompt = null;
-    dialog.close();
-    dialog.remove();
-  }
-
-  function requestLockToggle(board) {
-    const session = active;
-    if (!session?.snapshots.size) return toggleLock(board);
-    if (session.lockPrompt || session.replay?.closing) return;
-    const dialog = session.lockPrompt = document.createElement("dialog");
-    dialog.id = "lfs-preview-lock-prompt";
-    const title = document.createElement("strong");
-    title.id = dialog.id + "-title";
-    title.textContent = locked ? "Vorschau beenden?" : "Dauerhafte Vorschau aktivieren?";
-    const detail = document.createElement("span");
-    detail.id = dialog.id + "-detail";
-    const count = session.snapshots.size;
-    detail.textContent = locked
-      ? (count === 1 ? "1 Slot wird gelöscht." : count + " Slots werden gelöscht.")
-      : (count === 1 ? "1 Slot bleibt erhalten." : count + " Slots bleiben erhalten.");
-    dialog.setAttribute("aria-labelledby", title.id);
-    dialog.setAttribute("aria-describedby", detail.id);
-    const mark = document.createElement("span");
-    mark.className = "lfs-preview-lock-mark";
-    mark.setAttribute("aria-hidden", "true");
-    const cancel = document.createElement("button");
-    const confirm = document.createElement("button");
-    cancel.type = confirm.type = "button";
-    cancel.append(LichessIcons.create("undo", 16), "Abbrechen");
-    confirm.append(LichessIcons.create(locked ? "remove" : "eye", 16), locked ? "Beenden" : "Aktivieren");
-    dialog.append(mark, title, detail, cancel, confirm);
-    cancel.addEventListener("click", () => closeLockPrompt(session));
-    confirm.addEventListener("click", () => {
-      if (active !== session || session.lockPrompt !== dialog) return;
-      closeLockPrompt(session);
-      toggleLock(session.board);
-    });
-    dialog.addEventListener("cancel", () => closeLockPrompt(session));
-    dialog.addEventListener("click", event => {
-      if (event.target !== dialog) return;
-      const rect = dialog.getBoundingClientRect();
-      if (event.clientX < rect.left || event.clientX >= rect.right ||
-          event.clientY < rect.top || event.clientY >= rect.bottom) closeLockPrompt(session);
-    });
-    document.body.append(dialog);
-    dialog.showModal();
-    positionLockPrompt(dialog);
-  }
-
   function toggleLock(board) {
     locked = !locked;
     globalThis.LichessSoundCatalog?.emit(locked ? "previewon" : "previewoff");
@@ -1911,6 +2037,7 @@
       }
       if (active) rewind(active);
     }
+    if (locked && !active && snapshotGames.size) reopenSnapshots(board);
     if (!active && board && idleMix?.board === board && idleMix.wrapper === getWrapper(board)
       && idleMix.mixOverlay.parentElement === idleMix.wrapper && lockButton?.isConnected) {
       showTint(idleMix.mixOverlay, locked);
@@ -1931,7 +2058,7 @@
       lockButton.id = lockKey;
       lockButton.title = "Dauerhafte Vorschau (AltGr)";
       lockButton.setAttribute("aria-label", lockButton.title);
-      lockButton.addEventListener("click", () => requestLockToggle(getCurrentMainBoard()));
+      lockButton.addEventListener("click", () => toggleLock(getCurrentMainBoard()));
       lockButton.append(LichessIcons.create("eye"));
       modeButton = document.createElement("button");
       modeButton.type = "button";
@@ -1960,6 +2087,7 @@
     document.body.append(notice);
     setTimeout(() => notice.remove(), 1000);
     syncModeButton();
+    if (locked && snapshotGames.size) reopenSnapshots();
   }
 
   let replayModule;
@@ -1992,18 +2120,21 @@
       session.stepMotion = null;
       globalThis.LichessCaptureAnimation?.clear(session.overlay);
     }
+    // Returning from hover targets the editable cursor, even when it is
+    // between saved positions or on a different branch.
+    const returning = snapshot === session;
     const to = snapshot ?? session.snapshotBase;
     const requested = performance.now();
-    const interval = snapshot && session.hoverSnapshot && (session.replay || session.fastHover)
+    const interval = snapshot && !returning && session.hoverSnapshot && (session.replay || session.fastHover)
       ? requested - session.hoverTime : Infinity;
     session.hoverTime = requested;
     session.fastHover = interval < 180;
     stopReplay(session, false, true);
-    session.hoverSnapshot = snapshot;
+    session.hoverSnapshot = returning ? null : snapshot;
     function finish() {
       stopReplay(session, true);
       if (!snapshot) return restore();
-      markSnapshot(session, snapshot);
+      markSnapshot(session, session.hoverSnapshot);
       render(session);
     }
     const replay = session.replay = { current: from, closing: !snapshot };
@@ -2021,7 +2152,7 @@
       const { states, moves, pieceIdStates } = line;
       const capture = !replay.rapid && captureStep(replay.current, line, index, ms);
       replay.current = { states, moves, pieceIdStates, index };
-      if (snapshot) markSnapshot(session, states[index] === to.states[to.index] ? to : snapshotAncestor(session, index, states));
+      if (snapshot) markSnapshot(session, states[index] === to.states[to.index] ? session.hoverSnapshot : snapshotAncestor(session, index, states));
       if (replay.rapid) return renderRapidStep(session, line, index, ms);
       if (ms > 0) session.overlay.style.setProperty("--lfs-replay-time", ms + "ms");
       else session.overlay.style.removeProperty("--lfs-replay-time");
@@ -2079,9 +2210,6 @@
   }
 
   document.addEventListener("pointerdown", event => {
-    lastPointerX = event.clientX;
-    lastPointerY = event.clientY;
-    if (active?.lockPrompt) return;
     if (lockButton?.contains(event.target) || active?.snapshotPanel?.contains(event.target)) return;
     clearSnapshotHover(active);
     if (pendingPromotion) {
@@ -2110,6 +2238,10 @@
     const board = getBoardFromEvent(event);
     if (!board || !getWrapper(board) || board.id === "lfs-pv-preview" || board.id === previewBoardId) return;
     if (active?.replay?.closing) restore();
+    if (active?.replay && !active.hoverSnapshot) {
+      stopReplay(active);
+      render(active);
+    }
     requestMainFen();
     stopEvent(event);
     if (active && active.board !== board) restore();
@@ -2165,9 +2297,6 @@
   }, true);
 
   document.addEventListener("pointermove", event => {
-    lastPointerX = event.clientX;
-    lastPointerY = event.clientY;
-    if (active?.lockPrompt) return;
     if (pending?.waiting && event.pointerType === "mouse" && !event.buttons) {
       scheduleDragVisual(pending, event);
       return;
@@ -2184,11 +2313,6 @@
     if (drag.frame) cancelAnimationFrame(drag.frame);
     drag.frame = 0;
     pending = null;
-    if (active?.lockPrompt) {
-      clearDragVisual(drag);
-      resetSessionDragPreview(drag);
-      return;
-    }
     updateDragVisual(drag, event.clientX, event.clientY);
     const { target, targetKey, board, source, state } = drag;
     const release = getSquareAtPoint(board, event.clientX, event.clientY);
@@ -2231,12 +2355,6 @@
 
   function handlePreviewShortcut(event) {
     if (event.isComposing || !isPreviewEnabled()) return false;
-    if (active?.lockPrompt) {
-      if (event.key === "Escape") closeLockPrompt(active);
-      // Leave keyboard navigation and native button activation to the dialog.
-      event.stopImmediatePropagation?.();
-      return !["Tab", "Enter", " "].includes(event.key);
-    }
     const altGr = event.key === "AltGraph" || event.code === "AltRight" ||
       (event.key === "Alt" && event.location === 2);
     const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
@@ -2250,15 +2368,15 @@
       }
       return true;
     }
-    if (plain && active?.snapshotPanel && !active.replay?.closing && /^[s0-9]$/.test(key) && !event.target?.closest?.("select")) {
-      if (!event.repeat) useSnapshot(active, key);
+    if (plain && key === "s" && (active?.snapshotPanel || active?.dragPreview) && !active.replay?.closing && !event.target?.closest?.("select")) {
+      if (!event.repeat) useSnapshot(active, "+");
       return true;
     }
     if (!altGr && !(plain && key === "p")) return false;
     const board = getCurrentMainBoard();
     if (!board) return false;
     if (!event.repeat) {
-      if (altGr) requestLockToggle(board);
+      if (altGr) toggleLock(board);
       else toggleMode();
     }
     return true;
@@ -2291,7 +2409,6 @@
 
   window.addEventListener("resize", () => {
     if (active?.snapshotPanel) alignSnapshotPanel(active, active.board.getBoundingClientRect());
-    if (active?.lockPrompt) positionLockPrompt(active.lockPrompt);
   });
 
   document.addEventListener("contextmenu", event => {
@@ -2348,13 +2465,19 @@
       }
     }
     if (active) render(active);
+    else if (locked && snapshotGames.size) reopenSnapshots();
   }
 
+  loadArchive();
   globalThis.LichessMovePreview = {
+    endGame,
+    setLocalPosition,
     handlePreviewShortcut,
     syncBoard() {
+      if (snapshotGames.size) watchRound();
       if (!active && isPreviewEnabled() && (!idleMix?.board.isConnected || getWrapper(idleMix.board) !== idleMix.wrapper)) {
         syncModeButton();
+        if (locked && snapshotGames.size) reopenSnapshots();
       }
     },
     update,

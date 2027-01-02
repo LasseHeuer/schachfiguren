@@ -67,6 +67,13 @@ async function measure() {
   await prepare(patches);
   await run("edited24", patches);
   await run("afterCountdown", patches, 1, true);
+  if (fx.spreadAt) {
+    const spread = Object.fromEntries(Object.keys(fx.lanes).map(key =>
+      [key, { amount: 12, points: [[0,100],[.5,50],[1,0]] }]));
+    const hover = [{ channel:"hover", duration:700, value:fx.normalize({ preset:"shimmer", spread }) }];
+    await prepare(hover);
+    await run("randomHoverSixLanes", hover);
+  }
   await ctx.close();
   return results;
 }

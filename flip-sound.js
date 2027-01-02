@@ -72,6 +72,13 @@
     : (v - lane.min) / (lane.max - lane.min);
   const fromUnit = (lane, y) => lane.log ? lane.min * (lane.max / lane.min) ** y : lane.min + (lane.max - lane.min) * y;
 
+  function validPoints(points) {
+    return Array.isArray(points) && points.length >= 2 && points.length <= 24 &&
+        points[0]?.[0] === 0 && points.at(-1)?.[0] === 1 &&
+        points.every((pair, i) => Array.isArray(pair) && Number.isFinite(pair[0]) && Number.isFinite(pair[1])
+          && (!i || pair[0] - points[i - 1][0] >= .003));
+  }
+
   function normalize(value) {
     const preset = typeof value?.preset === "string" && Object.hasOwn(presets, value.preset) ? value.preset : "air";
     const source = presets[preset];
@@ -86,26 +93,87 @@
     for (const [key, lane] of Object.entries(lanes)) {
       patch.linear[key] = value?.linear?.[key] === true;
       const points = value?.points?.[key];
-      const valid = Array.isArray(points) && points.length >= 2 && points.length <= 24 &&
-        points[0]?.[0] === 0 && points.at(-1)?.[0] === 1 &&
-        points.every((pair, i) => Array.isArray(pair) && Number.isFinite(pair[0]) && Number.isFinite(pair[1])
-          && (!i || pair[0] - points[i - 1][0] >= .003));
-      patch.points[key] = (valid ? points : source[key]).map(([t, v]) => [t, clamp(v, lane.min, lane.max)]);
+      patch.points[key] = (validPoints(points) ? points : source[key]).map(([t, v]) => [t, clamp(v, lane.min, lane.max)]);
       if (patch.loop) patch.points[key].at(-1)[1] = patch.points[key][0][1];
+      const spread = value?.spread?.[key];
+      if (!spread) continue;
+      const shape = validPoints(spread.points) ? spread.points.map(([t, v]) => [t, clamp(v, 0, 100)]) : flat(100);
+      if (patch.loop) shape.at(-1)[1] = shape[0][1];
+      (patch.spread ??= {})[key] = { amount: clamp(spread.amount, 0, 100), points: shape, linear: spread.linear === true };
     }
     return patch;
   }
 
   // Interpolate on the same axis the editor draws (logarithmic for Hz).
   // Zero slopes at the handles prevent overshoot, even on very short segments.
-  function sample(patch, key, time) {
-    const lane = lanes[key], points = patch.points[key];
+  function interpolate(lane, points, linear, time) {
     let i = 1;
     while (i < points.length - 1 && points[i][0] < time) i++;
     const [a, u] = points[i - 1], [b, v] = points[i];
     const f = clamp((time - a) / (b - a), 0, 1);
-    const k = patch.linear[key] ? f : f * f * (3 - 2 * f);
+    const k = linear ? f : f * f * (3 - 2 * f);
     return fromUnit(lane, toUnit(lane, u) * (1 - k) + toUnit(lane, v) * k);
+  }
+
+  const spreadLane = { min: 0, max: 100, unit: "%" };
+  function sample(patch, key, time) {
+    return interpolate(lanes[key], patch.points[key], patch.linear[key], time);
+  }
+
+  function spreadAt(patch, key, time) {
+    const spread = patch.spread?.[key];
+    return spread ? interpolate(spreadLane, spread.points, spread.linear, time) : 100;
+  }
+
+  // Bounds live on the same axis as the graph. At 100% the pitch can
+  // deviate by an octave, the filters by four. Preserve silent level points.
+  function bounds(patch, key, time, value = sample(patch, key, time)) {
+    const lane = lanes[key], unit = toUnit(lane, value);
+    const depth = (patch.spread?.[key]?.amount || 0) * spreadAt(patch, key, time) / 10000;
+    const span = lane.log ? Math.LN2 * (key === "pitch" ? 1 : 4) / Math.log(lane.max / lane.min)
+      : key === "level" ? unit : key === "pan" ? .5 : 1;
+    return [Math.max(0, unit - span * depth), Math.min(1, unit + span * depth)];
+  }
+
+  const count = 257;
+  // Compile the immutable editor snapshot once. Draw one independent value
+  // per enabled lane per voice, so the automation remains smooth in time.
+  function compile(patch) {
+    const curves = {};
+    for (const [key, lane] of Object.entries(lanes)) {
+      const base = new Float32Array(count);
+      const width = patch.spread?.[key]?.amount ? new Float32Array(count) : null;
+      for (let i = 0; i < count; i++) {
+        const time = i / (count - 1);
+        if (!width) base[i] = sample(patch, key, time);
+        else {
+          const [lo, hi] = bounds(patch, key, time);
+          base[i] = lo;
+          width[i] = hi - lo;
+        }
+      }
+      curves[key] = { base, width, lane };
+    }
+    return curves;
+  }
+
+  function voiceCurves(compiled, volume, reverse) {
+    const curves = { noise: new Float32Array(count) };
+    for (const key in compiled) {
+      const { base, width, lane } = compiled[key];
+      const values = curves[key] = base.slice();
+      if (!width) continue;
+      const draw = Math.random();
+      for (let i = 0; i < count; i++) values[i] = fromUnit(lane, clamp(base[i] + width[i] * draw, 0, 1));
+    }
+    for (let i = 0; i < count; i++) {
+      const mix = curves.mix[i] / 100;
+      curves.level[i] *= volume * .000068;
+      curves.pan[i] *= reverse ? -.01 : .01;
+      curves.mix[i] = .45 * mix;
+      curves.noise[i] = 1 - mix;
+    }
+    return curves;
   }
 
   // One short mono buffer per colour and audio context, shared by every flip.
@@ -162,7 +230,7 @@
   }
 
   function synthesize(ctx, patch, clock, duration, master = 1, reverse = false, onEnd, destination = ctx.destination,
-      { tail = 0, raw = false, envelope } = {}) {
+      { tail = 0, raw = false, envelope, compiled } = {}) {
     const sources = [];
     function gain(target) {
       const node = ctx.createGain();
@@ -179,19 +247,7 @@
     high.Q.value = low.Q.value = -3;
     high.connect(low).connect(pan);
     const noise = gain(high), tone = gain(high);
-    const count = 257;
-    const curves = Object.fromEntries([...Object.keys(lanes), "noise"].map(k => [k, new Float32Array(count)]));
-    for (let i = 0; i < count; i++) {
-      const time = i / (count - 1);
-      const mix = sample(patch, "mix", time) / 100;
-      curves.level[i] = sample(patch, "level", time) * patch.volume * master * .000068;
-      curves.high[i] = sample(patch, "high", time);
-      curves.low[i] = sample(patch, "low", time);
-      curves.pitch[i] = sample(patch, "pitch", time);
-      curves.pan[i] = sample(patch, "pan", time) * (reverse ? -.01 : .01);
-      curves.mix[i] = .45 * mix;
-      curves.noise[i] = 1 - mix;
-    }
+    const curves = voiceCurves(compiled ?? compile(patch), patch.volume * master, reverse);
     const automation = [];
     const automate = (param, values) => automation.push([param, values]);
     automate(pan.pan, curves.pan);
@@ -274,7 +330,7 @@
     // The master envelope can change independently of the cached audio.
     clip.raw = patch.loop || clip.channel === "movereplay" || clip.channel === "preview";
     synthesize(offline, patch, 0, length / 1000, 1, reverse, undefined, offline.destination,
-      { tail: tail / rate, raw: clip.raw });
+      { tail: tail / rate, raw: clip.raw, compiled: clip.compiled });
     const buffer = await offline.startRendering();
     if (tail) {
       for (let channel = 0; channel < 2; channel++) {
@@ -329,9 +385,42 @@
       }
     }
     clips.set(channel, clip);
+    if (patch.spread && Object.values(patch.spread).some(lane => lane.amount)) {
+      clip.compiled = compile(patch);
+      // Live editing and variable-length replays draw a fresh curve. On the
+      // hot board path, prepare at most eight short clips per active channel.
+      if (!patch.loop && (!frequent.has(channel) || length > 3000)) return;
+      clip.ready = prepareChoices(clip).catch(() => {
+        if (clips.get(channel) === clip) clips.delete(channel);
+      });
+      return;
+    }
     clip.ready = renderClip(patch, length, reverse, clip).catch(() => {
       if (clips.get(channel) === clip) clips.delete(channel);
     });
+  }
+
+  async function prepareChoices(clip) {
+    const { channel, patch, length, reverse, compiled } = clip;
+    const size = Math.max(3, Math.min(8, Math.floor(6000 / length)));
+    const choices = [];
+    // Render serially. Superseded presets stop after the in-flight render.
+    for (let i = 0; i < size && clips.get(channel) === clip; i++) {
+      const choice = { channel, patch, length, reverse, compiled };
+      await renderClip(patch, length, reverse, choice);
+      choices.push(choice);
+      if (choices.length === 2) clip.choices = choices;
+    }
+  }
+
+  function chooseClip(clip) {
+    if (!clip?.choices) return clip?.buffer ? clip : null;
+    const size = clip.choices.length;
+    // Uniform among all alternatives except the one just heard.
+    const index = clip.last == null ? Math.floor(Math.random() * size)
+      : (clip.last + 1 + Math.floor(Math.random() * (size - 1))) % size;
+    clip.last = index;
+    return clip.choices[index];
   }
 
   // The screen normally presents a sampled animation at the next refresh.
@@ -544,7 +633,7 @@
     function schedule(ctx, synchronous) {
       if (!voices.has(stop) || !ctx || (document.hidden && !background)) return finish();
       context = ctx;
-      const cached = clip?.buffer ? clip : null;
+      const cached = chooseClip(clip);
       const target = stop.startTime ?? startMs;
       function planStart() {
         const plan = outputPlan(ctx, target, cached?.lead, refresh, synchronous && ctx.state === "running");
@@ -559,7 +648,7 @@
       if (ctx.state !== "running") return finish();
       if (patch?.loop && clip && !cached) {
         // A superseded edit or hover must not start when rendering completes.
-        clip.ready.then(() => clip.buffer ? schedule(ctx, false) : finish()).catch(finish);
+        clip.ready.then(() => clip.buffer || clip.choices ? schedule(ctx, false) : finish()).catch(finish);
         return;
       }
       const plan = cached || !synchronous ? planStart() : null;
@@ -580,7 +669,7 @@
         }
         halt = playClip(ctx, cached, plan, master, finish, loopMs, envelope);
       } else {
-        halt = synthesize(ctx, patch, () => planStart().when, length / 1000, master, reverse, finish, destination(ctx), { envelope });
+        halt = synthesize(ctx, patch, () => planStart().when, length / 1000, master, reverse, finish, destination(ctx), { envelope, compiled: clip?.compiled });
         // A synchronized replay can have a different, unbounded length
         // on every hover. Its live synth has constant memory cost.
         if (!clip && !(channel === "movereplay" && patch.sync)) globalThis.requestIdleCallback?.(() => {
@@ -596,7 +685,7 @@
     return stop;
   }
 
-  globalThis.LichessFlipSound = { lanes, presets, normalize, sample, toUnit, fromUnit, synthesize, getContext, prepare, play, cancel, cancelAll, warming, outputPlan, quietLead };
+  globalThis.LichessFlipSound = { lanes, presets, normalize, sample, spreadLane, spreadAt, bounds, toUnit, fromUnit, synthesize, getContext, prepare, play, cancel, cancelAll, warming, outputPlan, quietLead };
   for (const type of ["pointerdown", "keydown"]) globalThis.addEventListener?.(type, unlock, true);
   globalThis.addEventListener?.("pagehide", cancelAll);
   globalThis.document?.addEventListener("visibilitychange", () => { if (document.hidden) cancelAll(); });

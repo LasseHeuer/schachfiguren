@@ -27,6 +27,7 @@
   });
   const channel = "lfs-move-preview-fen";
   let scheduled = false;
+  let liveGame;
   let subscribedEvents = null;
   const mayHaveAnalysis = /^\/(?:analysis(?:\/|$)|(?:game\/)?[a-zA-Z0-9]{8}(?:\/|$))/.test(location.pathname);
 
@@ -35,8 +36,11 @@
     const analysis = window.site?.analysis;
     const fen = analysis?.node?.fen;
     if (!analysis?.asyncReady || !analysis.chessground || typeof fen !== "string") return;
+    const id = analysis.data?.game?.id;
+    const finished = !!id && liveGame === id && analysis.ongoing === false;
+    liveGame = analysis.ongoing === true ? id : undefined;
     window.postMessage({
-      channel,
+      channel, finished,
       fen,
       variant: analysis.data?.game?.variant?.key,
       identity: `${analysis.data?.game?.id ?? ""}:${analysis.path ?? ""}:${analysis.node?.ply ?? ""}`

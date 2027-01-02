@@ -1063,6 +1063,7 @@
     }
     const app = maiaPage?.querySelector(".round__app");
     if (app && typeof state.fen === "string") app.dataset.fen = state.fen;
+    globalThis.LichessMovePreview?.setLocalPosition?.(state.previewGame, state.previewNode);
     if (app && localGameMode === "self-play") {
       app.dataset.lfsSelfPlayTurn = state.turn === "black" ? "black" : "white";
       const face = app.querySelector("cg-container");
@@ -1102,6 +1103,8 @@
       notice.textContent = event.data.message;
       document.body.append(notice);
       setTimeout(() => notice.remove(), 3500);
+    } else if (event.data?.type === "lfs-maia-preview-end" && typeof event.data.game === "string") {
+      globalThis.LichessMovePreview?.endGame?.(event.data.game);
     } else if (event.data?.type === "lfs-maia-preview-shortcut" && !maiaTaskActive) {
       if (!globalThis.LichessMovePreview?.handlePreviewShortcut(event.data)) stepMaiaMove(event.data.key);
     } else if (event.data?.type === "lfs-maia-board-state") {
@@ -1794,6 +1797,7 @@
   }
 
   function restoreMaiaGamePage() {
+    globalThis.LichessMovePreview?.setLocalPosition?.(null, null);
     maiaTaskDialog?.close();
     boardVisibility?.destroy();
     boardVisibility = null;
