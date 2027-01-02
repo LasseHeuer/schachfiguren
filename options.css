@@ -84,6 +84,20 @@ output { color: var(--accent); font-variant-numeric: tabular-nums; font-size: 10
 .bezier-editor { width: 100%; max-width: 680px; margin: 8px auto 0; }
 .bezier-preview { position: relative; height: 24px; border-radius: 6px; background: oklch(0.240422008803883 0.017152238049856 163.108054548101); cursor: pointer; }
 .bezier-preview-dot { position: absolute; left: 4px; top: 50%; width: 14px; height: 14px; margin-top: -7px; border-radius: 50%; background: oklch(0.736991816910156 0.138771752231411 253.785195842976); }
+[data-slide-preview] .bezier-preview {
+  display: block;
+  width: 100%;
+  height: 32px;
+  padding: 0;
+  border: 0;
+}
+[data-slide-preview] .bezier-preview-dot {
+  width: 24px;
+  height: 24px;
+  margin-top: -12px;
+  border-radius: 2px;
+  background: conic-gradient(#668078 25%, #dce5d8 0 50%, #668078 0 75%, #dce5d8 0) 0 0 / 6px 6px;
+}
 .bezier-preview-time { display: block; margin-top: 4px; text-align: right; color: oklch(0.620712577050277 0.016268548991320 142.189058748758); font-size: 10px; }
 .bezier-editor svg { display: block; width: 100%; height: auto; overflow: visible; touch-action: none; user-select: none; }
 .bezier-background { fill: oklch(0.240422008803883 0.017152238049856 163.108054548101); }

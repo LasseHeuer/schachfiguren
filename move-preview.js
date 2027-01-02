@@ -1157,7 +1157,7 @@
   }
 
   // Keep the tint in the same stacking order while switching between idle,
-  // locked and dragging. AltGr only changes the tint's opacity and the button.
+  // locked and dragging. Reuse the same layer when the Zen board slides.
   let idleMix = null;
   function syncIdleMix(board, previous) {
     if (active || !isPreviewEnabled()) board = null;
@@ -1168,7 +1168,10 @@
       idleMix = null;
     }
     if (previous && previous.wrapper !== wrapper) previous.mixOverlay?.remove();
-    if (!wrapper) return;
+    if (!wrapper) {
+      if (!active) clearIdleOrigin();
+      return;
+    }
     if (!idleMix) {
       const observer = new ResizeObserver(() => {
         if (idleMix?.board !== board) return;
@@ -1178,6 +1181,7 @@
         }
         idleMix.bounds = measureLayers(board, wrapper);
         alignPreviewLayer(idleMix.mixOverlay, idleMix.bounds);
+        syncIdleOrigin();
       });
       idleMix = { board, wrapper, observer, mixOverlay: previous?.wrapper === wrapper ? previous.mixOverlay : null };
       observer.observe(board);
@@ -1185,11 +1189,18 @@
     }
     idleMix.bounds = measureLayers(board, wrapper);
     ensurePreviewMix(idleMix);
+    syncIdleOrigin();
   }
 
   function showTint(layer, visible) {
     if (visible && !layer.id) layer.id = "lfs-move-preview-mix";
     else if (!visible && layer.id) layer.removeAttribute("id");
+  }
+
+  function syncTintVisibility(session) {
+    const closing = session.replay?.closing && settings.movePreviewTintBackground &&
+      document.documentElement.hasAttribute("data-lfs-zen-mode");
+    showTint(session.mixOverlay, locked || (session === active && !closing));
   }
 
   function ensurePreviewMix(session) {
@@ -1198,8 +1209,9 @@
       session.mixOverlay.className = "lfs-preview-tint";
       session.mixOverlay.setAttribute("aria-hidden", "true");
     }
-    showTint(session.mixOverlay, locked || session === active);
     const background = settings.movePreviewTintBackground;
+    syncTintVisibility(session);
+    session.mixOverlay.style.setProperty("--lfs-preview-fade", settings.zenPreviewFadeMs + "ms");
     session.mixOverlay.toggleAttribute("data-background", background);
     session.mixOverlay.style.color = settings.movePreviewBackgroundColor;
     session.mixOverlay.style.backgroundColor = background ? "transparent" : settings.movePreviewMixColor;
@@ -1233,11 +1245,14 @@
     stopObservers();
     restoreMaterial(session);
     session.overlay?.remove();
+    session.diagramObserver?.disconnect();
+    if (session.diagramFrame) cancelAnimationFrame(session.diagramFrame);
     session.snapshotPanel?.remove();
     if (session.snapshotPanel) document.dispatchEvent(new CustomEvent("lfs-preview-panel", { detail: false }));
     session.board.removeAttribute("data-lfs-move-preview-active");
     session.board.removeAttribute("data-lfs-move-preview-turn");
     syncIdleMix(isPreviewEnabled() ? getCurrentMainBoard() : null, session);
+    if (!locked && session.placed) syncZenPreview(session.board);
     document.dispatchEvent(new CustomEvent("lfs-hover-preview-change", { detail: session.board }));
   }
 
@@ -1416,12 +1431,23 @@
     void archiveRequest("put", { game, position, value });
   }
 
-  function addSnapshot(session, key, line, parent) {
+  function addSnapshot(session, key, line, parent, deferDiagram = false) {
     session.snapshots.set(key, line);
     session.snapshotByState.set(line.states[line.index], line);
-    line.tile = createSnapshotTile(session, key, line);
+    line.tile = createSnapshotTile(session, key, line, deferDiagram);
     line.parent = parent;
-    parent.children.push(line);
+    // A snapshot saved after stepping back splits an existing edge. Keep
+    // sibling order, and move only strict continuations of this exact ply.
+    const state = line.states[line.index];
+    const continues = child => child.index > line.index && child.states[line.index] === state;
+    const first = parent.children.findIndex(continues);
+    if (first < 0) parent.children.push(line);
+    else {
+      line.children = parent.children.filter(continues);
+      for (const child of line.children) child.parent = line;
+      parent.children = parent.children.filter(child => child.parent === parent);
+      parent.children.splice(first, 0, line);
+    }
     session.snapshotList.append(line.tile);
   }
 
@@ -1441,6 +1467,37 @@
       tree.push({ state, pieceIds, prev, move: { from, to, pieceId: prev.pieceIds[from.row][from.col],
         color: prev.state.board[from.row][from.col][0], captured: prev.state.board[to.row][to.col] } });
     }
+    // Opening a wide tree should cost only as much as its visible diagrams.
+    // The tiles and edges have fixed geometry even before the pieces arrive.
+    const deferDiagrams = session.snapshotPanel.dataset.side === "tree" && saved.slots.length > 4;
+    if (deferDiagrams) {
+      const pendingTiles = new Set();
+      function drawTiles() {
+        session.diagramFrame = 0;
+        if (session !== active) return;
+        // Spread the first paint over the quiet start of the fade. Wheel
+        // navigation and opening without motion must show the tiles immediately.
+        const sliding = pendingTiles.size > 3 && session.snapshotList.getAnimations().length;
+        let budget = sliding ? 3 : Infinity;
+        for (const tile of pendingTiles) {
+          pendingTiles.delete(tile);
+          session.diagramObserver.unobserve(tile);
+          const line = session.snapshots.get(tile.dataset.slot);
+          if (line?.tile !== tile || tile.firstChild) continue;
+          tile.append(snapshotDiagram(line.states[line.index]));
+          if (!--budget) break;
+        }
+        if (pendingTiles.size) session.diagramFrame = requestAnimationFrame(drawTiles);
+      }
+      session.diagramObserver = new IntersectionObserver(entries => {
+        if (session !== active) return;
+        for (const { target, isIntersecting } of entries) {
+          if (isIntersecting) pendingTiles.add(target);
+          else pendingTiles.delete(target);
+        }
+        if (!session.diagramFrame) drawTiles();
+      }, { root: session.snapshotList, rootMargin: "32px" });
+    }
     for (const [key, id, parentKey] of saved.slots) {
       const path = [];
       for (let node = tree[id]; node; node = node.prev) path.push(node);
@@ -1448,7 +1505,7 @@
       path.reverse();
       const line = { index: path.length - 1, children: [], states: path.map(node => node.state),
         pieceIdStates: path.map(node => node.pieceIds), moves: path.slice(1).map(node => node.move) };
-      addSnapshot(session, key, line, session.snapshots.get(parentKey) ?? session.snapshotBase);
+      addSnapshot(session, key, line, session.snapshots.get(parentKey) ?? session.snapshotBase, deferDiagrams);
     }
     layoutSnapshotTree(session);
   }
@@ -1506,7 +1563,7 @@
       board, wrapper, bounds: bounds ?? measureLayers(board, wrapper), baseState, states: [baseState], moves: [], index: 0,
       pieceIdStates: [createPieceIds(baseState.board)], snapshots: new Map(),
       blackOrientation: baseState.blackOrientation, game: gameKey(), position: positionKey(baseState),
-      provisional: false, dragPreview: null, dragPreviewKey: null,
+      provisional: false, placed: false, dragPreview: null, dragPreviewKey: null,
       overlay: null, svg: null, wheelDelta: 0
     };
     active = session;
@@ -1645,7 +1702,7 @@
     session.states.push(nextState);
     session.pieceIdStates.push(nextPieceIds);
     session.index++;
-    render(session);
+    renderPlacedPosition(session);
     const capture = state.board[to.row][to.col] || (!analysisMode &&
       state.board[from.row][from.col][1] === "P" && from.col !== to.col);
     globalThis.LichessSoundCatalog?.emit(capture ? "previewcapture" : "previewmove");
@@ -1678,7 +1735,7 @@
     };
   }
 
-  // S can save the displayed position before a second click confirms
+  // Control can save the displayed position before a second click confirms
   // the move. Keep the candidate and its turn together, leaving the working line intact.
   function copyVisibleLine(session) {
     const line = copyPreviewLine(visibleLine(session));
@@ -1751,7 +1808,7 @@
         tile.style.gridRow = row;
         columns = Math.max(columns, column);
         if (parent === root) delete tile.dataset.parent;
-        else tile.dataset.parent = parent.tile.dataset.slot;
+        else if (tile.dataset.parent !== parent.tile.dataset.slot) tile.dataset.parent = parent.tile.dataset.slot;
         const fork = column > 1 && previousRow !== undefined;
         tile.classList.toggle("lfs-snapshot-fork", fork);
         if (fork) tile.style.setProperty("--lfs-fork-rows", row - previousRow);
@@ -1762,7 +1819,298 @@
     }
     place(root, 1);
     session.snapshotGrid = { columns, rows: row - 1 };
+    session.treeLayout = null;
     fitSnapshots(session);
+  }
+
+  // Merge the outlines of sibling subtrees one level at a time. Two branches
+  // only need a full tile's separation where both actually have descendants.
+  // Coordinates are in tile pitches, independent of the current window size.
+  function packSnapshotTree(order, origin) {
+    // Pin each fork on the selected line to x=0. Only reorder the layout
+    // copies, never the saved tree or the keyboard traversal.
+    const branch = new Map();
+    for (let child = origin; child.parent; child = child.parent) branch.set(child.parent, child);
+    const nodes = new Map();
+    for (let i = order.length - 1; i >= 0; i--) {
+      const line = order[i];
+      const children = line.children.map(child => nodes.get(child));
+      const node = { x: 0, depth: 0, children };
+      nodes.set(line, node);
+      if (children.length === 1) {
+        // Store the deepest level first so extending long lines is constant time.
+        node.levels = children[0].levels;
+        children[0].levels = null;
+        node.levels.push([0, 0]);
+        continue;
+      }
+      const selected = nodes.get(branch.get(line));
+      if (selected) {
+        const index = children.indexOf(selected);
+        // For an even fork use the nearer of the two middle lanes.
+        const half = (children.length - 1) / 2;
+        const middle = index < half ? Math.floor(half) : Math.ceil(half);
+        children.splice(index, 1);
+        children.splice(middle, 0, selected);
+      }
+      const levels = [];
+      for (const child of children) {
+        const shape = child.levels;
+        child.levels = null;
+        for (let j = 0; j < Math.min(shape.length, levels.length); j++) {
+          child.x = Math.max(child.x, levels[j][1] + 1 - shape.at(-1 - j)[0]);
+        }
+        for (let j = 0; j < shape.length; j++) {
+          const [left, right] = shape.at(-1 - j);
+          if (levels[j]) levels[j][1] = right + child.x;
+          else levels.push([left + child.x, right + child.x]);
+        }
+      }
+      const center = selected?.x ?? (children.at(-1)?.x ?? 0) / 2;
+      for (const child of children) child.x -= center;
+      for (const bounds of levels) {
+        bounds[0] -= center;
+        bounds[1] -= center;
+      }
+      node.levels = levels.reverse();
+      node.levels.push([0, 0]);
+    }
+    let radius = 0, depth = 0;
+    for (const line of order) {
+      const node = nodes.get(line);
+      for (const child of node.children) {
+        child.x += node.x;
+        child.depth = node.depth + 1;
+      }
+      radius = Math.max(radius, Math.abs(node.x));
+      depth = Math.max(depth, node.depth);
+      node.levels = node.children = null;
+    }
+    return { nodes, radius, depth, origin, branch };
+  }
+
+  // Keep the list as the native scroller for trackpads, wheels and touch.
+  // The wide, transparent hit target stays fixed in thickness during a drag.
+  function createTreeGrip(session, vertical) {
+    const { snapshotPanel: panel, snapshotList: list } = session;
+    const grip = document.createElement("div");
+    const axis = vertical ? "vertical" : "horizontal";
+    const offset = vertical ? "scrollTop" : "scrollLeft";
+    const pointer = vertical ? "clientY" : "clientX";
+    grip.className = "lfs-tree-grip";
+    grip.setAttribute("role", "scrollbar");
+    grip.setAttribute("aria-label", vertical ? "Snapshot-Baum vertikal scrollen" : "Snapshot-Baum horizontal scrollen");
+    grip.setAttribute("aria-controls", list.id);
+    grip.setAttribute("aria-orientation", axis);
+    grip.tabIndex = 0;
+    let drag;
+    let ratio = 1;
+    grip.addEventListener("pointerdown", event => {
+      if (event.button !== 0 || drag) return;
+      stopEvent(event);
+      grip.setPointerCapture(event.pointerId);
+      list.scrollTo({ left: list.scrollLeft, top: list.scrollTop, behavior: "instant" });
+      drag = { id: event.pointerId, start: event[pointer], scroll: list[offset], ratio };
+      grip.toggleAttribute("data-dragging", true);
+    });
+    grip.addEventListener("pointermove", event => {
+      if (event.pointerId === drag?.id) list[offset] = drag.scroll + (event[pointer] - drag.start) * drag.ratio;
+    });
+    grip.addEventListener("lostpointercapture", () => {
+      drag = null;
+      grip.removeAttribute("data-dragging");
+    });
+    grip.addEventListener("keydown", event => {
+      const page = vertical ? list.clientHeight : list.clientWidth;
+      const next = { Home: 0, End: list[vertical ? "scrollHeight" : "scrollWidth"],
+        PageDown: list[offset] + page, PageUp: list[offset] - page,
+        [vertical ? "ArrowDown" : "ArrowRight"]: list[offset] + 40,
+        [vertical ? "ArrowUp" : "ArrowLeft"]: list[offset] - 40 }[event.key];
+      if (next == null) return;
+      stopEvent(event);
+      list[offset] = next;
+    });
+    panel.insertBefore(grip, panel.lastElementChild);
+    return {
+      grip,
+      sync() {
+        const extent = vertical ? list.scrollHeight : list.scrollWidth;
+        const size = vertical ? list.clientHeight : list.clientWidth;
+        const range = extent - size;
+        grip.hidden = range <= 1 || size <= 0;
+        if (grip.hidden) return;
+        const length = Math.min(size - 1, Math.max(32, size * size / extent));
+        ratio = range / (size - length);
+        const pos = list[offset];
+        grip.style[vertical ? "height" : "width"] = length + "px";
+        // The panel's entrance animation owns transform until the slide ends.
+        grip.style.translate = vertical ? `0 ${pos / ratio}px` : `${pos / ratio}px 0`;
+        grip.setAttribute("aria-valuenow", Math.round(100 * pos / range));
+      }
+    };
+  }
+
+  function syncTreeScroll(session) {
+    alignTreeStem(session);
+    const list = session.snapshotList;
+    if (list.hasAttribute("data-wide")) session.treeGripX.sync();
+    if (list.hasAttribute("data-tall")) session.treeGripY.sync();
+  }
+
+  // Only the shared connector needs to follow the scroll position.
+  function alignTreeStem(session) {
+    const { treeStem, snapshotList, treeLayout } = session;
+    if (!treeStem) return;
+    const x = snapshotList.scrollLeft + snapshotList.clientWidth / 2 - treeLayout.center;
+    treeLayout.stemX = x;
+    const { stemLeft, stemRight, stemY: y } = treeLayout;
+    const path = `M${x} 0 V${y} M${Math.min(stemLeft, x)} ${y} H${Math.max(stemRight, x)}`;
+    if (treeStem.getAttribute("d") !== path) {
+      treeStem.setAttribute("d", path);
+      if (session.treeProgress) syncTreeProgress(session);
+    }
+  }
+
+  function fitSnapshotTree(session, origin = snapshotAncestor(session, session.index)) {
+    const { snapshotPanel: panel, snapshotList: list, snapshotBase: root, snapshotRoom: room } = session;
+    const order = session.snapshotOrder ?? [root];
+    // Between saved plies, pin the complete interval under the root. Only
+    // follow states on the working line, never a sibling at the same depth.
+    if (session.snapshots.size && origin.index < session.index) {
+      for (let i = session.index + 1; i < session.states.length; i++) {
+        const next = session.snapshotByState.get(session.states[i]);
+        if (next) {
+          origin = next;
+          break;
+        }
+      }
+    }
+    if (session.treeLayout?.origin !== origin) session.treeLayout = packSnapshotTree(order, origin);
+    const layout = session.treeLayout;
+    const { nodes, radius, depth } = layout;
+    if (layout.width === room.width && layout.height === room.height && layout.limit === session.snapshotMaxWidth) {
+      syncTreeProgress(session);
+      return;
+    }
+    Object.assign(layout, { width: room.width, height: room.height, limit: session.snapshotMaxWidth });
+    const span = 2 * radius;
+    const fit = Math.floor(Math.min((room.width - 16 - span * 14) / (span + 1),
+      (room.height - 8) / Math.max(1, depth) - 20));
+    const size = Math.max(40, Math.min(session.snapshotMaxWidth, fit));
+    const minWidth = size + span * (size + 14) + 16;
+    const gap = Math.min(56, Math.max(36, size * .5));
+    const stepY = Math.max(size + 20, Math.min(size + gap, (room.height - 8) / (depth || 1)));
+    const height = Math.ceil(depth * stepY) + 8;
+    // Leave matching space opposite a vertical scrollbar. On wide forks fit
+    // an odd number of full columns with the selected one in the middle.
+    const tall = height > room.height - (minWidth > room.width ? 14 : 0);
+    const available = room.width - (tall ? 24 : 0);
+    const wide = minWidth > available && span > 0;
+    const columns = 1 + 2 * Math.max(0, Math.floor((available - size - 16) / (2 * (size + 14))));
+    const stepX = Math.min(size * 1.75, wide ? Math.max(size + 14, available / columns)
+      : (available - size - 16) / (span || 1));
+    const width = wide ? Math.ceil(span * stepX + size + 16) : available;
+    panel.style.setProperty("--lfs-snapshot-width", size + "px");
+    list.toggleAttribute("data-overflow", tall || wide);
+    list.toggleAttribute("data-tall", tall);
+    list.toggleAttribute("data-wide", wide);
+    if (wide) session.treeGripX ??= createTreeGrip(session, false);
+    else if (session.treeGripX) session.treeGripX.grip.hidden = true;
+    if (tall) session.treeGripY ??= createTreeGrip(session, true);
+    else if (session.treeGripY) session.treeGripY.grip.hidden = true;
+    if (!session.treeLines) {
+      session.treeLines = document.createElementNS(svgNamespace, "svg");
+      session.treeLines.setAttribute("class", "lfs-snapshot-lines");
+      session.treeLines.setAttribute("aria-hidden", "true");
+      list.prepend(session.treeLines);
+    }
+    const svg = session.treeLines;
+    if (wide) {
+      if (!session.treeStem) {
+        session.treeStem = document.createElementNS(svgNamespace, "path");
+        session.treeStem.classList.add("lfs-snapshot-stem");
+        svg.prepend(session.treeStem);
+      }
+    } else {
+      session.treeStem?.remove();
+      session.treeStem = null;
+    }
+    // Animate relative to the center so adding columns on either side
+    // cannot make the active line jump when the scroll range grows.
+    layout.center = width / 2;
+    layout.stemLeft = layout.stemRight = 0;
+    layout.stemY = (stepY - size) / 2;
+    list.style.setProperty("--lfs-tree-center", layout.center + "px");
+    svg.setAttribute("width", width);
+    svg.setAttribute("height", height);
+    svg.setAttribute("viewBox", `${-layout.center} 0 ${width} ${height}`);
+    for (const line of order) {
+      const node = nodes.get(line);
+      node.cx = node.x * stepX;
+      node.bottom = node.depth * stepY;
+      if (line === root) continue;
+      const parent = nodes.get(line.parent);
+      const top = node.top = node.bottom - size;
+      const mid = (parent.bottom + top) / 2;
+      if (line.parent === root) {
+        layout.stemLeft = Math.min(layout.stemLeft, node.cx);
+        layout.stemRight = Math.max(layout.stemRight, node.cx);
+      }
+      const path = session.treeStem && line.parent === root
+        ? `M${node.cx} ${mid} V${top}`
+        : `M${parent.cx} ${parent.bottom} C${parent.cx} ${mid} ${node.cx} ${mid} ${node.cx} ${top}`;
+      if (!line.edge) {
+        line.edge = document.createElementNS(svgNamespace, "path");
+        svg.append(line.edge);
+      }
+      if (line.edge.getAttribute("d") !== path) line.edge.setAttribute("d", path);
+      line.edge.toggleAttribute("data-current", layout.branch.get(line.parent) === line);
+      line.tile.style.translate = `${node.cx - size / 2}px ${top}px`;
+    }
+    centerSnapshotBranch(session);
+    syncTreeProgress(session);
+  }
+
+  // A zero-length dash with round caps is a dot. Normalizing the path length
+  // lets the browser interpolate its position without measuring SVG geometry.
+  function syncTreeProgress(session) {
+    const { treeLayout, index } = session;
+    const next = treeLayout.origin;
+    const previous = next.parent;
+    if (!previous || index <= previous.index || index >= next.index) {
+      session.treeProgress?.remove();
+      session.treeProgress = null;
+      return;
+    }
+    const ratio = (index - previous.index) / (next.index - previous.index);
+    let dot = session.treeProgress;
+    if (!dot) {
+      dot = session.treeProgress = createSvgElement("path", { class: "lfs-tree-progress", pathLength: 100 });
+      session.treeLines.append(dot);
+    }
+    let path = next.edge.getAttribute("d");
+    if (session.treeStem && previous === session.snapshotBase) {
+      const node = treeLayout.nodes.get(next);
+      path = `M${treeLayout.stemX} 0 V${treeLayout.stemY} H${node.cx} V${node.top}`;
+    }
+    if (dot.getAttribute("d") !== path) dot.setAttribute("d", path);
+    dot.style.strokeDashoffset = String(-100 * ratio);
+  }
+
+  function centerSnapshotBranch(session) {
+    const { snapshotList: list, treeLayout: layout } = session;
+    if (!layout || !list.hasAttribute("data-overflow")) {
+      session.treeScrollCenter = 0;
+      return;
+    }
+    const node = layout.nodes.get(layout.origin);
+    const left = Math.max(0, layout.center - list.clientWidth / 2);
+    const top = node.depth ? Math.min(node.top - 4, Math.max(list.scrollTop, node.bottom + 4 - list.clientHeight)) : 0;
+    const manual = session.treeScrollCenter > 0 && Math.abs(list.scrollLeft - session.treeScrollCenter) > 2;
+    const smooth = manual && !settings.disableAnimations && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    list.scrollTo({ left, top, behavior: smooth ? "smooth" : "instant" });
+    session.treeScrollCenter = left;
+    syncTreeScroll(session);
   }
 
   function deleteSnapshot(session, key, snapshot) {
@@ -1779,6 +2127,8 @@
     }
     parent.children.splice(parent.children.indexOf(snapshot), 1, ...children);
     for (const child of children) child.parent = parent;
+    snapshot.edge?.remove();
+    session.diagramObserver?.unobserve(tile);
     tile.remove();
     saveSnapshots(session);
     layoutSnapshotTree(session);
@@ -1792,7 +2142,7 @@
       tile.removeAttribute("aria-current");
       tile.setAttribute("aria-hidden", "true");
       tile.inert = true;
-      Object.assign(tile.style, { position: "absolute", pointerEvents: "none", zIndex: "2",
+      Object.assign(tile.style, { position: "absolute", pointerEvents: "none", zIndex: "2", translate: "none",
         left: rect.left - bounds.left + "px", top: rect.top - bounds.top + "px", width: rect.width + "px" });
       panel.insertBefore(tile, panel.lastElementChild);
       const effect = tile.animate({ opacity: [1, 0], scale: [1, .84] }, { duration: 150, easing: "ease-out" });
@@ -1838,14 +2188,115 @@
       // Keep forward wheel navigation when jumping along the same variation.
       session.index = index;
     }
-    render(session);
+    const reselected = (snapshot ?? session.snapshotBase) === session.snapshotOrigin;
+    renderPlacedPosition(session);
+    if (reselected && session.treeLayout) centerSnapshotBranch(session);
     globalThis.LichessSoundCatalog?.emit("snapshotload");
+  }
+
+  // A drag already owns a provisional session. Wait until the first legal
+  // drop (or a saved line is loaded) so the target cannot move under the pointer.
+  function renderPlacedPosition(session) {
+    const entered = !session.placed && session.index > 0;
+    if (entered) session.placed = true;
+    render(session);
+    if (entered && !locked) syncZenPreview(session.board);
+  }
+
+  function syncZenPreview(board) {
+    if (!board?.isConnected || !document.documentElement.hasAttribute("data-lfs-zen-mode")) return;
+    if (idleMix) syncIdleOrigin();
+    // A snapshot saved with Ctrl during selection can already have a compact panel.
+    if (active?.snapshotPanel && active.snapshotPanel.dataset.side !== "tree" && !active.replay?.closing) {
+      alignSnapshotPanel(active, board.getBoundingClientRect());
+    }
+    board.dispatchEvent(new Event("lfs-preview-layout-change", { bubbles: true }));
+  }
+
+  function zenLayout(board, rect) {
+    if (!locked && (active?.board !== board || !active.placed)) return null;
+    if (!isPreviewEnabled() || !document.documentElement.hasAttribute("data-lfs-zen-mode") ||
+        !board.matches(baseBoardSelector) || !board.closest("[data-lfs-zen-board]") || board.closest("[data-lfs-maia-task-board]")) return null;
+    const viewport = window.visualViewport;
+    const width = viewport?.width ?? innerWidth;
+    const free = width - rect.width;
+    const margin = Math.max(80, Math.min(148, Math.round(width * .08)));
+    const travel = Math.max(0, free / 2 - margin);
+    const shift = Math.min(travel, Math.round(travel * settings.zenPreviewShiftPercent / 100));
+    const left = free / 2 + shift;
+    // Keep an 8px gap on both sides of the 32px save button. The tree
+    // stays centered unless the opposite margin is needed for a narrow window.
+    const gap = 48;
+    if (left < gap + 60 || rect.height < 180) return null;
+    const outer = Math.min(gap, left - gap - 56);
+    return { shift, gap, width: left - gap - outer, height: rect.height - 36 };
+  }
+
+  function alignTreePanel(panel, layout, bounds) {
+    alignPreviewLayer(panel, bounds);
+    if (panel.dataset.side !== "tree") panel.dataset.side = "tree";
+    panel.style.setProperty("--lfs-snapshot-gap", layout.gap + "px");
+    panel.style.setProperty("--lfs-snapshot-room", layout.width + "px");
+  }
+
+  // The lock can be on before a single move is played. Show its root without
+  // cloning the live pieces or starting a preview session on the real board.
+  let idleOrigin;
+  function clearIdleOrigin() {
+    idleOrigin?.remove();
+    idleOrigin = null;
+  }
+
+  function syncIdleOrigin() {
+    if (!idleMix || !locked || !document.documentElement.hasAttribute("data-lfs-zen-mode")) return clearIdleOrigin();
+    const { board, wrapper, bounds, mixOverlay } = idleMix;
+    const layout = zenLayout(board, board.getBoundingClientRect());
+    if (!layout) return clearIdleOrigin();
+    if (!idleOrigin) {
+      idleOrigin = document.createElement("div");
+      idleOrigin.id = "lfs-preview-snapshots";
+      const button = createOriginButton();
+      button.ariaCurrent = "true";
+      button.tabIndex = -1;
+      button.setAttribute("aria-disabled", "true");
+      idleOrigin.append(button);
+    }
+    alignTreePanel(idleOrigin, layout, bounds);
+    if (idleOrigin.parentElement !== wrapper) wrapper.insertBefore(idleOrigin, mixOverlay);
   }
 
   function alignSnapshotPanel(session, rect) {
     const panel = session.snapshotPanel;
-    alignPreviewLayer(panel, session.bounds);
     const width = settings.previewSnapshotWidthPx;
+    session.snapshotMaxWidth = width;
+    session.snapshotShift = settings.zenPreviewShiftPercent;
+    session.snapshotZoom = settings.previewSnapshotHoverScale;
+    const layout = zenLayout(session.board, rect);
+    if (layout) {
+      alignTreePanel(panel, layout, session.bounds);
+      session.snapshotRoom = layout;
+      fitSnapshots(session);
+      return;
+    }
+    if (session.treeLines) {
+      session.treeLines.remove();
+      session.treeLines = null;
+      session.treeStem = null;
+      session.treeProgress = null;
+      session.treeLayout = null;
+      session.treeScrollCenter = 0;
+      session.snapshotList.removeAttribute("data-tall");
+      session.snapshotList.removeAttribute("data-wide");
+      session.treeGripX?.grip.remove();
+      session.treeGripY?.grip.remove();
+      session.treeGripX = session.treeGripY = null;
+      session.snapshotList.style.removeProperty("--lfs-tree-center");
+      for (const line of session.snapshots.values()) {
+        line.edge = null;
+        line.tile.style.removeProperty("translate");
+      }
+    }
+    alignPreviewLayer(panel, session.bounds);
     const gap = 32;
     const left = rect.left, right = innerWidth - rect.right, bottom = innerHeight - rect.bottom;
     const side = left >= width + gap ? "left" : right >= width + gap ? "right"
@@ -1860,18 +2311,17 @@
       width: Math.max(28, Math.floor(horizontal ? rect.width - 72 : room)),
       height: Math.max(28, Math.floor(horizontal ? height : rect.height - 72))
     };
-    session.snapshotMaxWidth = width;
-    session.snapshotZoom = settings.previewSnapshotHoverScale;
     panel.style.setProperty("--lfs-snapshot-gap", gap + "px");
     panel.style.setProperty("--lfs-snapshot-room", session.snapshotRoom.width + "px");
     panel.style.setProperty("--lfs-snapshot-height", session.snapshotRoom.height + "px");
     fitSnapshots(session);
-    if (session.snapshotOrigin?.tile.dataset.slot) revealSnapshotTile(session.snapshotOrigin.tile);
+    revealSnapshotTile(session);
   }
 
   // Fit the whole grid from its row and column counts. Keep scrolling as a
   // fallback once another reduction would make the targets hard to hit.
   function fitSnapshots(session) {
+    if (session.snapshotPanel.dataset.side === "tree") return fitSnapshotTree(session);
     const { width, height } = session.snapshotRoom;
     const { columns, rows } = session.snapshotGrid ?? { columns: 0, rows: 0 };
     const panel = session.snapshotPanel;
@@ -1888,7 +2338,9 @@
   }
 
   // Only scroll the snapshot list, leaving the page and board in place.
-  function revealSnapshotTile(tile) {
+  function revealSnapshotTile(session) {
+    const tile = session.snapshotOrigin?.tile;
+    if (!tile?.dataset.slot || !tile.isConnected) return;
     const list = tile.parentElement;
     const { offsetTop, offsetWidth, offsetHeight } = tile;
     // On the left of the board the RTL grid puts the scrollbar on the left.
@@ -1924,7 +2376,7 @@
     const rect = button.getBoundingClientRect();
     if (!rect.width) return;
     const list = button.parentElement;
-    const clip = list.hasAttribute("data-overflow") ? list.getBoundingClientRect() : null;
+    const clip = list.hasAttribute("data-overflow") || list.parentElement.dataset.side === "tree" ? list.getBoundingClientRect() : null;
     const zen = document.documentElement.hasAttribute("data-lfs-zen-mode");
     const right = clip?.right ?? innerWidth - (zen ? 48 : 0);
     const scale = Math.max(1, Math.min(settings.previewSnapshotHoverScale,
@@ -1937,18 +2389,26 @@
     button.style.setProperty("--lfs-zoom-offset", scale === 1 ? "0 0" : dx + "px " + dy + "px");
   }
 
-  function createSnapshotTile(session, key, snapshot) {
+  function createOriginButton() {
     const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.base = "";
+    button.setAttribute("aria-label", "Zur Ausgangsstellung der Vorschau");
+    button.append(LichessIcons.create("snapshotStart", 16), LichessIcons.create("snapshotReturn", 19));
+    return button;
+  }
+
+  function createSnapshotTile(session, key, snapshot, deferDiagram = false) {
+    const button = key === "base" ? createOriginButton() : document.createElement("button");
     button.type = "button";
     const state = snapshot.states[snapshot.index];
     button.style.setProperty("--lfs-snapshot-turn", state.turn === "w" ? "var(--lfs-white-piece-color)" : "var(--lfs-black-piece-color)");
-    if (key === "base") button.dataset.base = "";
-    else button.dataset.slot = key;
-    button.setAttribute("aria-label", key === "base" ? "Zur Ausgangsstellung der Vorschau" : "Snapshot " + key + " wiederherstellen");
-    if (key === "base") button.append(LichessIcons.create("snapshotStart", 16));
-    else {
+    if (key !== "base") {
+      button.dataset.slot = key;
+      button.setAttribute("aria-label", "Snapshot " + key + " wiederherstellen");
       button.setAttribute("aria-description", "Rechtsklick löscht diesen Snapshot und behält seine Fortsetzungen.");
-      button.append(snapshotDiagram(state));
+      if (deferDiagram) session.diagramObserver.observe(button);
+      else button.append(snapshotDiagram(state));
       button.addEventListener("pointerenter", () => positionSnapshotZoom(button));
       button.addEventListener("contextmenu", event => {
         stopEvent(event);
@@ -1972,6 +2432,7 @@
   }
 
   function createSnapshotPanel(session) {
+    clearIdleOrigin();
     const panel = document.createElement("div");
     panel.id = "lfs-preview-snapshots";
     panel.setAttribute("role", "group");
@@ -1992,13 +2453,21 @@
     });
     const list = document.createElement("div");
     list.className = "lfs-snapshot-list";
+    list.id = "lfs-snapshot-list";
+    list.addEventListener("scroll", () => syncTreeScroll(session), { passive: true });
+    list.addEventListener("wheel", event => {
+      if (!session.treeStem || event.ctrlKey || event.shiftKey || event.deltaX || !event.deltaY ||
+          list.scrollHeight > list.clientHeight) return;
+      event.preventDefault();
+      list.scrollLeft += event.deltaY * (event.deltaMode === 1 ? 16 : 1);
+    }, { passive: false });
     const add = document.createElement("button");
     add.type = "button";
     add.className = "lfs-snapshot-add";
-    add.title = "Aktuelle Stellung als Snapshot speichern (S)";
-    add.setAttribute("aria-keyshortcuts", "S");
+    add.title = "Aktuelle Stellung als Snapshot speichern (Strg)";
+    add.setAttribute("aria-keyshortcuts", "Control");
     add.setAttribute("aria-label", add.title);
-    add.append(LichessIcons.create("plus", 18));
+    add.append(LichessIcons.create("plus", 18), LichessIcons.create("snapshotAdd", 17));
     add.addEventListener("pointerenter", () => clearSnapshotHover(session));
     add.addEventListener("click", () => useSnapshot(session, "+"));
     const base = { ...copyPreviewLine(session, 0), children: [] };
@@ -2022,16 +2491,20 @@
     panel.style.setProperty("--lfs-snapshot-tint", settings.movePreviewTintBackground ? "transparent" :
       `color-mix(in srgb, ${settings.movePreviewMixColor} ${settings.movePreviewMixPercent}%, transparent)`);
     if (session.snapshotMaxWidth !== settings.previewSnapshotWidthPx ||
+        session.snapshotShift !== settings.zenPreviewShiftPercent ||
         session.snapshotZoom !== settings.previewSnapshotHoverScale) {
       alignSnapshotPanel(session, session.board.getBoundingClientRect());
     }
     panel.lastElementChild.disabled = !session.index;
     const origin = snapshotAncestor(session, session.index);
-    if (session.snapshotOrigin === origin) return;
-    if (session.snapshotOrigin) session.snapshotOrigin.tile.ariaCurrent = "false";
-    session.snapshotOrigin = origin;
-    origin.tile.ariaCurrent = "true";
-    if (origin !== session.snapshotBase) revealSnapshotTile(origin.tile);
+    const changed = session.snapshotOrigin !== origin;
+    if (changed) {
+      if (session.snapshotOrigin) session.snapshotOrigin.tile.ariaCurrent = "false";
+      session.snapshotOrigin = origin;
+      origin.tile.ariaCurrent = "true";
+    }
+    if (panel.dataset.side === "tree") fitSnapshotTree(session, origin);
+    else if (changed) revealSnapshotTile(session);
   }
 
   function isPreviewEnabled() {
@@ -2056,7 +2529,6 @@
         clearDragVisual(drag);
         resetSessionDragPreview(drag);
       }
-      if (active) rewind(active);
     }
     if (locked && !active && snapshotGames.size) reopenSnapshots(board);
     if (!active && board && idleMix?.board === board && idleMix.wrapper === getWrapper(board)
@@ -2064,6 +2536,8 @@
       showTint(idleMix.mixOverlay, locked);
       lockButton.ariaPressed = String(locked);
     } else syncModeButton(board);
+    if (!locked && active) rewind(active);
+    else syncZenPreview(board);
   }
 
   function syncModeButton(board = isPreviewEnabled() ? getCurrentMainBoard() : null) {
@@ -2128,8 +2602,15 @@
   }
 
   function rewind(session) {
-    if (analysisMode || !session.index || session.replay?.closing || pending) return restore();
-    playPreview(session, null);
+    // Return the board while the moves rewind. restore() may run immediately
+    // or at the end of the replay and must not restart this slide.
+    session.placed = false;
+    if (analysisMode || !session.index || session.replay?.closing || pending) restore();
+    else {
+      playPreview(session, null);
+      if (session.replay?.closing) syncTintVisibility(session);
+    }
+    syncZenPreview(session.board);
   }
 
   // The target follows the pointer, while the cursor follows the plies.
@@ -2374,6 +2855,13 @@
     resetSessionDragPreview(drag);
   }, true);
 
+  function snapshotSession() {
+    return isPreviewEnabled() && (active?.snapshotPanel || active?.dragPreview) && !active.replay?.closing &&
+      !pendingPromotion && (!pending || pending.waiting) ? active : null;
+  }
+
+  globalThis.LichessSnapshotShortcut(snapshotSession, () => useSnapshot(active, "+"));
+
   function handlePreviewShortcut(event) {
     if (event.isComposing || !isPreviewEnabled()) return false;
     const altGr = event.key === "AltGraph" || event.code === "AltRight" ||
@@ -2382,7 +2870,7 @@
     const key = event.key?.toLowerCase();
     const vertical = key === "arrowup" || key === "arrowdown";
     if (plain && active && (vertical || key === "arrowleft" || key === "arrowright") &&
-        !event.target?.closest?.("select, input[type=range], input[type=radio]")) {
+        !event.target?.closest?.("select, input[type=range], input[type=radio], .lfs-tree-grip")) {
       // Consume both ends of the line too, so Self Play and Lichess stay put.
       if (!active.replay?.closing && !active.provisional && !pendingPromotion && (!pending || pending.waiting)) {
         active.wheelDelta = 0;
@@ -2396,8 +2884,8 @@
       }
       return true;
     }
-    if (plain && key === "s" && (active?.snapshotPanel || active?.dragPreview) && !active.replay?.closing && !event.target?.closest?.("select")) {
-      if (!event.repeat) useSnapshot(active, "+");
+    if (key === "control" && event.type === "lfs-maia-preview-shortcut" && snapshotSession()) {
+      useSnapshot(active, "+");
       return true;
     }
     if (!altGr && !(plain && key === "p")) return false;
@@ -2434,6 +2922,14 @@
     syncModeButton();
     if (active) alignSessionLayers(active);
   });
+
+  const observeZen = () => new MutationObserver(() => {
+    if (!locked && !active?.placed) return;
+    if (idleMix || idleOrigin) syncIdleOrigin();
+    if (active?.snapshotPanel) alignSessionLayers(active);
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-lfs-zen-mode"] });
+  if (document.documentElement) observeZen();
+  else document.addEventListener("DOMContentLoaded", observeZen, { once: true });
 
   window.addEventListener("resize", () => {
     if (active?.snapshotPanel) alignSnapshotPanel(active, active.board.getBoundingClientRect());
@@ -2498,6 +2994,7 @@
 
   loadArchive();
   globalThis.LichessMovePreview = {
+    zenLayout,
     endGame,
     setLocalPosition,
     handlePreviewShortcut,

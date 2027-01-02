@@ -125,14 +125,30 @@ async function statistics(operation, value) {
 function playedMoves(game) {
   if (game.played) return game.played;
   const older = [];
+  const children = new Uint32Array(game.nodes.length);
+  for (const node of game.nodes) if (node.parent !== null) children[node.parent]++;
   for (const [nodeId, node] of game.nodes.entries()) {
     if (!nodeId) continue;
     const parent = game.nodes[node.parent];
-    if (parent.reviews || game.nodes.filter((n) => n.parent === node.parent).length !== 1) continue;
+    if (parent.reviews || children[node.parent] !== 1) continue;
     if (Number.isFinite(parent.lastAt)) older.push({ nodeId, at: parent.lastAt });
   }
   return older;
 }
+
+// self-play-policy.mjs
+var POLICY_SETTINGS = {
+  exploration: { group: "selection", label: "Seltene Partien", min: 0, max: 3, step: 0.1, initial: 1, unit: "\xD7" },
+  endgameWeight: { group: "selection", label: "Endspiele", min: 0, max: 3, step: 0.1, initial: 1, unit: "\xD7" },
+  temperature: { group: "selection", label: "Streuung", min: 0, max: 8, step: 0.2, initial: 0, unit: "" },
+  boardGap: { group: "rotation", label: "Partieabstand", min: 1, max: 12, step: 1, initial: 5, unit: " Z\xFCge" },
+  oldestBranchPercent: { group: "rotation", label: "\xC4ltester Ast", min: 0, max: 100, step: 5, initial: 25, unit: " %" },
+  mistakeWeight: { group: "review", label: "Eigene Fehler", min: 0, max: 3, step: 0.1, initial: 1, unit: "\xD7" },
+  tacticalWeight: { group: "review", label: "Abzweige & Schlagz\xFCge", min: 0, max: 4, step: 0.1, initial: 1, unit: "\xD7" },
+  reviewMoves: { group: "spacing", label: "Nach Z\xFCgen", min: 1, max: 60, step: 1, initial: 8, unit: " Z\xFCge" },
+  reviewMinutes: { group: "spacing", label: "Oder nach Zeit", min: 1, max: 180, step: 1, initial: 15, unit: " min" },
+  reviewGrowth: { group: "spacing", label: "Abstand vergr\xF6\xDFern", min: 1, max: 3, step: 0.1, initial: 2, unit: "\xD7" }
+};
 
 // node_modules/@badrap/result/dist/mjs/index.mjs
 var _Result = class {
@@ -1744,6 +1760,22 @@ function boardMoveDestination(position, move, variant) {
 }
 
 // self-play.mjs
+var MAX_SELF_PLAY_GAMES = 100;
+var SELF_PLAY_SETTINGS = {
+  taskPercent: { label: "Aufgabenanteil in der Abfolge", min: 0, max: 50, step: 1, initial: 10 },
+  poolSize: { label: "Partien beim ersten Start", min: 2, max: MAX_SELF_PLAY_GAMES, step: 1, initial: 10 },
+  maxGames: { label: "Maximale Spiele", min: 1, max: MAX_SELF_PLAY_GAMES, step: 1, initial: 90 },
+  newGameEvery: { label: "Mindestabstand f\xFCr Ersatzpartien in Z\xFCgen (0 = aus)", min: 0, max: 500, step: 1, initial: 20 },
+  reviewPercent: { label: "Anteil der Z\xFCge f\xFCr fr\xFChere Entscheidungen", min: 0, max: 40, step: 1, initial: 15 },
+  ...POLICY_SETTINGS,
+  // Retain original configuration values for existing saves and exports.
+  reviewEvery: { label: "Ein R\xFCcksprung je so vielen abgeschlossenen Partien", min: 1, max: 30, step: 1, initial: 3 },
+  moveInterval: { label: "Erster Wiederholungsabstand in anderen Z\xFCgen", min: 1, max: 200, step: 1, initial: 6 },
+  minuteInterval: { label: "Erster Wiederholungsabstand in Minuten", min: 1, max: 1440, step: 1, initial: 15 },
+  growth: { label: "Faktor je Wiederholung", min: 1, max: 4, step: 0.1, initial: 1.7 },
+  maxFactor: { label: "H\xF6chster Faktor f\xFCr den Wiederholungsabstand", min: 1, max: 100, step: 1, initial: 12 },
+  sessionMinutes: { label: "Session-Zeit", min: 5, max: 60, step: 1, initial: 30 }
+};
 function selfPlayLine(game, nodeId) {
   return buildLine(game, nodeId);
 }

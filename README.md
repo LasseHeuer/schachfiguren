@@ -12,9 +12,22 @@ Auf der Lichess-Startseite öffnet **Platzierschach** den lokalen Plugin-Modus. 
 
 Wähle für jede neue Partie zuerst die Bedenkzeit und starte sie dann über **Klassisches Schach**, **Chess960** oder **Platzierschach**. **Ohne Zeitlimit** ist voreingestellt. Bei **3+2** erhält jede Seite drei Minuten und nach jedem Zug zwei Sekunden dazu. Unter **Eigene Zeit** kannst du Minuten, Sekunden und Inkrement getrennt eingeben.
 
+Beim Öffnen bleibt die gespeicherte Stellung erhalten, auch mitten in einem Ast oder einer Aufgabe. Nach deinem Zug bevorzugt die Auswahl lange wartende und selten gespielte Partien. Fortgeschrittene Stellungen und Endspiele erhalten zusätzliches Gewicht. In verzweigten Partien kommen auch kürzere Nebenlinien wieder dran.
+
+**Wiederholungen** legt den Zielanteil früherer Entscheidungen fest. Bei 15 % sind das mit genügend fälligen Stellungen etwa drei von 20 Zügen. Die Auswahl nutzt vorhandene lokale Zugbewertungen von Stockfish und Fairy-Stockfish. Sie bevorzugt schwierige Entscheidungen, Verzweigungen und Schlagzüge. Mit den Standardwerten kommt eine Stellung frühestens nach acht weiteren Zügen oder 15 Minuten wieder infrage. Mit jeder Wiederholung wächst der Abstand, bei präzisen Zügen stärker. Ohne Bewertung zählen Verlauf und Wartezeit. Bei 0 % spielst du offene Linien ohne automatische Rücksprünge weiter.
+
+Beim Ziehen eines Reglers zeigt ein animierter Beispielbaum die Auswirkung. **Übernehmen** speichert alle Änderungen zusammen. **Verwerfen** oder **Esc** stellt die gespeicherten Werte wieder her. Ein niedrigeres **Limit** entfernt keine laufenden Partien. **Abstand für Ersatz** bestimmt den Mindestabstand in Zügen zwischen Ersatzpartien. Ersatz gibt es nur für abgeschlossene Partien. Ist keine Partie mehr offen, entfällt die Wartezeit. Bei 0 ist der automatische Ersatz aus.
+
+Unter **Algorithmus anpassen** findest du zehn weitere Regler. Die Vorschau zeigt Beispielpartien. Bei den Balken markiert der senkrechte Strich die bisherige Gewichtung. **Standardwerte für den Algorithmus** setzt nur diese zehn Regler im Entwurf zurück.
+
+- **Partiewahl** gewichtet selten gespielte Partien und Endspiele ab 20 geschlagenen Figuren. **Streuung** wählt bei 0 die höchste Punktzahl. Größere Werte erhöhen die Chance der übrigen verfügbaren Partien. Diese beiden Prinzipien orientieren sich an [Leelas Einstellungen für Exploration und Temperatur](https://lczero.org/play/configuration/flags/).
+- **Wechsel** bestimmt den gewünschten Abstand zwischen zwei Zügen derselben Partie, soweit genügend andere Bretter verfügbar sind. **Ältester Ast** steuert, wie oft der am längsten wartende Ast vor dem tiefsten Ast Vorrang hat.
+- **Was wiederholen?** gewichtet eigene Fehler und Stellungen mit Verzweigungen oder Schlagzügen getrennt. Das Prinzip, besonders informative Situationen häufiger zu üben, ist an [Prioritized Experience Replay](https://arxiv.org/abs/1511.05952) angelehnt.
+- **Wann wiederholen?** legt die erste Wartezeit in Zügen und Minuten sowie das Wachstum der Abstände fest. Die frühere Grenze zählt. Bei 1× bleiben die Abstände konstant. Bei 2× verdoppeln sie sich nach präzisen Zügen und wachsen nach großen Fehlern langsamer. Die Obergrenze ist das 32-Fache des ersten Abstands.
+
 Die Zeitlinien am Brett zeigen die Restzeit beider Seiten. Nur die Seite am Zug verbraucht Zeit, solange das Brett sichtbar und spielbereit ist. Während einer Drehung, der Zugwiedergabe, einer Aufgabe oder in einem ausgeblendeten Tab pausieren die Uhren. Der Session-Timer läuft davon unabhängig. Bestehende Partien ohne Uhr bleiben zeitlich unbegrenzt.
 
-Beim Aufgeben bestätigt ein zweiter Klick auf die Flagge innerhalb von drei Sekunden die Aufgabe. Mit **×** brichst du ab.
+Im Zen-Modus sitzt unter der Flagge für **Aufgeben** das Gleichheitszeichen für **Remis**. Klicke zweimal innerhalb von drei Sekunden auf dasselbe Symbol, um die Partie zu beenden. Im Self Play wird das Remis direkt gewertet. Mit **×** oder **Esc** brichst du die Bestätigung ab.
 
 Mit **←** und **→** gehst du in der aktuellen Partie jeweils einen Halbzug zurück oder vor. Die Brettausrichtung bleibt dabei erhalten. In einer aktiven Vorschau bewegen sich die Pfeiltasten nur durch die Vorschauzüge.
 
@@ -68,25 +81,33 @@ Wähle eine Spur und klicke in die Kurve, um Punkte einzufügen. Verschiebe sie 
 
 **AltGr** schaltet die dauerhafte Vorschau ein und aus. **P** wechselt zwischen Zugvorschau und Wegeanalyse.
 
+Im eigenen Zen-Modus führt das Haus oben links in allen Spielmodi direkt zur Lichess-Startseite.
+
+Bei Lichess-Rätseln findest du rechts eine Glühbirne für **Hinweis anzeigen** und ein Häkchen für **Lösung anzeigen**. Beide werden mit den entsprechenden Lichess-Buttons freigeschaltet. Die Glühbirne schaltet den Hinweis auch wieder aus. Die Lösung beendet den Lösungsversuch.
+
 Der Regler **Vorschau: Vorausahnung** gilt für den normalen Hover und die Zugvorschau nach einem Klick. Bei **0 %** gleitet die Figur von Feld zu Feld. Höhere Werte lassen sie bei gleichmäßiger Bewegung früher in Richtung des nächsten Zielfelds gleiten. Beim Abbremsen oder Wenden nimmt die Vorausahnung ab.
 
 Bei aktiver Vorausahnung fängt ein schmaler Bereich an der Feldgrenze kleine Handbewegungen ab. Die Vorschau wechselt dort erst, wenn der Zeiger etwa 4 % einer Feldbreite ins nächste Feld gewandert ist. Für einen Klick oder das Ablegen zählt immer das Feld direkt unter dem Zeiger. Beim Ziehen mit gedrückter Maustaste folgt die Figur der Maus unmittelbar.
 
 Jeder Halbzug erhält auf seinem Zielfeld eine fortlaufende Nummer über beide Farben hinweg. Bei mehreren Besuchen desselben Felds bleiben die einzelnen Nummern sichtbar. Unter **Pfeile → Größe der Zugnummern** stellst du die Zahlen in Vorschau und Wegeanalyse von 60 bis 150 % ein. Mit **Zuglinien in der Vorschau** blendest du die Linien unabhängig von den Zahlen aus. **Hintergrund der Vorschau färben** verlegt die Tönung vom Brett auf seine Umgebung. Farbe und Deckkraft bleiben für beide Ansichten getrennt gespeichert.
 
-Nach dem ersten Vorschauzug erscheint die **Basis** als kleines Startsymbol. Mit **S** oder **+** speicherst du die angezeigte Stellung samt Zugfolge und Zugfarbe als Minibrett. Das geht auch beim Betrachten eines Snapshots oder beim Ausprobieren eines Zielfelds nach dem ersten Klick. Die laufende Variante bleibt dabei erhalten. Die Zifferntasten sind frei.
+Tippe **Strg** allein an oder klicke auf **+**, um die angezeigte Stellung samt Zugfolge und Zugfarbe als Minibrett zu speichern. Gespeichert wird beim Loslassen von Strg. So bleiben Tastenkombinationen und AltGr frei. Das geht auch beim Betrachten eines Snapshots oder beim Ausprobieren eines Zielfelds nach dem ersten Klick. Die laufende Variante bleibt dabei erhalten.
 
 Mit **AltGr** oder dem Augensymbol schließt du die dauerhafte Vorschau ohne Rückfrage. Öffnest du sie am selben Zug der Partie wieder, erscheint der gespeicherte Baum. Zugvorschau und Wegeanalyse haben jeweils eigene Bäume. Die Erweiterung speichert die Zugfolgen im Sitzungsspeicher für diesen Tab. Sie überstehen ein Neuladen der Seite. Am Partieende werden alle Snapshots dieser Partie gelöscht. Beim Schließen des Tabs werden die übrigen Snapshots des Tabs entfernt.
 
-Fortsetzungen stehen in derselben Reihe neben ihrem Ausgangssnapshot. Weitere Varianten zweigen darunter ab. Die dezente weiße Umrandung markiert die letzte gespeicherte Stellung auf deinem aktuellen Zugweg oder die Basis.
+Im eigenen Zen-Modus gleitet das Brett nach rechts, sobald du die Vorschau mit **AltGr** einschaltest oder mit **Alt** oder der **rechten Maustaste** den ersten gültigen Vorschauzug absetzt. Beim Schließen gleitet es zurück. Unter **Pfeile → Zen · Brett nach rechts** stellst du den Versatz ein. **0 %** lässt das Brett mittig, **100 %** nutzt den verfügbaren Weg bis zum rechten Seitenabstand. Voreingestellt sind **30 %**.
+
+Unter **Pfeile → Zen · Brettbewegung** kannst du die **Gleitdauer** und die Bézier-Kurve für beide Richtungen unabhängig von den Figuren einstellen. Die Griffe lassen sich mit der Maus oder den Pfeiltasten bewegen. Ein Klick auf das Minibrett spielt beide Richtungen vor. **Standardkurve** setzt die Griffe zurück. Die Gleitdauer beträgt anfangs 360 ms. Bei eingeschalteter Hintergrundfärbung regelt **Zen · Hintergrund ein- und ausblenden** die Dauer je Richtung, anfangs 500 ms. Beide Zeitregler schalten bei 0 ms den jeweiligen Übergang aus.
+
+Links steht die runde **Basis** mit dem gebogenen Pfeil oben in der Mitte. Von dort verzweigen sich die Varianten nach unten. Der aktive Ast richtet sich senkrecht unter der Basis aus. Mit **←** und **→** gehst du die Züge einzeln durch. Zwischen zwei gespeicherten Stellungen zeigt ein Punkt auf der Verbindung, wie weit du auf diesem Zugweg bist. Die schmalen grauen Scrollgriffe werden beim Überfahren breiter. Du kannst sie ziehen, ohne die Stellung zu wechseln. Beim Auswählen eines Snapshots zentriert sich sein Ast wieder. **+** sitzt auf halber Höhe direkt links neben dem Brett. Bei wenig Platz und außerhalb des Zen-Modus stehen Fortsetzungen neben ihrem Ausgangssnapshot und weitere Varianten darunter. Die dezente weiße Umrandung markiert die letzte gespeicherte Stellung auf deinem aktuellen Zugweg oder die Basis.
 
 Beim Wechsel zwischen Minibrettern ziehen die Figuren bis zum letzten gemeinsamen Halbzug zurück und spielen dann den anderen Ast vor. Die farbige Umrandung folgt dem Zugweg. Verlässt du den Baum oder bewegst die Maus auf **+**, spielen die Figuren auf demselben Weg zu deiner aktuellen Stellung zurück. Ein Klick übernimmt die gewählte Stellung.
 
 Unter **Zugzeiten → Snapshot-Tempo** stellst du die Geschwindigkeit von 0,25× bis 4× ein. Die maximale Zeit gilt für den gesamten Weg. Bei raschen Mausbewegungen kürzt die Vorschau den Ablauf ab und berücksichtigt nur das neueste Ziel.
 
-Unter **Pfeile** oder in den Optionen unter **Zugmarkierungen** stellst du die **Breite der Snapshot-Bretter** und den **Snapshot-Zoom bei Hover** ein. Größere Bäume verkleinern sich automatisch. Ab 28 Pixeln pro Minibrett kannst du bei Platzmangel scrollen. Bei 1× bleibt die Größe beim Überfahren gleich.
+Unter **Pfeile** oder in den Optionen unter **Zugmarkierungen** stellst du die **Breite der Snapshot-Bretter** und den **Snapshot-Zoom bei Hover** ein. Größere Bäume verkleinern sich automatisch. Wenn der Platz bei der Mindestgröße knapp wird, kannst du im Baum scrollen. Bei 1× bleibt die Größe beim Überfahren gleich.
 
-Ein **Rechtsklick** löscht einen Snapshot. Seine Fortsetzungen bleiben erhalten.
+Gehst du mit **←** zu einem früheren Zug zurück und speicherst dort einen Snapshot, wird er vor den bereits gespeicherten Fortsetzungen desselben Zugwegs eingefügt. Ein **Rechtsklick** löscht einen Snapshot. Seine Fortsetzungen bleiben erhalten.
 
 Ein Klick auf **Basis** bringt dich zur Ausgangsstellung der Vorschau zurück. Alle Snapshots bleiben dabei erhalten.
 

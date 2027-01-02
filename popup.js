@@ -193,7 +193,7 @@
     if (control.dataset.setting === "boardFlipSwings") return control.value;
     if (control.dataset.setting === "boardFlipReplayMaxMs") return Number(control.value) ? control.value + " ms" : "Unbegrenzt";
     if (control.dataset.setting.startsWith("boardFlip") && control.dataset.setting.endsWith("Deg")) return `${control.value}\u00b0`;
-    if (["boardFlipDurationMs", "boardFlipReplayPlyMs", "boardFlipRewindPlyMs", "boardFlipEndFadeMs", "moveAnimationDuration"].includes(control.dataset.setting)) return `${control.value} ms`;
+    if (["boardFlipDurationMs", "boardFlipReplayPlyMs", "boardFlipRewindPlyMs", "boardFlipEndFadeMs", "moveAnimationDuration", "zenPreviewSlideMs", "zenPreviewFadeMs"].includes(control.dataset.setting)) return `${control.value} ms`;
     if (control.dataset.setting === "moveAnimationDistanceFactor") return `${Number(control.value).toFixed(2)}x`;
     if (control.dataset.setting === "zenClockBlinkFrequency") return `${Number(control.value).toFixed(1)} Hz`;
     if (control.dataset.setting === "threatCenterHatchSpeed") return `${Number(control.value).toFixed(2)} Felder/s`;
@@ -325,6 +325,7 @@
     flipEditor?.setValue(settings.boardFlipCurve, globalThis.LichessSettings.defaults.boardFlipCurve);
     flipWobbleEditor?.setValue(settings.boardFlipWobbleCurve, globalThis.LichessSettings.defaults.boardFlipWobbleCurve);
     boardCursorCurveEditor?.setValue(settings.boardCursorCurve, globalThis.LichessSettings.defaults.boardCursorCurve);
+    zenSlideEditor.setValue(settings.zenPreviewSlideCurve);
     refreshFlipPreview();
     updateReplayTimes();
   }
@@ -344,10 +345,10 @@
     });
   }
 
-  function saveBounceCurve(curve) {
-    const value = globalThis.LichessSettings.normalize({ ...currentSettings, [activeCurveKey]: curve })[activeCurveKey];
-    currentSettings[activeCurveKey] = value;
-    chrome.storage.local.set(settingPatch(activeCurveKey, value, currentSettings), () => {
+  function saveCurve(curve, key = activeCurveKey) {
+    const value = globalThis.LichessSettings.normalize({ ...currentSettings, [key]: curve })[key];
+    currentSettings[key] = value;
+    chrome.storage.local.set(settingPatch(key, value, currentSettings), () => {
       saveStatus.textContent = "Gespeichert";
     });
   }
@@ -998,7 +999,7 @@
   bounceCurveEditor = globalThis.LichessBezierEditor.mount(
     document.querySelector('[data-bezier-editor="pieceBounceCurve"]'),
     currentSettings.pieceBounceCurve,
-    saveBounceCurve,
+    saveCurve,
     previewDuration,
     [1, 3, 7],
     previewPieceUrl
@@ -1022,6 +1023,12 @@
     currentSettings.boardCursorCurve,
     saveBoardCursorCurve,
     () => currentSettings.boardCursorResponseMs
+  );
+  const zenSlideEditor = globalThis.LichessBezierEditor.mount(
+    document.querySelector('[data-bezier-editor="zenPreviewSlideCurve"]'),
+    globalThis.LichessSettings.defaults.zenPreviewSlideCurve,
+    curve => saveCurve(curve, "zenPreviewSlideCurve"),
+    () => currentSettings.zenPreviewSlideMs
   );
   const linePreview = globalThis.LichessHighlightLinePreview.mount(
     document.querySelector("[data-highlight-line-preview]"),
@@ -1055,6 +1062,7 @@
           moveAnimationDuration: "moveAnimationCurve"
         }[control.dataset.setting];
         if (!curveForDuration) {
+          if (control.dataset.setting === "zenPreviewSlideMs") zenSlideEditor.preview();
           if (control.dataset.setting === "boardCursorResponseMs") boardCursorCurveEditor?.preview();
           if (control.dataset.setting === "moveAnimationDistanceFactor") bounceCurveEditor?.preview();
           return;

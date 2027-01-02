@@ -2,10 +2,12 @@ export function playedMoves(game) {
   if (game.played) return game.played;
 
   const older = [];
+  const children = new Uint32Array(game.nodes.length);
+  for (const node of game.nodes) if (node.parent !== null) children[node.parent]++;
   for (const [nodeId, node] of game.nodes.entries()) {
     if (!nodeId) continue;
     const parent = game.nodes[node.parent];
-    if (parent.reviews || game.nodes.filter(n => n.parent === node.parent).length !== 1) continue;
+    if (parent.reviews || children[node.parent] !== 1) continue;
     if (Number.isFinite(parent.lastAt)) older.push({ nodeId, at: parent.lastAt });
   }
   return older;

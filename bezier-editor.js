@@ -98,7 +98,12 @@
     svg.append(outLine, inLine, curvePath, startPoint, endPoint, outHandle, inHandle);
     container.replaceChildren(svg);
 
-    const preview = document.createElement("div");
+    const slide = container.hasAttribute("data-slide-preview");
+    const preview = document.createElement(slide ? "button" : "div");
+    if (slide) {
+      preview.type = "button";
+      preview.setAttribute("aria-label", "Brettbewegung in beide Richtungen testen");
+    }
     const multiDistancePreview = previewDistances.length > 1;
     preview.className = `bezier-preview${multiDistancePreview ? " bezier-preview-multi" : ""}`;
     preview.title = multiDistancePreview ? "Klicken für Vorschau aller Distanzen" : "Klicken für Vorschau";
@@ -206,17 +211,19 @@
     }
 
     function playPreview() {
-      if (bounded) return;
+      if (bounded && !slide) return;
       const [time1, curveValue1, time2, curveValue2] = curve;
+      const easing = `cubic-bezier(${time1}, ${curveValue1 / -90}, ${time2}, ${curveValue2 / -90})`;
       const maxFieldDistance = Math.max(...previewDistances);
       const maxTravel = Math.max(0, preview.clientWidth - previewPieces[0].offsetWidth - (multiDistancePreview ? 32 : 8));
       const durations = previewDistances.map(distance => getDuration(distance));
       for (const [index, piece] of previewPieces.entries()) {
         for (const animation of piece.getAnimations()) animation.cancel();
         const travel = maxFieldDistance ? maxTravel * previewDistances[index] / maxFieldDistance : 0;
-        piece.animate([{ transform: "translateX(0px)" }, { transform: `translateX(${travel}px)` }], {
-          duration: durations[index],
-          easing: `cubic-bezier(${time1}, ${curveValue1 / -90}, ${time2}, ${curveValue2 / -90})`,
+        const start = { transform: "translateX(0px)", easing };
+        const end = { transform: `translateX(${travel}px)`, easing };
+        piece.animate(slide ? [start, end, start] : [start, end], {
+          duration: durations[index] * (slide ? 2 : 1),
           fill: "forwards"
         });
       }

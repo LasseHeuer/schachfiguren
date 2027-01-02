@@ -1,6 +1,6 @@
 * { box-sizing: border-box; }
 html { color-scheme: light; }
-body { width: 340px; max-height: min(560px, 100vh); margin: 0; overflow-y: auto; background: oklch(0.967517966347186 0.005687438029024 128.525958119513); color: oklch(0.260423971286334 0.014010489029012 145.158974057265); font-family: "Segoe UI", sans-serif; }
+body { width: 340px; max-width: 100%; max-height: min(560px, 100vh); margin: 0; overflow-y: auto; background: oklch(0.967517966347186 0.005687438029024 128.525958119513); color: oklch(0.260423971286334 0.014010489029012 145.158974057265); font-family: "Segoe UI", sans-serif; }
 .popup { padding: 8px 9px 7px; }
 .topbar, .brand, .power-toggle, .switch-setting, .color-setting, .color-row, .range-setting { display: flex; align-items: center; }
 .topbar { justify-content: space-between; min-height: 32px; }
@@ -51,6 +51,20 @@ input[type="range"] { width: 100%; height: 13px; margin: 1px 0 0; accent-color: 
 .bezier-editor { width: 100%; margin-top: 5px; }
 .bezier-preview { position: relative; height: 20px; border-radius: 5px; background: oklch(0.240422008803883 0.017152238049856 163.108054548101); cursor: pointer; }
 .bezier-preview-dot { position: absolute; left: 4px; top: 50%; width: 12px; height: 12px; margin-top: -6px; border-radius: 50%; background: oklch(0.759649335980407 0.023765447417337 141.214998152522); }
+[data-slide-preview] .bezier-preview {
+  display: block;
+  width: 100%;
+  height: 32px;
+  padding: 0;
+  border: 0;
+}
+[data-slide-preview] .bezier-preview-dot {
+  width: 24px;
+  height: 24px;
+  margin-top: -12px;
+  border-radius: 2px;
+  background: conic-gradient(#668078 25%, #dce5d8 0 50%, #668078 0 75%, #dce5d8 0) 0 0 / 6px 6px;
+}
 .bezier-preview-multi { height: 54px; background: repeating-linear-gradient(to bottom in srgb, oklch(0.240422008803883 0.017152238049856 163.108054548101) 0 17px, oklch(0.321391949462701 0.023377215066933 159.698729378949) 17px 18px); }
 .bezier-preview-distance { position: absolute; left: 5px; color: oklch(0.768500512045125 0.021888155414427 152.077994995323); font-size: 8px; line-height: 14px; }
 .bezier-preview-piece { display: block; width: 14px; height: 16px; margin: 0; border-radius: 0; background: oklch(0.000000000000000 0.000000000000000 0.000000000000 / 0); }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { turnClock, clockText } from "./self-play-clock.mjs";
 import { createSelfPlayLineReader, readSelfPlayUpdate } from "./self-play.mjs";
-import { timeoutSelfPlayGame, selectSelfPlayVariant, addSelfPlayTask, chooseSelfPlayTurn, editSelfPlayTask, finishSelfPlayTask, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, resignSelfPlayGame, selfPlayContinuations, selfPlayGameCount, selfPlayLine, selfPlaySettings, startSelfPlay as startMixedSelfPlay } from "./self-play.mjs";
+import { timeoutSelfPlayGame, selectSelfPlayVariant, addSelfPlayTask, chooseSelfPlayTurn, editSelfPlayTask, finishSelfPlayTask, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, resignSelfPlayGame, drawSelfPlayGame, selfPlayContinuations, selfPlayGameCount, selfPlayLine, selfPlaySettings, startSelfPlay as startMixedSelfPlay } from "./self-play.mjs";
 
 // These scheduler fixtures replay historical standard-chess collections.
 function startSelfPlay(state, settings, now, resume) {
@@ -136,10 +136,7 @@ test("the picker accepts untimed games, rejects invalid budgets and formats tent
   assert.deepEqual([60_000, 10_000, 9850, 1, 0].map(clockText), ["01:00", "00:10", "00:09,9", "00:00,1", "00:00,0"]);
 });
 
-test("starts with ten games and spaces out recently played games", t => {
-  // Give the first recent board the strongest possible random bonus.
-  let calls = 0;
-  t.mock.method(Math, "random", () => (calls++ % 10 === 0 ? 0.999 : 0));
+test("starts with ten games and spaces out recently played games", () => {
   const state = loadSelfPlay();
   assert.equal(state.settings.poolSize, 10);
   startSelfPlay(state, {}, 1000);
@@ -174,29 +171,97 @@ test("allows manual branching without replacing its existing line", () => {
   assert.equal(startSelfPlay(reloaded, reloaded.settings, 2000), reloaded.active);
   assert.deepEqual(reloaded.games[0], game);
   reloaded.active = { gameId: 1, nodeId: 0 };
-  assert.deepEqual(startSelfPlay(reloaded, reloaded.settings, 2000, true), { gameId: 1, nodeId: 3 });
+  assert.deepEqual(startSelfPlay(reloaded, reloaded.settings, 2000, true), { gameId: 1, nodeId: 0 });
 });
 
-test("only a finish unlocks a single recent review, even across reload", () => {
+const opening = "e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5a4 g8f6 e1g1 f8e7 f1e1 b7b5 a4b3 d7d6 c2c3 e8g8 h2h3 c6b8 d2d4 b8d7 b1d2".split(" ");
+
+test("reviews become due midgame, survive reload and cannot build up into a burst", () => {
   const state = loadSelfPlay();
-  startSelfPlay(state, { poolSize: 2, reviewEvery: 1, moveInterval: 200, minuteInterval: 1, newGameEvery: 0 }, 1000);
-  const moves = "e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5a4 g8f6 e1g1 f8e7 f1e1 b7b5 a4b3 d7d6 c2c3 e8g8 h2h3 c6b8 d2d4 b8d7 b1d2".split(" ");
-  for (const [nodeId, move] of moves.entries()) {
-    state.active = { gameId: 1, nodeId };
+  startSelfPlay(state, { maxGames: 1, reviewPercent: 40 }, 1000);
+  for (const [index, move] of opening.slice(0, 15).entries()) {
+    assert.equal(state.active.nodeId, index);
     play(state, move);
   }
-  assert.equal(chooseSelfPlayTurn(state, 61000).nodeId, 21);
-  for (const [nodeId, move] of ["f2f3", "e7e5", "g2g4", "d8h4"].entries()) {
-    state.active = { gameId: 2, nodeId };
-    play(state, move, 61000);
+  assert.equal(state.active.nodeId, 6);
+  assert.equal(state.reviewProgress, 99);
+  const saved = loadSelfPlay(structuredClone(state));
+  const copy = structuredClone(saved);
+  assert.deepEqual(startSelfPlay(saved, saved.settings, 61000, true), { gameId: 1, nodeId: 6 });
+  assert.deepEqual(saved, copy);
+  play(saved, opening[6], 61000);
+  assert.equal(saved.games[0].nodes.length, 16);
+  assert.equal(saved.games[0].nodes[6].reviews, 1);
+  assert.equal(saved.active.nodeId, 15);
+  assert.equal(saved.reviewProgress, 39);
+  assert.equal(chooseSelfPlayTurn(saved, 9999999).nodeId, 15);
+  assert.throws(() => loadSelfPlay({ ...saved, reviewProgress: 100 }), /nicht gelesen/);
+});
+
+test("difficult decisions outrank routine moves, excluding removed positions and archived games", () => {
+  const state = loadSelfPlay();
+  startSelfPlay(state, { maxGames: 1, reviewPercent: 0 }, 1000);
+  opening.forEach(move => play(state, move));
+  state.settings.reviewPercent = 20;
+  state.reviewProgress = 80;
+  const accuracy = (game, id) => id === 3 ? 5 : 99;
+  assert.equal(chooseSelfPlayTurn(state, 1000, accuracy).nodeId, 3);
+  assert.ok(chooseSelfPlayTurn(state, 1000).nodeId >= 6);
+  state.games[0].nodes[3].excluded = true;
+  assert.notEqual(chooseSelfPlayTurn(state, 1000, accuracy).nodeId, 3);
+  state.games[0].finished = true;
+  assert.equal(chooseSelfPlayTurn(state, 1000, accuracy), null);
+});
+
+test("successful decisions get longer intervals and time can unlock a review independently of moves", () => {
+  const state = loadSelfPlay();
+  startSelfPlay(state, { maxGames: 1, reviewPercent: 0 }, 1000);
+  opening.slice(0, 7).forEach(move => play(state, move));
+  state.games[0].nodes[6].reviews = 1;
+  state.settings.reviewPercent = 25;
+  state.reviewProgress = 75;
+  assert.equal(chooseSelfPlayTurn(state, 1000 + 30 * 60000 - 1).nodeId, 7);
+  assert.equal(chooseSelfPlayTurn(state, 1000 + 30 * 60000).nodeId, 6);
+  assert.equal(chooseSelfPlayTurn(state, 1000 + 20 * 60000, (_, id) => id === 6 ? 0 : 100).nodeId, 6);
+  assert.equal(chooseSelfPlayTurn({ ...state, step: 7 + 16 }, 1000).nodeId, 6);
+  state.settings.reviewPercent = 0;
+  assert.equal(chooseSelfPlayTurn(state, 1000 + 40 * 60000).nodeId, 7);
+});
+
+test("an old collection resumes pending branches, task clocks and pending replacements without writes to its trees", () => {
+  const state = loadSelfPlay();
+  startSelfPlay(state, { poolSize: 2, maxGames: 2, newGameEvery: 1 }, 1000);
+  addSelfPlayTask(state, "Zählen", 5000);
+  play(state, "e2e4");
+  const old = structuredClone(state);
+  delete old.settings.reviewPercent;
+  delete old.reviewProgress;
+  old.games[1].finished = true;
+  old.reviewPending = true;
+  old.replacements = 0;
+  old.active = { gameId: 1, nodeId: 0 };
+  for (const active of [old.active, { taskId: 1, startedAt: 1234 }]) {
+    const source = structuredClone({ ...old, active });
+    const resumed = loadSelfPlay(source);
+    assert.deepEqual(startSelfPlay(resumed, resumed.settings, 5555, true), active);
+    assert.equal(resumed.settings.reviewPercent, 15);
+    assert.deepEqual(resumed.games, old.games);
+    assert.equal(resumed.replacements, 0);
+    assert.equal(resumed.step, old.step);
+    assert.deepEqual(resumed.tasks, old.tasks);
+    assert.deepEqual(source, { ...old, active });
   }
-  const saved = loadSelfPlay(JSON.parse(JSON.stringify(state)));
-  assert.equal(chooseSelfPlayTurn(saved, 60999).nodeId, 21);
-  assert.deepEqual(startSelfPlay(saved, saved.settings, 61000, true), { gameId: 1, nodeId: 20 });
-  play(saved, moves.at(-1), 61000);
-  assert.equal(saved.games[0].nodes.length, 22);
-  assert.equal(saved.games[0].nodes[20].reviews, 1);
-  assert.equal(chooseSelfPlayTurn(saved, 999999).nodeId, 21);
+});
+
+test("the scheduler revisits short side lines without erasing deeper continuations", () => {
+  const state = loadSelfPlay();
+  startSelfPlay(state, { maxGames: 1, reviewPercent: 0 }, 1000);
+  play(state, "d2d4");
+  play(state, "e2e4", 1000, 0);
+  play(state, "e7e5", 1000, 2);
+  assert.equal(state.active.nodeId, 1);
+  play(state, "d7d5");
+  assert.deepEqual(selfPlayLine(state.games[0], 3).moves.map(move => move.san), ["e4", "e5"]);
 });
 
 test("checkmate retires a game without deleting its moves", () => {
@@ -405,12 +470,12 @@ test("capture history belongs to the displayed line, including en passant and eq
   assert.deepEqual(selfPlayLine(second, 0).history[0].captures, { white: [], black: [] });
 });
 
-test("reopening at the limit resumes a played game instead of an unused starting position", () => {
+test("reopening at the limit preserves the exact saved turn even at the starting position", () => {
   const state = loadSelfPlay();
   startSelfPlay(state, { poolSize: 2, maxGames: 2 }, 1000);
   play(state, "e2e4");
   assert.deepEqual(state.active, { gameId: 2, nodeId: 0 });
-  assert.deepEqual(startSelfPlay(state, state.settings, 2000, true), { gameId: 1, nodeId: 1 });
+  assert.deepEqual(startSelfPlay(state, state.settings, 2000, true), { gameId: 2, nodeId: 0 });
   assert.equal(state.games.length, 2);
 });
 
@@ -512,7 +577,7 @@ test("unplayable but unfinished games still occupy a slot at the limit", () => {
   assert.equal(state.games.length, 2);
 });
 
-test("late boards stay familiar while every fifth turn catches up", () => {
+test("late boards stay familiar while waiting boards catch up", () => {
   const state = loadSelfPlay();
   startSelfPlay(state, { poolSize: 4 }, 1000);
   for (const [index, game] of state.games.entries()) {
@@ -554,6 +619,30 @@ test("a material endgame can outrank a longer middlegame", () => {
   assert.equal(chooseSelfPlayTurn(state, 1000).gameId, 2);
   state.games[0].nodes.at(-1).capturesCount = 20;
   assert.equal(chooseSelfPlayTurn(state, 1000).gameId, 1);
+});
+
+test("an agreed draw finishes the displayed Self Play line without playing a move", () => {
+  const state = loadSelfPlay();
+  startSelfPlay(state, { poolSize: 2 }, 1000);
+  play(state, "e2e4");
+  play(state, "d2d4");
+  const game = state.games[0];
+  const played = structuredClone(game.played);
+  assert.throws(() => drawSelfPlayGame(state, 2, 1, 1500));
+  assert.equal(drawSelfPlayGame(state, 1, 1, 2000), true);
+  assert.deepEqual(state.lastResult, { gameId: 1, winner: null, reason: "draw" });
+  assert.equal(game.finished, true);
+  assert.equal(game.finishedAt, 2000);
+  assert.equal(game.finalNode, 1);
+  assert.deepEqual(game.played, played);
+  assert.notEqual(state.active.gameId, 1);
+  const resumed = loadSelfPlay(structuredClone(state));
+  assert.deepEqual(resumed.lastResult, state.lastResult);
+  assert.throws(() => drawSelfPlayGame(resumed, 1, 1, 2100));
+  const gameId = resumed.active.gameId;
+  drawSelfPlayGame(resumed, gameId, 0, 2500);
+  assert.deepEqual(resumed.lastResult, { gameId, winner: null, reason: "draw" });
+  assert.equal(resumed.games[gameId - 1].finalNode, 0);
 });
 
 test("resignation finishes only the active game and awards the opponent of the displayed turn", () => {

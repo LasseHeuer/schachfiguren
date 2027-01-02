@@ -57,6 +57,10 @@
     userArrowCornerRadiusPercent: 60,
     routeColorVariationPercent: 18,
     previewNumberSizePercent: 100,
+    zenPreviewShiftPercent: 30,
+    zenPreviewSlideMs: 360,
+    zenPreviewSlideCurve: [.36, 0, .64, -90],
+    zenPreviewFadeMs: 500,
     previewSnapshotWidthPx: 96,
     previewSnapshotSpeed: 1,
     previewSnapshotHoverScale: 1.2,
@@ -1031,6 +1035,9 @@
     userArrowCornerRadiusPercent: [0, 100],
     routeColorVariationPercent: [0, 100],
     previewNumberSizePercent: [60, 150],
+    zenPreviewShiftPercent: [0, 100],
+    zenPreviewSlideMs: [0, 1000],
+    zenPreviewFadeMs: [0, 2000],
     previewSnapshotWidthPx: [64, 192],
     previewSnapshotSpeed: [.25, 4],
     previewSnapshotHoverScale: [1, 3],
@@ -1318,12 +1325,14 @@
       const y = Math.max(0, .25 * (1 - strength / .65));
       result.boardFlipCurve = [x, -90 * y, 1 - x, -90 * (1 - y)];
     } else result.boardFlipCurve = [...defaults.boardFlipCurve];
-    const wobbleCurve = values.boardFlipWobbleCurve;
-    if (Array.isArray(wobbleCurve) && wobbleCurve.length === 4 && wobbleCurve.every(Number.isFinite)) {
-      const first = Math.max(0, Math.min(1, wobbleCurve[0]));
-      result.boardFlipWobbleCurve = [first, Math.max(-90, Math.min(0, wobbleCurve[1])),
-        Math.max(first, Math.min(1, wobbleCurve[2])), Math.max(-90, Math.min(0, wobbleCurve[3]))];
-    } else result.boardFlipWobbleCurve = [...defaults.boardFlipWobbleCurve];
+    for (const key of ["boardFlipWobbleCurve", "zenPreviewSlideCurve"]) {
+      const curve = values[key];
+      if (Array.isArray(curve) && curve.length === 4 && curve.every(Number.isFinite)) {
+        const first = Math.max(0, Math.min(1, curve[0]));
+        result[key] = [first, Math.max(-90, Math.min(0, curve[1])),
+          Math.max(first, Math.min(1, curve[2])), Math.max(-90, Math.min(0, curve[3]))];
+      } else result[key] = [...defaults[key]];
+    }
     delete result.boardFlipEasePercent;
     result.pieceBounceTiming = Math.round(result.pieceBounceTiming / 10) * 10;
     result.pieceBounceDuration = Math.round(result.pieceBounceDuration / 10) * 10;

@@ -198,8 +198,10 @@
   let analysisToolbar;
   let analysisEnabledInput;
   let zenToggle;
+  let zenHome;
   let boardLayout;
   let zenBoard;
+  let zenSlide;
   let autoZenPageKey = null;
   let zenModePreferences;
   let activeZenMode;
@@ -436,6 +438,8 @@
   function removeAnalysisToolbar() {
     analysisToolbar?.remove();
     zenToggle?.remove();
+    zenHome?.remove();
+    zenHome = null;
     analysisToolbar = null;
     zenToggle = null;
     analysisEnabledInput = null;
@@ -490,6 +494,15 @@
       header.append(title, masterLabel);
       analysisToolbar.append(header, featureList);
 
+      // Like the Lichess logo, use a real link so Self Play can intercept
+      // a normal click and finish saving its position before returning home.
+      zenHome = document.createElement("a");
+      zenHome.id = "lfs-zen-home";
+      zenHome.href = "/";
+      zenHome.title = "Zur Lichess-Startseite";
+      zenHome.setAttribute("aria-label", zenHome.title);
+      zenHome.append(LichessIcons.create("home"));
+
       zenToggle = document.createElement("button");
       zenToggle.id = "lfs-zen-toggle";
       zenToggle.type = "button";
@@ -527,7 +540,7 @@
         analysisRows.set(key, { label, parentKey });
       }
 
-      document.documentElement.append(zenToggle, analysisToolbar);
+      document.documentElement.append(zenHome, zenToggle, analysisToolbar);
     }
 
     if (isAnalysisAutoDisabled()) {
@@ -960,6 +973,88 @@
     zenCenterFrame = requestAnimationFrame(centerZenBoard);
   }
 
+  // Lay out at the destination once. Clock ticks, observers and subsequent
+  // centering passes must never feed the animated offset back into layout.
+  function zenLayoutRect(element) {
+    const rect = element.getBoundingClientRect();
+    if (!zenSlide || !zenBoard.contains(element)) return rect;
+    const progress = zenSlide.motion.effect.getComputedTiming().progress ?? 1;
+    return new DOMRect(rect.left - zenSlide.dx * (1 - progress), rect.top, rect.width, rect.height);
+  }
+
+  globalThis.LichessZenLayout = { rect: zenLayoutRect };
+
+  function stopZenSlide() {
+    if (!zenSlide) return;
+    for (const effect of zenSlide.effects) effect.cancel();
+    zenSlide = null;
+  }
+
+  function slideZenBoard(board, from, sides, previousDistance) {
+    const rect = board.getBoundingClientRect();
+    const dx = from - rect.left;
+    if (Math.abs(dx) < .01 || !rect.width || settings.disableAnimations || document.hidden ||
+        matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    // A quick reversal starts from the painted subpixel position. Scale the
+    // duration with the remaining distance to keep acceleration consistent.
+    const distance = Math.max(Math.abs(dx), previousDistance);
+    const duration = settings.zenPreviewSlideMs * Math.sqrt(Math.abs(dx) / distance);
+    if (!duration) return;
+    const [x1, y1, x2, y2] = settings.zenPreviewSlideCurve;
+    const timing = { duration, easing: `cubic-bezier(${x1}, ${y1 / -90}, ${x2}, ${y2 / -90})` };
+    // Finish layout reads before starting any effects. Let the browser start
+    // them on the same fresh frame, even after an expensive first preview.
+    const offsets = [];
+    for (const [element, old] of sides) {
+      if (!element.isConnected || zenBoard.contains(element)) continue;
+      const next = element.getBoundingClientRect();
+      offsets.push([element, old.left - next.left, old.top - next.top]);
+    }
+    const composite = getComputedStyle(zenBoard).transform === "none" ? "replace" : "add";
+    const effects = [];
+    const move = (element, frames, mode = "add") => {
+      const effect = element.animate(frames, { ...timing, composite: mode });
+      effects.push(effect);
+      return effect;
+    };
+    const peers = [zenClockOverlay, document.querySelector("#promotion-choice[data-lfs-board-promotion-anchor]"),
+      document.querySelector("#lfs-puzzle-playlist-toolbar[data-lfs-zen-toolbar-positioned]")];
+    for (const element of peers) {
+      if (!element || zenBoard.contains(element)) continue;
+      if (element.id === "lfs-puzzle-playlist-toolbar") element.style.setProperty("--lfs-zen-toolbar-left", rect.left + "px");
+      move(element, { translate: [dx + "px", "0px"] });
+    }
+    for (const [element, x, y] of offsets) {
+      if (x || y) move(element, { translate: [`${x}px ${y}px`, "0px 0px"] });
+    }
+    const tree = zenBoard.querySelector('#lfs-preview-snapshots[data-side="tree"]:not([hidden])');
+    if (tree) {
+      // The tree travels half as far. Keep the save button on the board edge.
+      for (const child of tree.children) {
+        if (child.classList.contains("lfs-snapshot-add")) continue;
+        move(child, { transform: [`translateX(${-dx / 2}px)`, "translateX(0px)"], opacity: [0, 1] }, "replace");
+      }
+    }
+    const motion = move(zenBoard, { transform: [`translateX(${dx}px)`, "translateX(0px)"] }, composite);
+    zenSlide = { motion, dx, effects, distance };
+    motion.onfinish = () => {
+      if (zenSlide?.motion !== motion) return;
+      stopZenSlide();
+      document.dispatchEvent(new Event("scroll"));
+    };
+  }
+
+  document.addEventListener("lfs-preview-layout-change", event => {
+    const board = event.target;
+    if (!zenBoard?.contains(board) || !document.documentElement.hasAttribute("data-lfs-zen-mode")) return;
+    const from = board.getBoundingClientRect().left;
+    const previousDistance = zenSlide?.distance ?? 0;
+    const sides = zenSideElements.map(element => [element, element.getBoundingClientRect()]);
+    stopZenSlide();
+    centerZenBoard();
+    if (!pendingLayout && !isFlippingBoard(board)) slideZenBoard(board, from, sides, previousDistance);
+  });
+
   function centerZenBoard(flatBoard) {
     if (!zenBoard || !document.documentElement.hasAttribute("data-lfs-zen-mode")) return;
     const board = zenBoard.querySelector(liveBoardSelector);
@@ -968,14 +1063,16 @@
     syncZenSideElements(flatBoard);
     // Task cards deliberately keep the board in the grid next to the prompt.
     if (zenBoard.closest("[data-lfs-maia-task-board]")) return true;
-    const boardRect = board.getBoundingClientRect();
+    if (settings.disableAnimations) stopZenSlide();
+    const boardRect = zenLayoutRect(board);
     if (!boardRect.width || !boardRect.height) return;
     const offsetX = parseFloat(zenBoard.style.getPropertyValue("--lfs-zen-offset-x")) || 0;
     const offsetY = parseFloat(zenBoard.style.getPropertyValue("--lfs-zen-offset-y")) || 0;
     const sideRects = zenSideElements.map(element => element.getBoundingClientRect())
       .filter(rect => rect.width > 0 && rect.height > 0);
     const viewport = window.visualViewport ?? { width: window.innerWidth, height: window.innerHeight, offsetLeft: 0, offsetTop: 0 };
-    const deltaX = viewport.offsetLeft + viewport.width / 2 - boardRect.left - boardRect.width / 2;
+    const preview = globalThis.LichessMovePreview?.zenLayout?.(board, boardRect);
+    const deltaX = viewport.offsetLeft + viewport.width / 2 + (preview?.shift ?? 0) - boardRect.left - boardRect.width / 2;
     let centerY = viewport.offsetTop + viewport.height * (0.5 - settings.zenBoardUpPercent / 100);
     if (zenSideElements.some(element => element.classList.contains("lfs-deployment-reserve"))) {
       const margin = boardRect.height / 2 + Math.max(0, ...sideRects.map(rect => rect.height)) + 10;
@@ -983,9 +1080,12 @@
     }
     const deltaY = centerY - boardRect.top - boardRect.height / 2;
     if (Math.abs(deltaX) >= 0.01 || Math.abs(deltaY) >= 0.01) {
-      zenBoard.style.setProperty("--lfs-zen-offset-x", `${offsetX + deltaX}px`);
-      zenBoard.style.setProperty("--lfs-zen-offset-y", `${offsetY + deltaY}px`);
-      globalThis.sessionStorage?.setItem(zenOffsetStorageKey, `${offsetX + deltaX},${offsetY + deltaY}`);
+      stopZenSlide();
+      const x = Math.abs(deltaX) < .01 ? offsetX : offsetX + deltaX;
+      const y = Math.abs(deltaY) < .01 ? offsetY : offsetY + deltaY;
+      if (x !== offsetX) zenBoard.style.setProperty("--lfs-zen-offset-x", `${x}px`);
+      if (y !== offsetY) zenBoard.style.setProperty("--lfs-zen-offset-y", `${y}px`);
+      globalThis.sessionStorage?.setItem(zenOffsetStorageKey, `${x},${y}`);
       // Chessground clears its cached pointer bounds on scroll, not on CSS translation.
       document.dispatchEvent(new Event("scroll"));
     }
@@ -1013,7 +1113,7 @@
     const board = zenBoard?.querySelector(liveBoardSelector);
     if (isFlippingBoard(board)) return;
     const choice = document.querySelector("#promotion-choice");
-    const rect = board?.getBoundingClientRect();
+    const rect = board && zenLayoutRect(board);
     if (!rect?.width || !rect.height) {
       const scaleChanged = root.style.getPropertyValue("--lfs-board-ui-scale") !== "";
       root.style.removeProperty("--lfs-board-ui-scale");
@@ -1652,7 +1752,7 @@
       const parent = host || document.documentElement;
       if (zenClockOverlay.parentElement !== parent) parent.append(zenClockOverlay);
     }
-    const boardRect = host ? localClockRect(board, host) : board?.getBoundingClientRect();
+    const boardRect = host ? localClockRect(board, host) : board && zenLayoutRect(board);
     return syncZenClockOverlay(clocks, boardRect, isAnalysis ? analysisClocks : null);
   }
 
@@ -1702,7 +1802,7 @@
     const root = zenBoard.closest(".round__app, .analyse__board, .analyse, .bot-game, .puzzle, .study__main, .study, main") ?? zenBoard.parentElement;
     if (!root) return;
 
-    const boardRect = board.getBoundingClientRect();
+    const boardRect = zenLayoutRect(board);
     const materials = [...root.querySelectorAll(".material")];
     let topMaterial = materials.find(element => element.classList.contains("material-top"));
     let bottomMaterial = materials.find(element => element.classList.contains("material-bottom"));
@@ -1738,7 +1838,7 @@
     const besideBoard = sideWidth >= Math.max(48, maxMaterialWidth);
     const topMaterialRect = topMaterial?.getBoundingClientRect();
     const bottomMaterialRect = bottomMaterial?.getBoundingClientRect();
-    const zenBoardRect = zenBoard.getBoundingClientRect();
+    const zenBoardRect = zenLayoutRect(zenBoard);
 
     const place = (element, left, top) => {
       if (!element) return;
@@ -2376,6 +2476,7 @@
   }
 
   function clearZenOffset(board) {
+    stopZenSlide();
     for (const property of ["--lfs-zen-offset-x", "--lfs-zen-offset-y"]) {
       board.style.removeProperty(property);
     }

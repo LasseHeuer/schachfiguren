@@ -91,24 +91,59 @@
               <section>
                 <h3>Partien</h3>
                 <label data-setting="maxGames"><span>Aktiv / Limit</span></label>
-                <label data-setting="newGameEvery"><span>Ersatz nach</span></label>
-                <label data-setting="reviewEvery"><span>Rücksprung alle</span></label>
+                <label data-setting="newGameEvery"><span>Abstand für Ersatz</span></label>
               </section>
               <section>
-                <h3>Wiederholungen</h3>
-                <label data-setting="moveInterval"><span>Erster Abstand</span></label>
-                <label data-setting="minuteInterval"><span>Oder nach</span></label>
-                <label data-setting="growth"><span>Faktor je Wiederholung</span></label>
-                <label data-setting="maxFactor"><span>Maximaler Faktor</span></label>
+                <h3>Training</h3>
+                <label data-setting="reviewPercent"><span>Wiederholungen</span></label>
+                <p class="maia-muted">Frühere Entscheidungen üben. Schwierige Stellungen kommen öfter dran.</p>
               </section>
-              <section>
+              <section class="maia-task-settings">
                 <h3>Aufgaben</h3>
-                <label data-setting="taskPercent"><span>Anteil</span></label>
+                <label data-setting="taskPercent"><span>Aufgabenanteil</span></label>
                 <p id="self-play-task-count" class="maia-muted" aria-live="polite"></p>
               </section>
+              <details id="self-play-policy">
+                <summary>
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                    <path d="M3 5h4m5 0h9M3 12h10m5 0h3M3 19h2m5 0h11"/>
+                    <circle cx="9.5" cy="5" r="2.5"/><circle cx="15.5" cy="12" r="2.5"/><circle cx="7.5" cy="19" r="2.5"/>
+                  </svg>
+                  Algorithmus anpassen
+                </summary>
+                <div class="maia-policy-groups">
+                  <section data-policy-group="selection">
+                    <h3>Partiewahl</h3>
+                    <p class="maia-muted">Die Streuung gibt auch Partien mit weniger Punkten eine Chance.</p>
+                  </section>
+                  <section data-policy-group="rotation">
+                    <h3>Wechsel</h3>
+                    <p class="maia-muted">Wähle die Zahl der Züge auf anderen Brettern. Bei mehreren Ästen zählt Tiefe oder Wartezeit.</p>
+                  </section>
+                  <section data-policy-group="review">
+                    <h3>Was wiederholen?</h3>
+                    <p class="maia-muted">Gewichte Fehler laut Engine und Stellungen mit mehreren Fortsetzungen oder einem Schlagzug.</p>
+                  </section>
+                  <section data-policy-group="spacing">
+                    <h3>Wann wiederholen?</h3>
+                    <p class="maia-muted">Die erste erreichte Grenze zählt. Nach jeder Wiederholung wächst der Abstand.</p>
+                  </section>
+                </div>
+                <button type="button" class="maia-back-link" id="self-play-policy-reset">Standardwerte für den Algorithmus</button>
+              </details>
+            </div>
+            <div id="self-play-changes" hidden>
+              <button type="button" class="maia-back-link" id="self-play-discard">Verwerfen</button>
+              <button type="submit" class="maia-button maia-button-primary">Übernehmen</button>
             </div>
             <p id="self-play-status" role="status"></p>
           </form>
+          <aside id="self-play-preview" role="status" hidden>
+            <header><strong></strong><b></b></header>
+            <svg viewBox="0 0 264 86" aria-hidden="true"></svg>
+            <p></p>
+            <small>Beispiel · noch nicht gespeichert</small>
+          </aside>
         </section>
 
         <section id="game-screen" class="maia-game-screen" hidden>

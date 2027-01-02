@@ -423,6 +423,32 @@
     return () => cancel();
   }
 
+  // snapshot-shortcut.js
+  globalThis.LichessSnapshotShortcut = (currentSession, save) => {
+    let pressed;
+    const cancel = () => {
+      pressed = null;
+    };
+    const eligible = (event) => !event.isComposing && !event.altKey && !event.metaKey && !event.shiftKey && !event.getModifierState?.("AltGraph") && !event.target?.isContentEditable && !event.target?.closest?.("textarea, select, [role=textbox], input:not([type=button],[type=submit],[type=checkbox],[type=radio],[type=range])");
+    window.addEventListener("keydown", (event) => {
+      if (event.key !== "Control") return cancel();
+      if (event.repeat) return;
+      const session = !pressed && eligible(event) && currentSession();
+      pressed = session ? { session, code: event.code } : null;
+    }, true);
+    window.addEventListener("keyup", (event) => {
+      const tap = pressed;
+      cancel();
+      if (!tap || event.key !== "Control" || event.code !== tap.code || !eligible(event) || tap.session !== currentSession()) return;
+      save();
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
+    window.addEventListener("blur", cancel);
+    window.addEventListener("pointerdown", cancel, true);
+    window.addEventListener("wheel", cancel, { capture: true, passive: true });
+  };
+
   // node_modules/@badrap/result/dist/mjs/index.mjs
   var _Result = class {
     unwrap(ok, err) {
@@ -2275,18 +2301,121 @@
     return String(Math.floor(seconds / 60)).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0");
   }
 
+  // self-play-policy.mjs
+  var POLICY_SETTINGS = {
+    exploration: { group: "selection", label: "Seltene Partien", min: 0, max: 3, step: 0.1, initial: 1, unit: "\xD7" },
+    endgameWeight: { group: "selection", label: "Endspiele", min: 0, max: 3, step: 0.1, initial: 1, unit: "\xD7" },
+    temperature: { group: "selection", label: "Streuung", min: 0, max: 8, step: 0.2, initial: 0, unit: "" },
+    boardGap: { group: "rotation", label: "Partieabstand", min: 1, max: 12, step: 1, initial: 5, unit: " Z\xFCge" },
+    oldestBranchPercent: { group: "rotation", label: "\xC4ltester Ast", min: 0, max: 100, step: 5, initial: 25, unit: " %" },
+    mistakeWeight: { group: "review", label: "Eigene Fehler", min: 0, max: 3, step: 0.1, initial: 1, unit: "\xD7" },
+    tacticalWeight: { group: "review", label: "Abzweige & Schlagz\xFCge", min: 0, max: 4, step: 0.1, initial: 1, unit: "\xD7" },
+    reviewMoves: { group: "spacing", label: "Nach Z\xFCgen", min: 1, max: 60, step: 1, initial: 8, unit: " Z\xFCge" },
+    reviewMinutes: { group: "spacing", label: "Oder nach Zeit", min: 1, max: 180, step: 1, initial: 15, unit: " min" },
+    reviewGrowth: { group: "spacing", label: "Abstand vergr\xF6\xDFern", min: 1, max: 3, step: 0.1, initial: 2, unit: "\xD7" }
+  };
+  function policyValue(key, value) {
+    const { unit } = POLICY_SETTINGS[key];
+    if (key === "temperature" && !value) return "Aus";
+    return value.toLocaleString("de-DE") + (unit === " Z\xFCge" && value === 1 ? " Zug" : unit);
+  }
+  function preferOldestBranch(turns, percent) {
+    return turns % 100 * percent % 100 + percent >= 100;
+  }
+  function boardSpacing(settings, count) {
+    return Math.min(settings.boardGap, count - 1);
+  }
+  function boardPriority(settings, { age, step, turns, depth, endgame, color }) {
+    const exploration = settings.exploration * 4 * Math.sqrt(Math.log(step + 2) / (1 + turns));
+    const progress = Math.min(depth, 80) / 8 + (endgame ? settings.endgameWeight * 8 : 0);
+    return age + exploration + progress + color;
+  }
+  function boardProbabilities(scores, temperature) {
+    const best = Math.max(...scores);
+    if (!temperature) {
+      const first = scores.indexOf(best);
+      return scores.map((_, i) => Number(i === first));
+    }
+    const weights = scores.map((score) => Math.exp((score - best) / temperature));
+    const total = weights.reduce((sum, weight) => sum + weight, 0);
+    return weights.map((weight) => weight / total);
+  }
+  function reviewSpacing(settings, reviews, difficulty) {
+    const growth = 1 + (settings.reviewGrowth - 1) * (1 - 0.75 * difficulty);
+    return Math.min(32, growth ** reviews);
+  }
+  function reviewPriority(settings, { difficulty, children, capture, due, reviews, score }) {
+    const decision = Math.min(2, children - 1) + Number(capture);
+    return difficulty * 8 * settings.mistakeWeight + decision * settings.tacticalWeight + Math.min(3, Math.log2(due)) + 2 / (1 + reviews) + Math.min(score, 40) / 40;
+  }
+
+  // self-play-db.mjs
+  var connection;
+  async function statistics(operation, value) {
+    connection ??= new Promise((resolve, reject) => {
+      const request = indexedDB.open("self-play-statistics", 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("games", { keyPath: "key" });
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const db = await connection;
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("games", operation === "put" ? "readwrite" : "readonly");
+      const store = tx.objectStore("games");
+      const request = operation === "getAll" ? store.getAll() : store[operation](value);
+      tx.oncomplete = () => resolve(request.result);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+
   // self-play-days.mjs
   function playedMoves(game2) {
     if (game2.played) return game2.played;
     const older = [];
+    const children = new Uint32Array(game2.nodes.length);
+    for (const node of game2.nodes) if (node.parent !== null) children[node.parent]++;
     for (const [nodeId, node] of game2.nodes.entries()) {
       if (!nodeId) continue;
       const parent = game2.nodes[node.parent];
-      if (parent.reviews || game2.nodes.filter((n) => n.parent === node.parent).length !== 1) continue;
+      if (parent.reviews || children[node.parent] !== 1) continue;
       if (Number.isFinite(parent.lastAt)) older.push({ nodeId, at: parent.lastAt });
     }
     return older;
   }
+
+  // self-play-feedback.mjs
+  function createSelfPlayFeedback(read = (key) => statistics("get", key)) {
+    const games = /* @__PURE__ */ new Map();
+    async function refresh(game2) {
+      if (game2.finished) {
+        games.delete(game2.id);
+        return;
+      }
+      const events = playedMoves(game2);
+      if (!events.length) return;
+      const variant = game2.variant ?? "standard";
+      const key = "moves:" + events[0].at + ":" + game2.id;
+      const cached = games.get(game2.id);
+      if (cached?.key === key && cached.length >= events.length) return;
+      const row = await read(key);
+      if (!row?.moves?.length || row.id !== game2.id || row.variant !== variant || variant === "standard" && row.engine !== "Stockfish 19") return;
+      const decisions = /* @__PURE__ */ new Map();
+      for (const [i, move] of row.moves.entries()) {
+        if (!events[i] || events[i].nodeId !== move.nodeId || events[i].at !== move.at) return;
+        const child = game2.nodes[move.nodeId];
+        if (child && Number.isFinite(move.accuracy)) {
+          decisions.set(child.parent, { at: move.at, accuracy: move.accuracy });
+        }
+      }
+      games.set(game2.id, { key, length: row.moves.length, decisions });
+    }
+    function accuracy(game2, id) {
+      const decision = games.get(game2.id)?.decisions.get(id);
+      return decision && decision.at === game2.nodes[id].lastAt ? decision.accuracy : void 0;
+    }
+    return { refresh, accuracy };
+  }
+  var selfPlayFeedback = /* @__PURE__ */ createSelfPlayFeedback();
 
   // self-play.mjs
   var MAX_SELF_PLAY_GAMES = 100;
@@ -2295,6 +2424,9 @@
     poolSize: { label: "Partien beim ersten Start", min: 2, max: MAX_SELF_PLAY_GAMES, step: 1, initial: 10 },
     maxGames: { label: "Maximale Spiele", min: 1, max: MAX_SELF_PLAY_GAMES, step: 1, initial: 90 },
     newGameEvery: { label: "Mindestabstand f\xFCr Ersatzpartien in Z\xFCgen (0 = aus)", min: 0, max: 500, step: 1, initial: 20 },
+    reviewPercent: { label: "Anteil der Z\xFCge f\xFCr fr\xFChere Entscheidungen", min: 0, max: 40, step: 1, initial: 15 },
+    ...POLICY_SETTINGS,
+    // Retain original configuration values for existing saves and exports.
     reviewEvery: { label: "Ein R\xFCcksprung je so vielen abgeschlossenen Partien", min: 1, max: 30, step: 1, initial: 3 },
     moveInterval: { label: "Erster Wiederholungsabstand in anderen Z\xFCgen", min: 1, max: 200, step: 1, initial: 6 },
     minuteInterval: { label: "Erster Wiederholungsabstand in Minuten", min: 1, max: 1440, step: 1, initial: 15 },
@@ -2317,7 +2449,7 @@
     const settings = selfPlaySettings(value.settings);
     const validGame = value.active === null || Array.isArray(value.games) && nonnegative(value.active?.gameId) && nonnegative(value.active?.nodeId) && value.games[value.active.gameId - 1]?.nodes[value.active.nodeId]?.terminal === false && value.games[value.active.gameId - 1].nodes[value.active.nodeId].excluded !== true;
     const validTask = Array.isArray(tasks) && value.active?.taskId !== void 0 && nonnegative(value.active.taskId) && value.active.taskId > 0 && nonnegative(value.active.startedAt) && tasks[value.active.taskId - 1]?.id === value.active.taskId && (value.active.finishing === void 0 || typeof value.active.finishing === "boolean");
-    if (value?.version !== 1 || !nonnegative(value.step) || value.replacements !== void 0 && !nonnegative(value.replacements) || value.lastNewGameStep !== void 0 && (!nonnegative(value.lastNewGameStep) || value.lastNewGameStep > value.step) || !Array.isArray(value.games) || value.tasks !== void 0 && (!Array.isArray(value.tasks) || !tasks.every((task, index) => task?.id === index + 1 && typeof task.text === "string" && task.text.trim().length > 0 && task.text.length <= 500 && Number.isSafeInteger(task.durationMs) && task.durationMs >= 1e3 && task.durationMs <= 864e5)) || value.taskScheduleProgress !== void 0 && !nonnegative(value.taskScheduleProgress) || value.movesSinceTask !== void 0 && !nonnegative(value.movesSinceTask) || value.nextTaskIndex !== void 0 && !nonnegative(value.nextTaskIndex) || value.sessionStartedAt !== void 0 && value.sessionStartedAt !== null && !nonnegative(value.sessionStartedAt) || !value.games.every((game2, index) => game2?.id === index + 1 && (game2.clock === void 0 || validGameClock(game2.clock)) && (game2.variant === void 0 || game2.variant === "standard" || ["chess960", "deploymentchess"].includes(game2.variant) && typeof game2.fen === "string") && nonnegative(game2.turns) && Number.isSafeInteger(game2.lastStep) && Array.isArray(game2.nodes) && game2.nodes.length && game2.nodes.every((node, id) => node && nonnegative(node.reviews) && Number.isSafeInteger(node.lastStep) && nonnegative(node.lastAt) && typeof node.terminal === "boolean" && (id === 0 ? node.parent === null && !node.terminal : nonnegative(node.parent) && node.parent < id && typeof node.uci === "string" && (/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(node.uci) || game2.variant === "deploymentchess" && /^[KQRBNP]@[a-h][1-8]$/.test(node.uci))))) || !validGame && !validTask) {
+    if (value?.version !== 1 || !nonnegative(value.step) || value.reviewProgress !== void 0 && (!nonnegative(value.reviewProgress) || value.reviewProgress > 99) || value.replacements !== void 0 && !nonnegative(value.replacements) || value.lastNewGameStep !== void 0 && (!nonnegative(value.lastNewGameStep) || value.lastNewGameStep > value.step) || !Array.isArray(value.games) || value.tasks !== void 0 && (!Array.isArray(value.tasks) || !tasks.every((task, index) => task?.id === index + 1 && typeof task.text === "string" && task.text.trim().length > 0 && task.text.length <= 500 && Number.isSafeInteger(task.durationMs) && task.durationMs >= 1e3 && task.durationMs <= 864e5)) || value.taskScheduleProgress !== void 0 && !nonnegative(value.taskScheduleProgress) || value.movesSinceTask !== void 0 && !nonnegative(value.movesSinceTask) || value.nextTaskIndex !== void 0 && !nonnegative(value.nextTaskIndex) || value.sessionStartedAt !== void 0 && value.sessionStartedAt !== null && !nonnegative(value.sessionStartedAt) || !value.games.every((game2, index) => game2?.id === index + 1 && (game2.clock === void 0 || validGameClock(game2.clock)) && (game2.variant === void 0 || game2.variant === "standard" || ["chess960", "deploymentchess"].includes(game2.variant) && typeof game2.fen === "string") && nonnegative(game2.turns) && Number.isSafeInteger(game2.lastStep) && Array.isArray(game2.nodes) && game2.nodes.length && game2.nodes.every((node, id) => node && nonnegative(node.reviews) && Number.isSafeInteger(node.lastStep) && nonnegative(node.lastAt) && typeof node.terminal === "boolean" && (id === 0 ? node.parent === null && !node.terminal : nonnegative(node.parent) && node.parent < id && typeof node.uci === "string" && (/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(node.uci) || game2.variant === "deploymentchess" && /^[KQRBNP]@[a-h][1-8]$/.test(node.uci))))) || !validGame && !validTask) {
       throw new Error("Der Self-Play-Spielstand konnte nicht gelesen werden.");
     }
     return {
@@ -2385,12 +2517,18 @@
     delete game2.awaitingVariant;
     return state.active;
   }
+  function replacementDelay({ maxGames, newGameEvery }, active, elapsed) {
+    if (!newGameEvery || active >= maxGames) return null;
+    return active ? Math.max(0, newGameEvery - elapsed) : 0;
+  }
   function refillSelfPlay(state) {
-    const { newGameEvery, maxGames } = state.settings;
     const retired = state.games.filter((game2) => game2.finished).length;
     const replacements = state.replacements ?? 0;
-    if (!newGameEvery || replacements >= retired || selfPlayGameCount(state) >= maxGames) return;
-    if (selfPlayGameCount(state) && state.step - state.lastNewGameStep < newGameEvery) return;
+    if (replacements >= retired || replacementDelay(
+      state.settings,
+      state.games.length - retired,
+      state.step - state.lastNewGameStep
+    ) !== 0) return;
     if (addSelfPlayGame(state) !== null) {
       state.replacements = replacements + 1;
       state.lastNewGameStep = state.step;
@@ -2399,87 +2537,126 @@
   function createNode(parent, uci, terminal = false) {
     return { parent, uci, terminal, lastStep: -1, lastAt: 0, reviews: 0 };
   }
-  function frontier(game2) {
-    if (game2.nodes.every((node, id) => !id || node.parent === id - 1)) {
-      const nodeId = game2.nodes.length - 1, node = game2.nodes[nodeId];
+  function frontier(game2, settings) {
+    const { nodes } = game2;
+    if (nodes.every((node, id) => !id || node.parent === id - 1)) {
+      const nodeId = nodes.length - 1, node = nodes[nodeId];
       if (node.terminal || node.excluded) return null;
-      const placements2 = game2.variant === "deploymentchess" ? game2.nodes.reduce((n, item) => n + Number(item.uci?.includes("@") ?? false), 0) : 0;
-      return { gameId: game2.id, nodeId, depth: nodeId, placements: placements2 };
+      const placements2 = game2.variant === "deploymentchess" ? nodes.reduce((n, item) => n + Number(item.uci?.includes("@") ?? false), 0) : 0;
+      return { nodeId, depth: nodeId, placements: placements2 };
     }
-    const depths = [];
-    const placements = [];
-    const parents = /* @__PURE__ */ new Set();
-    for (const [id, node] of game2.nodes.entries()) {
-      depths.push(id ? depths[node.parent] + 1 : 0);
-      placements.push(id ? placements[node.parent] + Number(node.uci?.includes("@") ?? false) : 0);
-      parents.add(node.parent);
+    const depths = new Uint32Array(nodes.length);
+    const placements = new Uint32Array(nodes.length);
+    const parents = new Uint8Array(nodes.length);
+    for (let id = 1; id < nodes.length; id++) {
+      const { parent, uci } = nodes[id];
+      depths[id] = depths[parent] + 1;
+      placements[id] = placements[parent] + Number(uci?.includes("@") ?? false);
+      parents[parent] = 1;
     }
+    const explore = preferOldestBranch(game2.turns, settings.oldestBranchPercent);
     let tip = null;
-    for (const [id, node] of game2.nodes.entries()) {
-      if (node.terminal || node.excluded || parents.has(id)) continue;
-      if (!tip || depths[id] >= tip.depth) tip = { gameId: game2.id, nodeId: id, depth: depths[id], placements: placements[id] };
+    for (const [id, node] of nodes.entries()) {
+      if (node.terminal || node.excluded || parents[id]) continue;
+      const priority = explore ? -nodes[node.parent].lastStep : depths[id] - placements[id];
+      if (!tip || priority > tip.priority || !explore && priority === tip.priority) {
+        tip = { nodeId: id, depth: depths[id], placements: placements[id], priority };
+      }
     }
     return tip;
   }
-  function chooseSelfPlayTurn(state, now) {
-    const { settings, step } = state;
+  function reviewBudget(progress, percent, reviewed) {
+    return percent ? Math.min(99, Math.max(0, progress + percent - (reviewed ? 100 : 0))) : 0;
+  }
+  function dueReview({ game: game2, score }, state, now, accuracy) {
+    if (game2.awaitingVariant || game2.nodes.length < 3) return null;
+    const { nodes } = game2;
+    const children = new Uint32Array(nodes.length);
+    const depth = new Uint32Array(nodes.length);
+    const captures = new Uint8Array(nodes.length);
+    for (let id = 1; id < nodes.length; id++) {
+      const { parent, excluded, terminal, uci, capturesCount } = nodes[id];
+      depth[id] = depth[parent] + Number(!uci?.includes("@"));
+      if (excluded || terminal) continue;
+      children[parent]++;
+      if (capturesCount > (nodes[parent].capturesCount ?? 0)) captures[parent] = 1;
+    }
+    let best = null;
+    for (let id = 1; id < nodes.length; id++) {
+      const node = nodes[id];
+      if (!children[id] || node.excluded || node.terminal || node.lastStep < 0 || !depth[id]) continue;
+      const quality = accuracy(game2, id);
+      const difficulty = quality === void 0 ? 0 : Math.max(0, Math.min(1, 1 - quality / 100));
+      if (depth[id] < 6 && difficulty < 0.4) continue;
+      const spacing = reviewSpacing(state.settings, node.reviews, difficulty);
+      const due = Math.max(
+        (state.step - node.lastStep) / state.settings.reviewMoves,
+        (now - node.lastAt) / (6e4 * state.settings.reviewMinutes)
+      ) / spacing;
+      if (due < 1) continue;
+      const priority = reviewPriority(state.settings, {
+        difficulty,
+        children: children[id],
+        capture: captures[id],
+        due,
+        reviews: node.reviews,
+        score
+      });
+      if (!best || priority >= best.priority) best = { gameId: game2.id, nodeId: id, priority };
+    }
+    return best;
+  }
+  function chooseSelfPlayTurn(state, now, accuracy = selfPlayFeedback.accuracy, random = Math.random) {
+    const { step, settings } = state;
     const candidates = [];
     for (const game2 of state.games) {
       if (game2.finished) continue;
-      const tip = frontier(game2);
+      const tip = frontier(game2, settings);
       if (!tip) continue;
       const age = step - game2.lastStep;
       const depth = tip.depth - tip.placements;
       const endgame = game2.nodes[tip.nodeId].capturesCount >= 20;
-      const progress = Math.min(depth, 100) / 5 + (endgame || depth >= 60 ? 12 : depth >= 20 ? 5 : 0);
-      const color = tip.depth % 2 !== state.lastDepth % 2 ? 2 : 0;
-      const score = step % 5 === 4 ? age : Math.min(age, 8) + progress + color;
-      candidates.push({ ...tip, game: game2, age, score });
+      const color = tip.depth % 2 !== state.lastDepth % 2 ? 1 : 0;
+      const score = boardPriority(settings, { age, step, turns: game2.turns, depth, endgame, color });
+      candidates.push({ game: game2, nodeId: tip.nodeId, age, score });
     }
-    if (step > 0 && candidates.length > 2) {
-      for (const candidate of candidates) candidate.score += Math.random() * 2;
+    if (!candidates.length) return null;
+    const spacing = boardSpacing(settings, candidates.length);
+    const others = candidates.filter(({ game: game2 }) => game2.id !== state.active?.gameId);
+    const spaced = others.filter(({ game: game2, age }) => game2.lastStep < 0 || age >= spacing);
+    const pool = spaced.length ? spaced : others.length ? others : candidates;
+    let next = pool[0], review;
+    for (const candidate of pool) {
+      if (candidate.score > next.score) next = candidate;
+      if ((state.reviewProgress ?? 0) + state.settings.reviewPercent >= 100) {
+        const due = dueReview(candidate, state, now, accuracy);
+        if (due && (!review || due.priority > review.priority)) review = due;
+      }
     }
-    const spacing = Math.min(5, candidates.length - 1);
-    const alternatives = candidates.filter((candidate) => candidate.gameId !== state.active?.gameId);
-    const pool = alternatives.length ? alternatives : candidates;
-    const spaced = pool.filter((candidate) => candidate.game.lastStep < 0 || candidate.age >= spacing);
-    if (spaced.length) candidates.splice(0, candidates.length, ...spaced);
-    else if (alternatives.length) candidates.splice(0, candidates.length, ...alternatives);
-    candidates.sort((a, b) => Number(a.gameId === state.active?.gameId) - Number(b.gameId === state.active?.gameId) || b.score - a.score || a.game.lastStep - b.game.lastStep);
-    if (state.reviewPending) {
-      for (const { game: game2, nodeId, depth, placements } of candidates) {
-        let id = nodeId;
-        for (let back = 1; back <= 6 && depth - placements - back >= 20; back++) {
-          id = game2.nodes[id].parent;
-          const node = game2.nodes[id];
-          const factor = Math.min(settings.maxFactor, settings.growth ** node.reviews);
-          if (!node.excluded && !node.terminal && (step - node.lastStep >= settings.moveInterval * factor || now - node.lastAt >= settings.minuteInterval * 6e4 * factor)) return { gameId: game2.id, nodeId: id };
+    if (review) return { gameId: review.gameId, nodeId: review.nodeId };
+    if (settings.temperature && pool.length > 1) {
+      const probabilities = boardProbabilities(pool.map((item) => item.score), settings.temperature);
+      let draw = random();
+      for (let i = 0; i < pool.length; i++) {
+        draw -= probabilities[i];
+        if (draw < 0) {
+          next = pool[i];
+          break;
         }
       }
     }
-    const next = candidates[0];
-    return next ? { gameId: next.gameId, nodeId: next.nodeId } : null;
+    return { gameId: next.game.id, nodeId: next.nodeId };
   }
-  function startSelfPlay(state, settings, now, resume = false) {
+  function startSelfPlay(state, settings, now) {
     const nextSettings = selfPlaySettings(settings);
-    if (nextSettings.newGameEvery !== state.settings.newGameEvery || nextSettings.maxGames !== state.settings.maxGames) {
-      state.lastNewGameStep = state.step;
-    }
+    if (nextSettings.taskPercent !== state.settings.taskPercent) state.taskScheduleProgress = 0;
+    if (nextSettings.reviewPercent !== state.settings.reviewPercent) state.reviewProgress = 0;
     state.settings = nextSettings;
+    if (state.active) return state.active;
     if (!state.games.length) {
       while (state.games.length < Math.min(state.settings.poolSize, state.settings.maxGames)) addSelfPlayGame(state);
     }
     refillSelfPlay(state);
-    if (resume && state.active?.gameId && !state.reviewPending) {
-      const current = state.games[state.active.gameId - 1];
-      const tip = !current.finished && frontier(current);
-      if (!tip) state.active = null;
-      else if (tip.nodeId !== state.active.nodeId) state.active = { gameId: current.id, nodeId: tip.nodeId };
-    }
-    if (resume && selfPlayGameCount(state) >= state.settings.maxGames && state.active?.gameId && !state.games[state.active.gameId - 1]?.turns) {
-      const started = state.games.filter((game2) => game2.turns > 0);
-      state.active = chooseSelfPlayTurn({ ...state, games: started }, now) ?? state.active;
-    }
     state.active ??= chooseSelfPlayTurn(state, now);
     return state.active;
   }
@@ -2512,12 +2689,12 @@
     const position = base ? base.position.clone() : game2.variant === "deploymentchess" ? Deployment.fromFen(game2.fen) : game2.variant === "chess960" ? positionFromFen(game2.fen) : Chess.default();
     let captures = base?.captures ?? { white: [], black: [] };
     const history = prefix ? prefix.history.slice() : [{ nodeId: 0, position: position.clone(), lastMove: null, captures }];
-    const moves = prefix ? prefix.moves.slice() : [];
+    const moves2 = prefix ? prefix.moves.slice() : [];
     const repetition = new Map(prefix?.repetition ?? [[positionKey(position), 1]]);
     for (const id of path.reverse()) {
       const move = parseUci(game2.nodes[id].uci);
       if (!move || !position.isLegal(move)) throw new Error("Der Self-Play-Partiebaum enth\xE4lt einen ung\xFCltigen Zug.");
-      moves.push({ san: makeSan(position, move) });
+      moves2.push({ san: makeSan(position, move) });
       const lastMove = { from: move.from, to: boardMoveDestination(position, move, game2.variant) };
       const target = position.board.get(move.to);
       const captured = target && target.color !== position.turn ? target.role : !target && move.to === position.epSquare && position.board.getRole(move.from) === "pawn" ? "pawn" : null;
@@ -2527,7 +2704,7 @@
       repetition.set(key, (repetition.get(key) ?? 0) + 1);
       history.push({ nodeId: id, position: position.clone(), lastMove, captures });
     }
-    return { history, moves, ...selfPlayOutcome(position, repetition), repetition };
+    return { history, moves: moves2, ...selfPlayOutcome(position, repetition), repetition };
   }
   function positionKey(position) {
     return positionToFen(position).split(" ").slice(0, 4).join(" ");
@@ -2570,7 +2747,7 @@
     const captures = line.history.at(-1).captures;
     child.capturesCount = captures.white.length + captures.black.length + Number(position.board.occupied.size() < piecesBefore);
     game2.played.push({ nodeId: game2.nodes.indexOf(child), at: now });
-    advanceSelfPlay(state, game2, node, line.moves.length, outcome, now, child);
+    advanceSelfPlay(state, game2, node, line.moves.length, outcome, now, child, continuations.length > 0);
     return san;
   }
   function timeoutSelfPlayGame(state, gameId, nodeId, now) {
@@ -2578,6 +2755,9 @@
   }
   function resignSelfPlayGame(state, gameId, nodeId, now) {
     return finishWithoutMove(state, gameId, nodeId, now, "resign");
+  }
+  function drawSelfPlayGame(state, gameId, nodeId, now) {
+    return finishWithoutMove(state, gameId, nodeId, now, "draw");
   }
   function finishWithoutMove(state, gameId, nodeId, now, endReason) {
     const game2 = state.games[gameId - 1];
@@ -2587,7 +2767,7 @@
     }
     const line = selfPlayLine(game2, nodeId);
     const position = line.history.at(-1).position;
-    let winner = position.turn === "white" ? "black" : "white";
+    let winner = endReason === "draw" ? null : position.turn === "white" ? "black" : "white";
     if (endReason === "outoftime") {
       if (game2.clock?.[position.turn] !== 0) throw new Error("Die Bedenkzeit ist noch nicht abgelaufen.");
       if (position.hasInsufficientMaterial(winner)) winner = null;
@@ -2596,16 +2776,19 @@
     advanceSelfPlay(state, game2, node, line.moves.length, { ended: true, winner, endReason }, now);
     return true;
   }
-  function advanceSelfPlay(state, game2, node, depth, outcome, now, finalNode = node) {
+  function nextTaskSlot(progress, percent) {
+    const due = percent > 0 && progress + percent >= 100 - percent;
+    return { due, progress: progress + percent - (due ? 100 - percent : 0) };
+  }
+  function advanceSelfPlay(state, game2, node, depth, outcome, now, finalNode = node, reviewed = false) {
     const gameId = game2.id;
     state.reviewPending = false;
     if (outcome.ended) {
       game2.finished = true;
       game2.finishedAt = now;
       game2.finalNode = game2.nodes.indexOf(finalNode);
-      const completed = state.games.filter((item) => item.finished).length;
-      state.reviewPending = completed % state.settings.reviewEvery === 0;
     }
+    state.reviewProgress = reviewBudget(state.reviewProgress ?? 0, state.settings.reviewPercent, reviewed);
     state.lastDepth = depth;
     state.step += 1;
     node.lastStep = game2.lastStep = state.step;
@@ -2614,15 +2797,13 @@
     state.lastResult = outcome.ended ? { gameId, winner: outcome.winner ?? null, reason: outcome.endReason } : null;
     refillSelfPlay(state);
     state.active = chooseSelfPlayTurn(state, now);
-    const taskPercent = state.settings.taskPercent;
-    if (state.active && state.tasks.length && taskPercent > 0) {
-      state.taskScheduleProgress += taskPercent;
-    }
-    if (state.active && state.tasks.length && taskPercent > 0 && state.taskScheduleProgress >= 100 - taskPercent) {
+    if (state.active && state.tasks.length && state.settings.taskPercent) {
+      const slot = nextTaskSlot(state.taskScheduleProgress, state.settings.taskPercent);
+      state.taskScheduleProgress = slot.progress;
+      if (!slot.due) return;
       const index = state.nextTaskIndex % state.tasks.length;
       state.active = { taskId: state.tasks[index].id, startedAt: now };
       state.nextTaskIndex = (index + 1) % state.tasks.length;
-      state.taskScheduleProgress -= 100 - taskPercent;
     }
   }
   function finishSelfPlayTask(state, taskId, now) {
@@ -2641,6 +2822,314 @@
   }
   function selfPlayContinuations(game2, nodeId, position) {
     return game2.nodes.flatMap((node, id) => node.parent === nodeId && !node.excluded ? [{ id, san: makeSan(position, parseUci(node.uci)) }] : []);
+  }
+
+  // self-play-preview.mjs
+  function exampleTurns(key, percent, values) {
+    const settings = selfPlaySettings({ ...values, reviewPercent: key === "reviewPercent" ? percent : 0 });
+    const games = [1, 2].map((id) => ({
+      id,
+      turns: 22,
+      lastStep: 42 + id,
+      nodes: Array.from({ length: 23 }, (_, i) => ({
+        parent: i ? i - 1 : null,
+        reviews: 0,
+        lastStep: i < 22 ? i * 2 + id : -1,
+        lastAt: 0
+      }))
+    }));
+    const state = { games, step: 44 + settings.reviewMoves, reviewProgress: 0, settings };
+    const turns = [];
+    let progress = 0;
+    while (turns.length < 20) {
+      const { gameId, nodeId } = chooseSelfPlayTurn(state, 0, () => void 0, () => 0.5);
+      const game2 = games[gameId - 1];
+      const node = game2.nodes[nodeId];
+      const review = nodeId < game2.nodes.length - 1;
+      turns.push({ gameId, review });
+      game2.lastStep = node.lastStep = ++state.step;
+      game2.turns++;
+      if (review) node.reviews++;
+      else game2.nodes.push({ parent: nodeId, reviews: 0, lastStep: -1 });
+      state.active = { gameId, nodeId };
+      state.reviewProgress = reviewBudget(state.reviewProgress, state.settings.reviewPercent, review);
+      if (key === "taskPercent" && turns.length < 20) {
+        const slot = nextTaskSlot(progress, percent);
+        progress = slot.progress;
+        if (slot.due) turns.push({ task: true });
+      }
+    }
+    return turns;
+  }
+  var moves = (n) => n === 1 ? "1 Zug" : n + " Z\xFCge";
+  function exampleScores(key, settings) {
+    if (key === "mistakeWeight" || key === "tacticalWeight") {
+      const cases2 = [
+        { name: "Fehler", difficulty: 0.65, children: 1, capture: false, due: 1 },
+        { name: "Abzweig", difficulty: 0.1, children: 3, capture: true, due: 1.5 },
+        { name: "\xDCberf\xE4llig", difficulty: 0.05, children: 1, capture: false, due: 8 }
+      ];
+      return cases2.map((item) => ({ name: item.name, value: reviewPriority(settings, { ...item, reviews: 0, score: 20 }) }));
+    }
+    const cases = [
+      { name: "Selten", turns: 2, depth: 2, age: 8 },
+      { name: "Mittelspiel", turns: 24, depth: 24, age: 10 },
+      { name: key === "exploration" ? "Lange Linie" : "Endspiel", turns: 52, depth: 52, age: 6, endgame: key !== "exploration" }
+    ];
+    const scores = cases.map((item) => boardPriority(settings, { ...item, step: 600, color: 0 }));
+    const values = key === "temperature" ? boardProbabilities(scores, settings.temperature).map((p) => p * 100) : scores;
+    return cases.map(({ name }, i) => ({ name, value: values[i] }));
+  }
+  var scoringHelp = {
+    exploration: "Wenig gespielte Partien erhalten einen Bonus. Gr\xFCn zeigt den h\xF6chsten Punktwert.",
+    endgameWeight: "Ab 20 geschlagenen Figuren gibt es einen Bonus. Gr\xFCn zeigt den h\xF6chsten Punktwert.",
+    temperature: "Mehr Streuung gibt auch schw\xE4cher gewichteten Partien eine Chance. Die Zahlen zeigen die Auswahlwahrscheinlichkeit.",
+    mistakeWeight: "Gr\xF6\xDFere Fehler laut Engine geben mehr Punkte. Gr\xFCn zeigt die bevorzugte Wiederholung.",
+    tacticalWeight: "Schlagz\xFCge und mehrere Fortsetzungen geben mehr Punkte. Gr\xFCn zeigt die bevorzugte Wiederholung."
+  };
+  var scoringOff = {
+    exploration: "Kein Bonus f\xFCr selten gespielte Partien. Wartezeit und Spielfortschritt z\xE4hlen weiter.",
+    endgameWeight: "Kein Bonus f\xFCr Endspiele. Die L\xE4nge der Partie z\xE4hlt weiterhin.",
+    temperature: "Ohne Streuung gewinnt die h\xF6chste Punktzahl. Wiederholungen folgen ihrer eigenen Priorit\xE4t.",
+    mistakeWeight: "Fehler geben keine Zusatzpunkte. Die Zugqualit\xE4t beeinflusst weiterhin die Wiederholungsabst\xE4nde.",
+    tacticalWeight: "Schlagz\xFCge und Abzweige geben keine Zusatzpunkte f\xFCr die Wiederholung."
+  };
+  function policyExample(key, settings, counts, original) {
+    const value = settings[key];
+    if (scoringHelp[key]) {
+      const ranking = exampleScores(key, settings);
+      const previous = exampleScores(key, { ...settings, [key]: original });
+      ranking.forEach((item, i) => {
+        item.before = previous[i].value;
+      });
+      const text2 = value ? scoringHelp[key] : scoringOff[key];
+      return { ranking, percent: key === "temperature", text: text2 };
+    }
+    if (key === "oldestBranchPercent") {
+      const branches = Array.from({ length: 20 }, (_, i) => preferOldestBranch(i, value));
+      const count = branches.filter(Boolean).length;
+      return { branches, text: `Bei ${count} von 20 Z\xFCgen mit mehreren offenen \xC4sten hat der am l\xE4ngsten wartende Ast Vorrang. Sonst z\xE4hlt die Tiefe.` };
+    }
+    if (key === "boardGap") {
+      const gap = boardSpacing(settings, Math.max(1, counts.active));
+      const text2 = gap === value ? `Vor der R\xFCckkehr zur selben Partie spielst du m\xF6glichst ${moves(value)} auf anderen Brettern.` : gap ? `Du m\xF6chtest ${moves(value)} Abstand. Bei ${counts.active} Partien sind bis zu ${moves(gap)} als Mindestabstand m\xF6glich.` : "Mit nur einer spielbaren Partie entf\xE4llt der Abstand.";
+      return { gap, requested: value, text: text2 };
+    }
+    const minutes = key === "reviewMinutes";
+    const intervals = [0, 1].map((difficulty) => [0, 1, 2].map((n) => {
+      const factor = reviewSpacing(settings, n, difficulty);
+      return minutes ? Math.round(settings.reviewMinutes * factor * 10) / 10 : Math.ceil(settings.reviewMoves * factor - 1e-9);
+    }));
+    let text = `Die erste Wiederholung ist nach ${settings.reviewMoves} ${settings.reviewMoves === 1 ? "Zug" : "Z\xFCgen"} oder ${settings.reviewMinutes} min m\xF6glich. Die Reihen zeigen drei Abst\xE4nde in ${minutes ? "Minuten" : "Z\xFCgen"}.`;
+    if (key === "reviewGrowth") {
+      text = value === 1 ? "Bei 1\xD7 bleiben die Wartezeiten in Z\xFCgen und Minuten gleich." : "Nach pr\xE4zisen Z\xFCgen w\xE4chst der Abstand st\xE4rker. Die Reihen zeigen die n\xE4chsten drei Wartezeiten in Z\xFCgen.";
+    }
+    return { intervals, base: minutes ? settings.reviewMinutes : settings.reviewMoves, minutes, text };
+  }
+  function trainingExample(key, settings, counts, original = settings[key]) {
+    if (POLICY_SETTINGS[key]) return policyExample(key, settings, counts, original);
+    const { active, tasks, elapsed } = counts;
+    const value = settings[key];
+    switch (key) {
+      case "reviewPercent": {
+        const turns = exampleTurns(key, value, settings);
+        const count = turns.filter((turn) => turn.review).length;
+        const text = value ? count ? `Gr\xFCn markiert ${count === 1 ? "einen R\xFCcksprung" : count + " R\xFCckspr\xFCnge"} in 20 Z\xFCgen, wenn genug Stellungen f\xE4llig sind.` : `Bei gen\xFCgend f\xE4lligen Stellungen kommt der erste R\xFCcksprung nach ${Math.ceil(100 / value) - 1} Z\xFCgen.` : "Du spielst offene Linien weiter. Automatische R\xFCckspr\xFCnge sind aus.";
+        return { turns, text };
+      }
+      case "taskPercent": {
+        const turns = exampleTurns(key, value, settings);
+        const count = turns.filter((turn) => turn.task).length;
+        const effect = count ? `Gr\xFCn markiert ${count === 1 ? "eine Aufgabe" : count + " Aufgaben"} in 20 Schritten.` : value ? `Bis zur ersten Aufgabe spielst du ${moves(Math.ceil((100 - value) / value))}.` : "Es erscheinen nur Schachz\xFCge.";
+        return { turns, text: effect + (value && !tasks ? " Dein Fundus enth\xE4lt noch keine Aufgaben." : "") };
+      }
+      case "maxGames": {
+        const excess = active - value;
+        const text = excess > 0 ? `Alle ${active} Partien bleiben. Erst nach ${excess + 1} Abschl\xFCssen ist Platz f\xFCr Ersatz.` : `${active} von ${value} Pl\xE4tzen belegt. ` + (settings.newGameEvery ? "Neue Partien ersetzen nur abgeschlossene Spiele." : "Automatischer Ersatz ist aus.");
+        return { active, limit: value, text };
+      }
+      case "newGameEvery": {
+        const delay = replacementDelay(settings, Math.max(0, active - 1), elapsed + 1);
+        const text = !value ? "Beendete Partien bleiben im Archiv. Es kommt kein Ersatz dazu." : delay === null ? "Nach dem n\xE4chsten Abschluss blockiert das Partielimit noch den Ersatz." : !delay ? "Endet die n\xE4chste Partie jetzt, ist sofort Platz f\xFCr Ersatz." : `Endet eine Partie im n\xE4chsten Zug, ${delay === 1 ? "bleibt noch 1 Zug" : "bleiben noch " + moves(delay)} bis zum Ersatz.`;
+        return { delay, interval: value, text };
+      }
+      case "sessionMinutes":
+        return { minutes: value, text: (settings.sessionTimer ? "" : "Timer aus. ") + `Bei aktivem Timer ert\xF6nt nach ${value} Minuten ein Signal. Die Partie l\xE4uft weiter.` };
+    }
+  }
+  function drawTree(svg, sample) {
+    const elements = document.createDocumentFragment();
+    function add(tag, props, tone, index = 0) {
+      const el = document.createElementNS(svg.namespaceURI, tag);
+      for (const [key, val] of Object.entries(props)) el.setAttribute(key, val);
+      el.setAttribute("class", tone);
+      el.style.setProperty("--i", index);
+      elements.append(el);
+      return el;
+    }
+    const link = (x, y, x2, y2, tone, i) => {
+      const m = (x + x2) / 2;
+      add("path", { d: `M${x} ${y} C${m} ${y} ${m} ${y2} ${x2} ${y2}`, pathLength: 1 }, tone, i);
+    };
+    const dot = (cx, cy, tone, i, r = 3.5) => add("circle", { cx, cy, r }, tone, i);
+    const label = (x, y, text, tone = "quiet") => {
+      add("text", { x, y }, tone).textContent = text;
+    };
+    const fork = (y, i) => link(12, 42, 48, y, "quiet", i);
+    const tip = (x, y, i) => {
+      dot(x, y, "accent halo", i, 8);
+      dot(x, y, "accent", i, 4.5);
+    };
+    if (sample.ranking) {
+      const best = Math.max(...sample.ranking.map((item) => item.value));
+      const scale = 91 / (sample.percent ? 100 : Math.max(best, ...sample.ranking.map((item) => item.before)));
+      sample.ranking.forEach(({ name, value, before }, i) => {
+        const y = 15 + i * 28;
+        const tone = value === best ? "accent" : "normal";
+        link(12, 42, 34, y, "quiet", i);
+        dot(34, y, tone, i * 2);
+        label(80, y + 4, name, tone);
+        add("rect", { x: 122, y: y - 3, width: 91, height: 6, rx: 3 }, "track");
+        add("rect", { x: 122, y: y - 3, width: value * scale, height: 6, rx: 3 }, tone, 2 * i);
+        const oldX = 122 + before * scale;
+        add("line", { x1: oldX, x2: oldX, y1: y - 6, y2: y + 6 }, "prior");
+        label(240, y + 4, sample.percent ? Math.round(value) + " %" : value.toFixed(1).replace(".", ","), tone);
+      });
+    } else if (sample.branches) {
+      for (const y of [23, 63]) {
+        fork(y, 0);
+        link(48, y, 250, y, "quiet", 0);
+      }
+      label(67, 12, "Tiefster Ast");
+      label(69, 82, "\xC4ltester Ast", "accent");
+      sample.branches.forEach((oldest, i) => dot(52 + i * 10, oldest ? 63 : 23, oldest ? "accent" : "normal", i));
+    } else if (sample.requested) {
+      const end = 38 + 17 * sample.gap;
+      link(12, 42, 250, 42, "quiet", 0);
+      for (let i = 1; i <= 12; i++) {
+        const tone = i <= sample.gap ? "normal" : i <= sample.requested ? "warning" : "track";
+        dot(15 + i * 17, 42, tone, i);
+      }
+      link(end - 17, 42, end, 19, "accent", sample.gap + 1);
+      tip(end, 19, sample.gap + 2);
+      label(130, 73, sample.gap ? moves(sample.gap) + " Abstand" : "Direkt weiter", "accent");
+    } else if (sample.intervals) {
+      const scale = Math.sqrt(sample.base / (sample.minutes ? 180 : 60));
+      sample.intervals.forEach((intervals, row) => {
+        const y = 21 + row * 42;
+        const tone = row ? "accent" : "normal";
+        link(12, 42, 32, y, "quiet", row);
+        label(59, y + 4, row ? "Fehler" : "Pr\xE4zise", tone);
+        let x = 89;
+        dot(x, y, tone, 0);
+        intervals.forEach((interval, i) => {
+          const to = x + 29 + 10 * scale + 8 * Math.sqrt(interval / sample.base);
+          link(x, y, to, y, tone, i * 4);
+          dot(to, y, tone, i * 4 + 2);
+          label((x + to) / 2, y + (row ? 17 : -8), interval.toLocaleString("de-DE"), tone);
+          x = to;
+        });
+      });
+    } else if (sample.turns) {
+      const x = [0, 40, 40];
+      fork(23, 0);
+      fork(61, 0);
+      const step = 196 / Math.max(...[1, 2].map((id) => sample.turns.filter((t) => t.gameId === id).length));
+      let lane = 1;
+      sample.turns.forEach(({ gameId, review, task }, i) => {
+        lane = gameId ?? lane;
+        const y = lane === 1 ? 23 : 61;
+        if (task || review) {
+          const top = task ? 42 : lane === 1 ? 6 : 78;
+          const end = x[lane] + step * (task && lane === 2 ? 0.2 : 0.5);
+          link(x[lane], y, end, top, "accent", i);
+          if (task) add("rect", { x: end - 4, y: top - 4, width: 8, height: 8, rx: 2 }, "accent", i);
+          else tip(end, top, i);
+          if (task) return;
+        }
+        link(x[lane], y, x[lane] + step, y, "quiet", i);
+        x[lane] += step;
+        dot(x[lane], y, review ? "quiet" : "normal", i);
+      });
+    } else if (sample.limit) {
+      const capacity = Math.max(sample.limit, sample.active);
+      const count = Math.min(5, capacity);
+      const used = Math.min(sample.limit, sample.active);
+      const width = 114 * used / capacity;
+      for (let i = 0; i < count; i++) {
+        const y = 42 + (i - (count - 1) / 2) * 16;
+        const slot = Math.ceil((i + 1) * capacity / count);
+        const tone = slot > sample.limit ? "warning" : slot > sample.active ? "quiet free" : "normal";
+        const end = 62 + width * 0.65;
+        link(12, 42, 58, y, tone, i);
+        link(58, y, end, y, tone, i + 2);
+        dot(58, y, tone, i + 2);
+        dot(end, y, tone, i + 4);
+      }
+      label(200, 30, sample.active + " aktiv", "normal");
+      label(200, 68, "Limit " + sample.limit, "normal");
+      add("rect", { x: 143, y: 40, width: 114, height: 6, rx: 3 }, "quiet");
+      if (width > 0) add("rect", { x: 143, y: 40, width, height: 6, rx: 3 }, "accent");
+      if (sample.active > sample.limit) add("rect", { x: 143 + width, y: 40, width: 114 - width, height: 6, rx: 3 }, "warning");
+    } else if (sample.minutes) {
+      const end = 43 + 206 * sample.minutes / 60;
+      for (const y of [26, 58]) {
+        fork(y, 0);
+        link(48, y, 250, y, "quiet", 0);
+        link(48, y, end, y, "accent", 2);
+        for (let i = 1; i <= 6; i++) dot(43 + 206 * i / 6, y, i * 10 <= sample.minutes ? "accent" : "quiet", i);
+      }
+      link(end, 12, end, 68, "accent", 5);
+      label(Math.min(243, end), 81, sample.minutes + " min", "accent");
+    } else {
+      const end = 100 + Math.sqrt(sample.interval / 500) * 125;
+      fork(24, 0);
+      fork(60, 0);
+      link(48, 24, 250, 24, "quiet", 1);
+      for (let i = 0; i < 7; i++) dot(48 + 33 * i, 24, "normal", i);
+      dot(48, 60, "warning", 1, 5);
+      label(48, 80, sample.interval ? "Start" : "Ende");
+      if (sample.interval) {
+        link(48, 60, end, 60, "quiet free", 2);
+        tip(end, 60, 6);
+        link(end, 60, 250, 60, "accent", 8);
+        label(end, 80, "Neu", "accent");
+        label((end + 48) / 2, 50, "+" + sample.interval);
+      } else label(154, 64, "Kein Ersatz", "normal");
+    }
+    dot(12, 42, "normal", 0, 5);
+    svg.replaceChildren(elements);
+  }
+  function previewTraining(input, original, settings, counts) {
+    const panel = document.querySelector("#self-play-preview");
+    const key = input.name;
+    const sample = trainingExample(key, settings, counts, original);
+    const unit = key.endsWith("Percent") ? " %" : key === "sessionMinutes" ? " min" : key === "newGameEvery" ? settings[key] === 1 ? " Zug" : " Z\xFCge" : "";
+    panel.querySelector("strong").textContent = input.labels[0].querySelector("span").textContent;
+    panel.querySelector("b").textContent = POLICY_SETTINGS[key] ? policyValue(key, original) + " \u2192 " + policyValue(key, settings[key]) : original + " \u2192 " + settings[key] + unit;
+    panel.querySelector("p").textContent = sample.text;
+    const review = ["review", "spacing"].includes(POLICY_SETTINGS[key]?.group);
+    const note = review && !settings.reviewPercent ? "Wiederholungen sind aus" : sample.ranking ? "Strich zeigt den bisherigen Wert" : settings[key] === original ? "aktueller Wert" : "noch nicht gespeichert";
+    panel.querySelector("small").textContent = "Beispiel \xB7 " + note;
+    drawTree(panel.querySelector("svg"), sample);
+    panel.hidden = false;
+    positionTrainingPreview(input, panel);
+  }
+  function positionTrainingPreview(input, panel) {
+    const rect = input.labels[0].getBoundingClientRect();
+    if (rect.bottom <= 0 || rect.top >= innerHeight || !rect.width) {
+      panel.hidden = true;
+      return;
+    }
+    const width = panel.offsetWidth, height = panel.offsetHeight;
+    const viewport = document.documentElement.clientWidth;
+    const right = rect.right + width + 14 < viewport;
+    const left = rect.left > width + 14;
+    const x = right ? rect.right + 8 : left ? rect.left - width - 8 : (rect.left + rect.right - width) / 2;
+    const above = rect.top > height + 12 || rect.top > innerHeight - rect.bottom;
+    const y = left || right ? rect.top - height / 2 : above ? rect.top - height - 8 : rect.bottom + 8;
+    panel.style.left = Math.max(4, Math.min(viewport - width - 4, x)) + "px";
+    panel.style.top = Math.max(4, Math.min(innerHeight - height - 4, y)) + "px";
   }
 
   // maia-game-app.mjs
@@ -2882,7 +3371,8 @@
       else if (action === "close" && selfPlay) ui.close.click();
       else if (action === "remove-position" && selfPlay) void saveSelfPlayMove();
       else if (action === "variation" && selfPlay) showSelfPlayVariation(index);
-      else if (action === "resign" && selfPlay) void saveSelfPlayMove(null, true);
+      else if (action === "draw" && selfPlay && event.data.gameId === game.tree.id) void saveSelfPlayMove(null, "draw");
+      else if (action === "resign" && selfPlay) void saveSelfPlayMove(null, "resign");
       else if (action === "resign") finishGame("loss", "Du hast aufgegeben", "resign");
       else if (action === "promotion" || action === "move") choosePendingMove(action, index);
       else if (action === "step" && selfPlay) stepSelfPlayMove(event.data.gameId, event.data.delta);
@@ -2932,9 +3422,9 @@
       if (![from, to].every((key) => typeof key === "string" && /^[a-h][1-8]$/.test(key))) return;
       const index = (key) => key.charCodeAt(0) - 97 + 8 * (Number(key[1]) - 1);
       if (game.analysis && !selfPlay) {
-        const moves = getLegalMoves(game.analysis).filter((move) => move.from === index(from) && boardMoveDestination(game.analysis, move, game.variant) === index(to));
-        if (moves.length === 1) game.analysis.play(moves[0]);
-        else if (moves.length) requestMoveChoice(moves);
+        const moves2 = getLegalMoves(game.analysis).filter((move) => move.from === index(from) && boardMoveDestination(game.analysis, move, game.variant) === index(to));
+        if (moves2.length === 1) game.analysis.play(moves2[0]);
+        else if (moves2.length) requestMoveChoice(moves2);
         renderBoard();
         return;
       }
@@ -2945,6 +3435,10 @@
       if (!savingSelfPlay) renderBoard();
     }
   });
+  globalThis.LichessSnapshotShortcut(
+    () => document.documentElement.classList.contains("maia-native-board") && game,
+    () => window.parent.postMessage({ type: "lfs-maia-preview-shortcut", key: "Control" }, "https://lichess.org")
+  );
   window.addEventListener("keydown", (event) => {
     if (!game || event.isComposing || event.target?.isContentEditable || event.target?.closest?.(
       "textarea, [role=textbox], input:not([type=button],[type=submit],[type=checkbox],[type=radio],[type=range])"
@@ -2961,7 +3455,7 @@
     }
     const snapshot = previewPanelActive && plain && (key === "ArrowUp" || key === "ArrowDown") && !event.target?.closest?.("input");
     if (step || snapshot) event.preventDefault();
-    else if (key !== "AltGraph" && code !== "AltRight" && !(key === "Alt" && location2 === 2) && key.toLowerCase() !== "p" && !(plain && key.toLowerCase() === "s")) return;
+    else if (key !== "AltGraph" && code !== "AltRight" && !(key === "Alt" && location2 === 2) && key.toLowerCase() !== "p") return;
     window.parent.postMessage({
       type: "lfs-maia-preview-shortcut",
       key,
@@ -3435,23 +3929,17 @@
         text = `${selfPlayGameCount(selfPlayState)} / ${value}`;
         break;
       case "newGameEvery":
-        text = value ? `${value} ${value === 1 ? "Zug" : "Z\xFCgen"}` : "Aus";
-        break;
-      case "moveInterval":
-        text = `${value} ${value === 1 ? "Zug" : "Z\xFCge"}`;
-        break;
-      case "reviewEvery":
-        text = `${value} ${value === 1 ? "Partie" : "Partien"}`;
+        text = value ? `${value} ${value === 1 ? "Zug" : "Z\xFCge"}` : "Aus";
         break;
       case "sessionMinutes":
-      case "minuteInterval":
         text = `${value} min`;
         break;
+      case "reviewPercent":
       case "taskPercent":
         text = `${value} %`;
         break;
       default:
-        text = `${value.toLocaleString("de-DE")}\xD7`;
+        text = policyValue(input.name, value);
     }
     input.nextElementSibling.textContent = text;
     input.setAttribute("aria-valuetext", text);
@@ -3857,7 +4345,21 @@
       return result;
     });
   }
-  async function saveSelfPlayMove(move, resign = false) {
+  var feedbackQueued = false;
+  function refreshTrainingFeedback(lastGameId) {
+    const last = selfPlayState.games[lastGameId - 1];
+    if (last?.finished) void selfPlayFeedback.refresh(last);
+    if (feedbackQueued || !selfPlayState.settings.reviewPercent) return;
+    feedbackQueued = true;
+    requestIdleCallback(() => {
+      feedbackQueued = false;
+      for (const tree of selfPlayState.games) {
+        if (!tree.finished && tree.turns) void selfPlayFeedback.refresh(tree).catch(() => {
+        });
+      }
+    }, { timeout: 2e3 });
+  }
+  async function saveSelfPlayMove(move, ending = null) {
     if (!game || savingSelfPlay || !canRemoveSelfPlayPosition()) return;
     resetResignConfirmation();
     pauseGameClock();
@@ -3876,28 +4378,30 @@
         const tree = state.games[gameId - 1];
         mergeClock(tree, game.tree.clock);
         if (tree.clock?.[position.turn] === 0) return timeoutSelfPlayGame(state, gameId, nodeId, Date.now());
-        if (resign) return resignSelfPlayGame(state, gameId, nodeId, Date.now());
+        if (ending === "draw") return drawSelfPlayGame(state, gameId, nodeId, Date.now());
+        if (ending === "resign") return resignSelfPlayGame(state, gameId, nodeId, Date.now());
         return move ? playSelfPlayMove(state, gameId, nodeId, moveToUci(move), Date.now(), readSelfPlayLine) : removeSelfPlayPosition(state, gameId, nodeId, Date.now());
       }, true, true);
       savingSelfPlay = false;
       const playedMove = typeof result === "string";
+      if (result) refreshTrainingFeedback(gameId);
       gameClock = null;
       displayGameClock();
       const timeout = result && selfPlayState.lastResult?.gameId === gameId && selfPlayState.lastResult.reason === "outoftime";
       if (timeout) {
         notifyResultSound(selfPlayState.lastResult.winner ? "loss" : "draw");
         notifyParent("timeout", { message: gameResultText(selfPlayState.lastResult) });
-      } else if (resign && result) notifyResultSound("loss");
+      } else if (ending && result) notifyResultSound(ending === "draw" ? "draw" : "loss");
       if (playedMove) {
         const outcome = selfPlayState.lastResult;
         if (outcome) notifyResultSound(outcome.winner ? "win" : "draw");
       }
-      const finished = result && (timeout || resign || playedMove && selfPlayState.lastResult?.gameId === gameId);
+      const finished = result && selfPlayState.lastResult?.gameId === gameId && (timeout || !!ending || playedMove);
       if (finished) notifyParent("preview-end", { game: "self:" + gameId });
       const finishedTransition = finished ? selfPlayState.lastResult?.winner ?? true : false;
       if (selfPlayState.active) {
         showSelfPlayActive(selfPlayState.active, playedMove || finishedTransition, finishedTransition);
-        if (!playedMove && !resign && result && !timeout) ui.gameStatus.textContent += " \xB7 Stellung entfernt";
+        if (!playedMove && !ending && result && !timeout) ui.gameStatus.textContent += " \xB7 Stellung entfernt";
         else if (!result) ui.gameStatus.textContent += " \xB7 Spielstand aus anderem Tab \xFCbernommen";
         if (!playedMove && !finishedTransition) publishTable();
       } else {
@@ -3920,7 +4424,8 @@
     } catch (error) {
       savingSelfPlay = false;
       if (!expired) syncGameClock();
-      ui.gameStatus.textContent = `${resign ? "Aufgabe nicht gespeichert" : move ? "Zug nicht gespeichert" : "Stellung nicht entfernt"}: ${error.message}`;
+      const message = ending === "draw" ? "Remis nicht gespeichert" : ending === "resign" ? "Aufgabe nicht gespeichert" : move ? "Zug nicht gespeichert" : "Stellung nicht entfernt";
+      ui.gameStatus.textContent = `${message}: ${error.message}`;
       renderBoard();
       publishTable();
     } finally {
@@ -3973,12 +4478,10 @@
     new MutationObserver(syncGameClock).observe(document.querySelector("#self-play-task-editor"), { attributes: true, attributeFilter: ["open"] });
     const setup = document.querySelector("#self-play-setup");
     const form = document.querySelector("#self-play-form");
+    form.inert = true;
     const controls = document.querySelector("#self-play-settings");
     const status = document.querySelector("#self-play-status");
-    const sessionTimer = form.elements.namedItem("sessionTimer");
-    const sessionMinutes = form.elements.namedItem("sessionMinutes");
     document.querySelector(".maia-board-layout").prepend(setup);
-    form.onsubmit = (event) => event.preventDefault();
     document.documentElement.dataset.selfPlay = "";
     document.title = document.querySelector("#local-game-title").textContent = "Self Play";
     ui.setup.hidden = true;
@@ -4005,66 +4508,124 @@
     document.querySelector("#self-play-continuations").onchange = (event) => {
       if (event.target.value) showSelfPlayVariation(Number(event.target.value));
     };
-    sessionTimer.onchange = () => {
-      void updateSelfPlay((state) => {
-        state.settings.sessionTimer = sessionTimer.checked;
-        state.sessionStartedAt = sessionTimer.checked ? Date.now() : null;
-        return true;
-      }).then(refreshSelfPlaySessionClock).catch((error) => {
-        status.textContent = error.message;
-      });
-    };
-    sessionMinutes.oninput = () => {
-      renderSelfPlaySetting(sessionMinutes);
-      void updateSelfPlay((state) => {
-        state.settings.sessionMinutes = Number(sessionMinutes.value);
-        return true;
-      }).then(refreshSelfPlaySessionClock).catch((error) => {
-        status.textContent = error.message;
-      });
-    };
+    for (const [key, { group, label }] of Object.entries(POLICY_SETTINGS)) {
+      const field = document.createElement("label");
+      field.dataset.setting = key;
+      const caption = document.createElement("span");
+      caption.textContent = label;
+      field.append(caption);
+      controls.querySelector(`[data-policy-group="${group}"]`).append(field);
+    }
     for (const field of controls.querySelectorAll("[data-setting]")) {
       const key = field.dataset.setting;
       const { label, min, max, step } = SELF_PLAY_SETTINGS[key];
-      field.title = label;
       const input = document.createElement("input");
       Object.assign(input, { name: key, type: "range", min, max, step });
       input.setAttribute("aria-label", label);
-      input.oninput = () => {
-        const value = Number(input.value);
-        renderSelfPlaySetting(input);
-        void updateSelfPlay((state) => {
-          const oldTaskPercent = state.settings.taskPercent;
-          startSelfPlay(state, { ...state.settings, [key]: value }, Date.now());
-          if (key === "taskPercent" && oldTaskPercent !== value) state.taskScheduleProgress = 0;
-          return true;
-        }).then(() => {
-          if (!game && selfPlayState.active && !selfPlayState.active.taskId) {
-            status.textContent = "";
-            showSelfPlayActive(selfPlayState.active);
-          }
-          renderSelfPlaySetting(input);
-        }).catch((error) => {
-          status.textContent = error.message;
-        });
-      };
       field.append(input, document.createElement("output"));
     }
+    const changes = document.querySelector("#self-play-changes");
+    const preview = document.querySelector("#self-play-preview");
+    let draft = {}, frame, timer, previewInput;
+    function hidePreview() {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+      preview.hidden = true;
+    }
+    function showSettings() {
+      hidePreview();
+      draft = {};
+      changes.hidden = true;
+      for (const input of form.querySelectorAll("input")) {
+        const value = selfPlayState.settings[input.name];
+        if (input.type === "checkbox") input.checked = value;
+        else {
+          input.value = value;
+          renderSelfPlaySetting(input);
+        }
+      }
+    }
+    function updateDraft(input) {
+      const key = input.name;
+      const value = input.type === "checkbox" ? input.checked : Number(input.value);
+      const original = selfPlayState.settings[key];
+      if (original === value) delete draft[key];
+      else draft[key] = value;
+      changes.hidden = !Object.keys(draft).length;
+      if (input.type === "range") renderSelfPlaySetting(input);
+    }
+    document.querySelector("#self-play-policy-reset").onclick = () => {
+      hidePreview();
+      for (const [key, { initial }] of Object.entries(POLICY_SETTINGS)) {
+        const input = form.elements.namedItem(key);
+        input.value = initial;
+        updateDraft(input);
+      }
+    };
+    form.oninput = ({ target: input }) => {
+      updateDraft(input);
+      if (input.type !== "range") return hidePreview();
+      const original = selfPlayState.settings[input.name];
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+      frame = requestAnimationFrame(() => {
+        previewInput = input;
+        previewTraining(input, original, { ...selfPlayState.settings, ...draft }, {
+          active: selfPlayGameCount(selfPlayState),
+          tasks: selfPlayState.tasks.length,
+          elapsed: selfPlayState.step - selfPlayState.lastNewGameStep
+        });
+        timer = setTimeout(hidePreview, 5500);
+      });
+    };
+    window.addEventListener("resize", hidePreview);
+    window.addEventListener("scroll", () => {
+      if (!preview.hidden) positionTrainingPreview(previewInput, preview);
+    });
+    document.addEventListener("pointerdown", hidePreview);
+    form.onfocusout = hidePreview;
+    form.onkeydown = (event) => {
+      if (event.key === "Escape") showSettings();
+    };
+    document.querySelector("#self-play-discard").onclick = showSettings;
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      if (changes.hidden || form.inert) return;
+      hidePreview();
+      form.inert = true;
+      try {
+        const current = selfPlayState;
+        await updateSelfPlay((state) => {
+          if (draft.sessionTimer !== void 0 && draft.sessionTimer !== state.settings.sessionTimer) {
+            state.sessionStartedAt = draft.sessionTimer ? Date.now() : null;
+          }
+          startSelfPlay(state, { ...state.settings, ...draft }, Date.now());
+          return true;
+        });
+        status.textContent = "";
+        showSettings();
+        refreshTrainingFeedback();
+        refreshSelfPlaySessionClock();
+        if (selfPlayState.active && (!game || current.step !== selfPlayState.step || current.active?.gameId !== selfPlayState.active.gameId || current.active?.nodeId !== selfPlayState.active.nodeId)) showSelfPlayActive(selfPlayState.active);
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        form.inert = false;
+      }
+    };
     void loadSettings().then(async (state) => {
       selfPlayState = state;
       if (state.games.some((game2) => game2.finished)) void chrome.runtime.sendMessage({ type: "self-play-backfill" });
       await updateSelfPlay((current) => {
-        startSelfPlay(current, current.settings, Date.now(), true);
-        current.sessionStartedAt = current.settings.sessionTimer ? Date.now() : null;
+        const needsTimer = current.settings.sessionTimer && current.sessionStartedAt === null;
+        if (current.active && !needsTimer) return null;
+        startSelfPlay(current, current.settings, Date.now());
+        if (needsTimer) current.sessionStartedAt = Date.now();
         return true;
       });
-      for (const [key, value] of Object.entries(selfPlayState.settings)) {
-        const input = form.elements.namedItem(key);
-        if (!input) continue;
-        if (input.type === "checkbox") input.checked = value;
-        else input.value = value;
-        if (input.type === "range") renderSelfPlaySetting(input);
-      }
+      showSettings();
+      form.inert = false;
+      refreshTrainingFeedback();
       refreshSelfPlaySessionClock();
       if (selfPlayState.active) showSelfPlayActive(selfPlayState.active);
       else status.textContent = "Keine Stellungen mehr im Fundus.";
@@ -4197,8 +4758,8 @@
       renderBoard();
     }
   }
-  function showMoveChoices(moves, label) {
-    game.pendingChoice = { type: "move", moves, labels: moves.map(label) };
+  function showMoveChoices(moves2, label) {
+    game.pendingChoice = { type: "move", moves: moves2, labels: moves2.map(label) };
     ui.promotionChoices.hidden = true;
     ui.moveChoices.replaceChildren();
     for (const [index, labelText] of game.pendingChoice.labels.entries()) {
@@ -4212,8 +4773,8 @@
     ui.moveChoices.hidden = false;
     publishTable();
   }
-  function requestMoveChoice(moves) {
-    const promotions = ["queen", "rook", "bishop", "knight"].map((role) => moves.find((move) => move.promotion === role)).filter(Boolean);
+  function requestMoveChoice(moves2) {
+    const promotions = ["queen", "rook", "bishop", "knight"].map((role) => moves2.find((move) => move.promotion === role)).filter(Boolean);
     if (promotions.length) {
       const names = { queen: "Dame", rook: "Turm", bishop: "L\xE4ufer", knight: "Springer" };
       game.pendingChoice = { type: "promotion", moves: promotions, labels: promotions.map((move) => names[move.promotion]) };
@@ -4232,7 +4793,7 @@
       return;
     }
     const position = game.history[game.view]?.position ?? game.analysis ?? game.position;
-    showMoveChoices(moves, (move) => castlingSide(position, move) ? `Rochade ${makeSan(position, move)}` : `Normaler Zug ${makeSan(position, move)}`);
+    showMoveChoices(moves2, (move) => castlingSide(position, move) ? `Rochade ${makeSan(position, move)}` : `Normaler Zug ${makeSan(position, move)}`);
   }
   function choosePendingMove(type, index) {
     const pending = game?.pendingChoice;
@@ -4413,10 +4974,10 @@
     ];
     if (game.variant === "chess960") tags.push('[Variant "Chess960"]');
     if (game.variant === "chess960" || isLc0()) tags.push('[SetUp "1"]', `[FEN "${positionToFen(game.history[0].position)}"]`);
-    const moves = game.moves.map(({ san }, index) => index % 2 ? san : `${index / 2 + 1}. ${san}`);
+    const moves2 = game.moves.map(({ san }, index) => index % 2 ? san : `${index / 2 + 1}. ${san}`);
     game.pgn = `${tags.join("\n")}
 
-${[...moves, score].join(" ")}`;
+${[...moves2, score].join(" ")}`;
     game.thinking = false;
     if (!isLc0() && game.ratingEligible !== false) strength = ratings.recordResult(strength, result, game.variant, game.botRating);
     const profile = ratings.profileForVariant(strength, game.variant);
@@ -4510,7 +5071,7 @@ ${[...moves, score].join(" ")}`;
       return;
     }
     resetResignConfirmation();
-    if (selfPlay) void saveSelfPlayMove(null, true);
+    if (selfPlay) void saveSelfPlayMove(null, "resign");
     else finishGame("loss", "Du hast aufgegeben", "resign");
   });
   if (selfPlay) initializeSelfPlay();

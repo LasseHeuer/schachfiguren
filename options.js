@@ -14,6 +14,7 @@
     const settings = normalize(values);
     currentSettings = settings;
     setCurveTab(activeCurveKey);
+    zenSlideEditor.setValue(settings.zenPreviewSlideCurve);
     updateLoopControls(settings.pieceBounceLoop);
     updateMoveSpeedControls(settings.moveAnimationLichessSpeed);
     updateDistanceFactorControls(settings.moveAnimationTimeDistance);
@@ -56,7 +57,7 @@
       output.value = `${Math.round(Number(control.value) * 100)}%`;
       return;
     }
-    if (control.dataset.setting === "moveAnimationDuration") {
+    if (["moveAnimationDuration", "zenPreviewSlideMs", "zenPreviewFadeMs"].includes(control.dataset.setting)) {
       output.value = `${control.value} ms`;
       return;
     }
@@ -106,10 +107,10 @@
     }, 140));
   }
 
-  function saveBounceCurve(curve) {
-    const value = normalize({ ...currentSettings, [activeCurveKey]: curve })[activeCurveKey];
-    currentSettings[activeCurveKey] = value;
-    chrome.storage.local.set(settingPatch(activeCurveKey, value, currentSettings), () => {
+  function saveCurve(curve, key = activeCurveKey) {
+    const value = normalize({ ...currentSettings, [key]: curve })[key];
+    currentSettings[key] = value;
+    chrome.storage.local.set(settingPatch(key, value, currentSettings), () => {
       status.textContent = "Einstellungen gespeichert";
     });
   }
@@ -188,8 +189,14 @@
   bounceCurveEditor = globalThis.LichessBezierEditor.mount(
     document.querySelector('[data-bezier-editor="pieceBounceCurve"]'),
     defaults.pieceBounceCurve,
-    saveBounceCurve,
+    saveCurve,
     previewDuration
+  );
+  const zenSlideEditor = globalThis.LichessBezierEditor.mount(
+    document.querySelector('[data-bezier-editor="zenPreviewSlideCurve"]'),
+    defaults.zenPreviewSlideCurve,
+    curve => saveCurve(curve, "zenPreviewSlideCurve"),
+    () => currentSettings.zenPreviewSlideMs
   );
   const linePreview = globalThis.LichessHighlightLinePreview.mount(
     document.querySelector("[data-highlight-line-preview]"),
@@ -226,6 +233,7 @@
     });
     if (control.type === "range") {
       control.addEventListener("change", () => {
+        if (control.dataset.setting === "zenPreviewSlideMs") zenSlideEditor.preview();
         const curveForDuration = {
           pieceBounceDuration: "pieceBounceCurve",
           pieceBounceWiggleDuration: "pieceBounceWiggleCurve",

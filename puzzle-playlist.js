@@ -283,6 +283,7 @@
   let playlistPage;
   let playlistPageLobby;
   let puzzleToolbar;
+  let zenPuzzleActions;
   let puzzleMenuSaveButton;
   let puzzleObserver;
   let observedPuzzle;
@@ -1157,13 +1158,17 @@
         element.setAttribute("aria-label", label);
         return element;
       };
-      function createResignButton(host) {
-        const resignButton = iconButton("Aufgeben", "flag", "resign");
-        resignButton.classList.add("resign");
-        resignButton.onclick = () => {
+      function createEndButton(host, action, gameId) {
+        const draw = action === "draw";
+        const icon = draw ? "draw" : "flag";
+        const endButton = iconButton(draw ? "Partie remis beenden" : "Aufgeben", icon, action);
+        endButton.classList.add(action);
+        endButton.onclick = () => {
+          // A change of intent cancels the other pending confirmation.
+          host.querySelector(".act-confirm .no")?.click();
           const confirmation = document.createElement("div");
           confirmation.className = "act-confirm";
-          const confirm = iconButton("Aufgeben bestätigen", "flag", "resign");
+          const confirm = iconButton(draw ? "Remis bestätigen" : "Aufgeben bestätigen", icon, action);
           confirm.classList.add("yes");
           const cancel = iconButton("Abbrechen", "close");
           cancel.classList.add("no");
@@ -1171,8 +1176,8 @@
             if (!confirmation.isConnected) return;
             const restoreFocus = confirmation.contains(document.activeElement);
             host.classList.remove("confirm");
-            confirmation.replaceWith(resignButton);
-            if (restoreFocus) resignButton.focus({ preventScroll: true });
+            confirmation.replaceWith(endButton);
+            if (restoreFocus) endButton.focus({ preventScroll: true });
           };
           const timer = setTimeout(dismiss, 3000);
           cancel.onclick = () => {
@@ -1182,18 +1187,18 @@
           confirmation.onkeydown = event => {
             if (event.key === "Escape") cancel.click();
           };
-          const submit = confirm.onclick;
           confirm.onclick = () => {
+            if (!confirmation.isConnected) return;
             clearTimeout(timer);
             dismiss();
-            submit();
+            maiaFrame.contentWindow.postMessage({ type: "lfs-maia-table-action", action, gameId }, extensionOrigin());
           };
           confirmation.append(confirm, cancel);
           host.classList.add("confirm");
-          resignButton.replaceWith(confirmation);
+          endButton.replaceWith(confirmation);
           confirm.focus({ preventScroll: true });
         };
-        return resignButton;
+        return endButton;
       }
       function createRemoveButton() {
         const remove = iconButton("Stellung entfernen", "remove", "remove-position");
@@ -1290,7 +1295,7 @@
         draw.classList.add("draw-yes");
         draw.disabled = true;
         icons.append(takeback, draw);
-        icons.append(createResignButton(icons));
+        icons.append(createEndButton(icons, "resign"));
         if (!selfPlay) icons.append(iconButton("Spiel-Erstellung", "setup", "back"));
         actions.append(icons);
       } else if (undo) controls.append(button("Rücknahme", "undo"));
@@ -1354,7 +1359,8 @@
         controls.append(remove, addTask, statisticsButton(), button("Startseite", "close"));
         selfPlayZenActions.append(statisticsButton(), createRemoveButton());
       }
-      if (resign) selfPlayZenActions.append(createResignButton(selfPlayZenActions));
+      if (resign) selfPlayZenActions.append(createEndButton(selfPlayZenActions, "resign"));
+      if (selfPlay && resign) selfPlayZenActions.append(createEndButton(selfPlayZenActions, "draw", event.data.gameId));
       if (selfPlay && variations?.length) {
         const select = document.createElement("select");
         select.setAttribute("aria-label", "Gespeicherte Fortsetzungen");
@@ -1860,7 +1866,7 @@
     const destination = new URL(link.href, location.href);
     if (destination.origin !== location.origin || destination.search || destination.hash
       || !/^\/(?:[a-z]{2,3}(?:-[a-z0-9]+)*\/?)?$/i.test(destination.pathname)
-      || destination.pathname.replace(/\/$/, "") !== location.pathname.replace(/\/$/, "")) return;
+      || (link.id !== "lfs-zen-home" && destination.pathname.replace(/\/$/, "") !== location.pathname.replace(/\/$/, ""))) return;
     event.preventDefault();
     maiaFrame.contentWindow.postMessage({ type: "lfs-maia-table-action", action: "close" }, extensionOrigin());
   }
@@ -2275,6 +2281,50 @@
     }
   }
 
+  // Lichess replaces the feedback area after moves. Resolve both controls
+  // against the current puzzle also at click time. A streak's Skip is distinct.
+  function puzzleHelpControls() {
+    if (!document.documentElement?.hasAttribute?.("data-lfs-zen-mode")) return null;
+    const group = document.querySelector(".puzzle .puzzle__feedback:not(.after) .view_solution:not(.skip)");
+    const controls = group?.querySelectorAll?.(":scope > button");
+    if (controls?.length !== 2) return null;
+    return { controls, ready: group.classList.contains("show") };
+  }
+
+  function renderZenPuzzleActions() {
+    const help = puzzleHelpControls();
+    if (!help) {
+      zenPuzzleActions?.remove();
+      return;
+    }
+    if (!zenPuzzleActions) {
+      zenPuzzleActions = document.createElement("div");
+      zenPuzzleActions.className = "lfs-zen-puzzle-actions";
+      for (const [index, icon, label] of [[0, "hint", "Hinweis anzeigen"], [1, "solution", "Lösung anzeigen"]]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.id = "lfs-zen-" + icon;
+        button.title = label;
+        button.setAttribute("aria-label", label);
+        button.append(LichessIcons.create(icon));
+        button.addEventListener("click", () => {
+          const current = puzzleHelpControls();
+          if (!current?.ready || current.controls[index].disabled) return;
+          // The preview masks native move targets and the hint square.
+          globalThis.LichessMovePreview?.restore();
+          current.controls[index].click();
+        });
+        zenPuzzleActions.append(button);
+      }
+    }
+    if (!zenPuzzleActions.isConnected) globalThis.LichessBoardOverlay.getIconMenu().append(zenPuzzleActions);
+    for (const [index, control] of help.controls.entries()) {
+      const button = zenPuzzleActions.children[index];
+      button.disabled = !help.ready || control.disabled;
+      if (!index) button.ariaPressed = String(!control.classList.contains("button-empty"));
+    }
+  }
+
   function renderPuzzleToolbar() {
     const id = puzzleId();
     const board = document.querySelector(livePuzzleSelector);
@@ -2470,6 +2520,7 @@
   }
 
   function teardown() {
+    zenPuzzleActions?.remove();
     stopIntro?.();
     document.documentElement.removeAttribute("data-lfs-puzzle-intro-active");
     preparedHistory?.controller.abort();
@@ -2504,6 +2555,7 @@
     syncHomePanel();
     ensureHomeClickHandler();
     ensurePlaylistPageClickHandler();
+    renderZenPuzzleActions();
     renderPuzzleToolbar();
     scheduleZenToolbarPosition();
   }
@@ -2519,7 +2571,7 @@
       return;
     }
     const board = document.querySelector(livePuzzleSelector);
-    const rect = board?.getBoundingClientRect?.();
+    const rect = board && (globalThis.LichessZenLayout?.rect(board) ?? board.getBoundingClientRect?.());
     if (!rect?.width || !rect?.height) {
       puzzleToolbar.removeAttribute("data-lfs-zen-toolbar-positioned");
       return;

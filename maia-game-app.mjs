@@ -1,4 +1,5 @@
 import { animateBoardFlip, canFlipBoard } from "./board-flip.mjs";
+import "./snapshot-shortcut.js";
 import { renderFigureOdds } from "./figure-odds.mjs";
 import { DEPLOYMENT_ROLES } from "./deployment-chess.mjs";
 import { opponentInfo } from "./maia-opponent-info.mjs";
@@ -8,7 +9,10 @@ import { makeSan } from "chessops/san";
 import { boardMoveDestination, createChess960Fen, DEFAULT_MAIA_STYLE, estimateMaiaElo, getLegalMoves, moveDestination, moveToUci, normalizeMaiaStyle, positionFromFen, positionToFen, squareName } from "./maia-chess.mjs";
 import { endgameGlyphForColor, endgameGlyphSvg } from "./maia-endgame-glyphs.mjs";
 import { clockText, turnClock } from "./self-play-clock.mjs";
-import { timeoutSelfPlayGame, SELF_PLAY_SETTINGS, selectSelfPlayVariant, addSelfPlayTask, editSelfPlayTask, finishSelfPlayTask, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, resignSelfPlayGame, selfPlayContinuations, selfPlayGameCount, createSelfPlayLineReader, readSelfPlayUpdate, startSelfPlay } from "./self-play.mjs";
+import { POLICY_SETTINGS, policyValue } from "./self-play-policy.mjs";
+import { positionTrainingPreview, previewTraining } from "./self-play-preview.mjs";
+import { selfPlayFeedback } from "./self-play-feedback.mjs";
+import { timeoutSelfPlayGame, SELF_PLAY_SETTINGS, selectSelfPlayVariant, addSelfPlayTask, editSelfPlayTask, finishSelfPlayTask, loadSelfPlay, playSelfPlayMove, removeSelfPlayPosition, resignSelfPlayGame, drawSelfPlayGame, selfPlayContinuations, selfPlayGameCount, createSelfPlayLineReader, readSelfPlayUpdate, startSelfPlay } from "./self-play.mjs";
 
 const STORAGE_KEY = "maiaLocalStrength";
 const BOT_LEVEL_KEY = "localBotUnlockedElo";
@@ -235,7 +239,8 @@ window.addEventListener("message", event => {
     else if (action === "close" && selfPlay) ui.close.click();
     else if (action === "remove-position" && selfPlay) void saveSelfPlayMove();
     else if (action === "variation" && selfPlay) showSelfPlayVariation(index);
-    else if (action === "resign" && selfPlay) void saveSelfPlayMove(null, true);
+    else if (action === "draw" && selfPlay && event.data.gameId === game.tree.id) void saveSelfPlayMove(null, "draw");
+    else if (action === "resign" && selfPlay) void saveSelfPlayMove(null, "resign");
     else if (action === "resign") finishGame("loss", "Du hast aufgegeben", "resign");
     else if (action === "promotion" || action === "move") choosePendingMove(action, index);
     else if (action === "step" && selfPlay) stepSelfPlayMove(event.data.gameId, event.data.delta);
@@ -290,6 +295,11 @@ window.addEventListener("message", event => {
 });
 
 // The last click can leave keyboard focus inside the extension frame.
+globalThis.LichessSnapshotShortcut(
+  () => document.documentElement.classList.contains("maia-native-board") && game,
+  () => window.parent.postMessage({ type: "lfs-maia-preview-shortcut", key: "Control" }, "https://lichess.org")
+);
+
 window.addEventListener("keydown", event => {
   if (!game || event.isComposing ||
       event.target?.isContentEditable || event.target?.closest?.(
@@ -306,8 +316,7 @@ window.addEventListener("keydown", event => {
   }
   const snapshot = previewPanelActive && plain && (key === "ArrowUp" || key === "ArrowDown") && !event.target?.closest?.("input");
   if (step || snapshot) event.preventDefault();
-  else if (key !== "AltGraph" && code !== "AltRight" && !(key === "Alt" && location === 2) && key.toLowerCase() !== "p"
-    && !(plain && key.toLowerCase() === "s")) return;
+  else if (key !== "AltGraph" && code !== "AltRight" && !(key === "Alt" && location === 2) && key.toLowerCase() !== "p") return;
   window.parent.postMessage({ type: "lfs-maia-preview-shortcut", key, code, location, repeat,
     ctrlKey, metaKey, altKey, shiftKey }, "https://lichess.org");
 }, true);
@@ -787,13 +796,11 @@ function renderSelfPlaySetting(input) {
   let text;
   switch (input.name) {
     case "maxGames": text = `${selfPlayGameCount(selfPlayState)} / ${value}`; break;
-    case "newGameEvery": text = value ? `${value} ${value === 1 ? "Zug" : "Zügen"}` : "Aus"; break;
-    case "moveInterval": text = `${value} ${value === 1 ? "Zug" : "Züge"}`; break;
-    case "reviewEvery": text = `${value} ${value === 1 ? "Partie" : "Partien"}`; break;
-    case "sessionMinutes":
-    case "minuteInterval": text = `${value} min`; break;
+    case "newGameEvery": text = value ? `${value} ${value === 1 ? "Zug" : "Züge"}` : "Aus"; break;
+    case "sessionMinutes": text = `${value} min`; break;
+    case "reviewPercent":
     case "taskPercent": text = `${value} %`; break;
-    default: text = `${value.toLocaleString("de-DE")}×`;
+    default: text = policyValue(input.name, value);
   }
   input.nextElementSibling.textContent = text;
   input.setAttribute("aria-valuetext", text);
@@ -1211,7 +1218,23 @@ async function updateSelfPlay(change, refresh = true, transition = false) {
   });
 }
 
-async function saveSelfPlayMove(move, resign = false) {
+// Analysis is produced in the background. Warm the read-only cache during
+// idle time. Missing or late results never block the game transition.
+let feedbackQueued = false;
+function refreshTrainingFeedback(lastGameId) {
+  const last = selfPlayState.games[lastGameId - 1];
+  if (last?.finished) void selfPlayFeedback.refresh(last);
+  if (feedbackQueued || !selfPlayState.settings.reviewPercent) return;
+  feedbackQueued = true;
+  requestIdleCallback(() => {
+    feedbackQueued = false;
+    for (const tree of selfPlayState.games) {
+      if (!tree.finished && tree.turns) void selfPlayFeedback.refresh(tree).catch(() => {});
+    }
+  }, { timeout: 2000 });
+}
+
+async function saveSelfPlayMove(move, ending = null) {
   if (!game || savingSelfPlay || !canRemoveSelfPlayPosition()) return;
   resetResignConfirmation();
   pauseGameClock();
@@ -1230,29 +1253,31 @@ async function saveSelfPlayMove(move, resign = false) {
       const tree = state.games[gameId - 1];
       mergeClock(tree, game.tree.clock);
       if (tree.clock?.[position.turn] === 0) return timeoutSelfPlayGame(state, gameId, nodeId, Date.now());
-      if (resign) return resignSelfPlayGame(state, gameId, nodeId, Date.now());
+      if (ending === "draw") return drawSelfPlayGame(state, gameId, nodeId, Date.now());
+      if (ending === "resign") return resignSelfPlayGame(state, gameId, nodeId, Date.now());
       return move ? playSelfPlayMove(state, gameId, nodeId, moveToUci(move), Date.now(), readSelfPlayLine)
         : removeSelfPlayPosition(state, gameId, nodeId, Date.now());
     }, true, true);
     savingSelfPlay = false;
     const playedMove = typeof result === "string";
+    if (result) refreshTrainingFeedback(gameId);
     gameClock = null;
     displayGameClock();
     const timeout = result && selfPlayState.lastResult?.gameId === gameId && selfPlayState.lastResult.reason === "outoftime";
     if (timeout) {
       notifyResultSound(selfPlayState.lastResult.winner ? "loss" : "draw");
       notifyParent("timeout", { message: gameResultText(selfPlayState.lastResult) });
-    } else if (resign && result) notifyResultSound("loss");
+    } else if (ending && result) notifyResultSound(ending === "draw" ? "draw" : "loss");
     if (playedMove) {
       const outcome = selfPlayState.lastResult;
       if (outcome) notifyResultSound(outcome.winner ? "win" : "draw");
     }
-    const finished = result && (timeout || resign || (playedMove && selfPlayState.lastResult?.gameId === gameId));
+    const finished = result && selfPlayState.lastResult?.gameId === gameId && (timeout || !!ending || playedMove);
     if (finished) notifyParent("preview-end", { game: "self:" + gameId });
     const finishedTransition = finished ? selfPlayState.lastResult?.winner ?? true : false;
     if (selfPlayState.active) {
       showSelfPlayActive(selfPlayState.active, playedMove || finishedTransition, finishedTransition);
-      if (!playedMove && !resign && result && !timeout) ui.gameStatus.textContent += " · Stellung entfernt";
+      if (!playedMove && !ending && result && !timeout) ui.gameStatus.textContent += " · Stellung entfernt";
       else if (!result) ui.gameStatus.textContent += " · Spielstand aus anderem Tab übernommen";
       if (!playedMove && !finishedTransition) publishTable();
     } else {
@@ -1269,7 +1294,9 @@ async function saveSelfPlayMove(move, resign = false) {
   } catch (error) {
     savingSelfPlay = false;
     if (!expired) syncGameClock();
-    ui.gameStatus.textContent = `${resign ? "Aufgabe nicht gespeichert" : move ? "Zug nicht gespeichert" : "Stellung nicht entfernt"}: ${error.message}`;
+    const message = ending === "draw" ? "Remis nicht gespeichert" : ending === "resign" ? "Aufgabe nicht gespeichert"
+      : move ? "Zug nicht gespeichert" : "Stellung nicht entfernt";
+    ui.gameStatus.textContent = `${message}: ${error.message}`;
     renderBoard();
     publishTable();
   } finally {
@@ -1325,12 +1352,10 @@ function initializeSelfPlay() {
   new MutationObserver(syncGameClock).observe(document.querySelector("#self-play-task-editor"), { attributes: true, attributeFilter: ["open"] });
   const setup = document.querySelector("#self-play-setup");
   const form = document.querySelector("#self-play-form");
+  form.inert = true;
   const controls = document.querySelector("#self-play-settings");
   const status = document.querySelector("#self-play-status");
-  const sessionTimer = form.elements.namedItem("sessionTimer");
-  const sessionMinutes = form.elements.namedItem("sessionMinutes");
   document.querySelector(".maia-board-layout").prepend(setup);
-  form.onsubmit = event => event.preventDefault();
   document.documentElement.dataset.selfPlay = "";
   document.title = document.querySelector("#local-game-title").textContent = "Self Play";
   ui.setup.hidden = true;
@@ -1358,60 +1383,125 @@ function initializeSelfPlay() {
   document.querySelector("#self-play-continuations").onchange = event => {
     if (event.target.value) showSelfPlayVariation(Number(event.target.value));
   };
-  sessionTimer.onchange = () => {
-    void updateSelfPlay(state => {
-      state.settings.sessionTimer = sessionTimer.checked;
-      state.sessionStartedAt = sessionTimer.checked ? Date.now() : null;
-      return true;
-    }).then(refreshSelfPlaySessionClock).catch(error => { status.textContent = error.message; });
-  };
-  sessionMinutes.oninput = () => {
-    renderSelfPlaySetting(sessionMinutes);
-    void updateSelfPlay(state => {
-      state.settings.sessionMinutes = Number(sessionMinutes.value);
-      return true;
-    }).then(refreshSelfPlaySessionClock).catch(error => { status.textContent = error.message; });
-  };
+  for (const [key, { group, label }] of Object.entries(POLICY_SETTINGS)) {
+    const field = document.createElement("label");
+    field.dataset.setting = key;
+    const caption = document.createElement("span");
+    caption.textContent = label;
+    field.append(caption);
+    controls.querySelector(`[data-policy-group="${group}"]`).append(field);
+  }
   for (const field of controls.querySelectorAll("[data-setting]")) {
     const key = field.dataset.setting;
     const { label, min, max, step } = SELF_PLAY_SETTINGS[key];
-    field.title = label;
     const input = document.createElement("input");
     Object.assign(input, { name: key, type: "range", min, max, step });
     input.setAttribute("aria-label", label);
-    input.oninput = () => {
-      const value = Number(input.value);
-      renderSelfPlaySetting(input);
-      void updateSelfPlay(state => {
-        const oldTaskPercent = state.settings.taskPercent;
-        startSelfPlay(state, { ...state.settings, [key]: value }, Date.now());
-        if (key === "taskPercent" && oldTaskPercent !== value) state.taskScheduleProgress = 0;
-        return true;
-      }).then(() => {
-        if (!game && selfPlayState.active && !selfPlayState.active.taskId) {
-          status.textContent = "";
-          showSelfPlayActive(selfPlayState.active);
-        }
-        renderSelfPlaySetting(input);
-      }).catch(error => { status.textContent = error.message; });
-    };
     field.append(input, document.createElement("output"));
   }
+  const changes = document.querySelector("#self-play-changes");
+  const preview = document.querySelector("#self-play-preview");
+  let draft = {}, frame, timer, previewInput;
+  function hidePreview() {
+    cancelAnimationFrame(frame);
+    clearTimeout(timer);
+    preview.hidden = true;
+  }
+  function showSettings() {
+    hidePreview();
+    draft = {};
+    changes.hidden = true;
+    for (const input of form.querySelectorAll("input")) {
+      const value = selfPlayState.settings[input.name];
+      if (input.type === "checkbox") input.checked = value;
+      else {
+        input.value = value;
+        renderSelfPlaySetting(input);
+      }
+    }
+  }
+  function updateDraft(input) {
+    const key = input.name;
+    const value = input.type === "checkbox" ? input.checked : Number(input.value);
+    const original = selfPlayState.settings[key];
+    if (original === value) delete draft[key];
+    else draft[key] = value;
+    changes.hidden = !Object.keys(draft).length;
+    if (input.type === "range") renderSelfPlaySetting(input);
+  }
+  document.querySelector("#self-play-policy-reset").onclick = () => {
+    hidePreview();
+    for (const [key, { initial }] of Object.entries(POLICY_SETTINGS)) {
+      const input = form.elements.namedItem(key);
+      input.value = initial;
+      updateDraft(input);
+    }
+  };
+  form.oninput = ({ target: input }) => {
+    updateDraft(input);
+    if (input.type !== "range") return hidePreview();
+    const original = selfPlayState.settings[input.name];
+    cancelAnimationFrame(frame);
+    clearTimeout(timer);
+    frame = requestAnimationFrame(() => {
+      previewInput = input;
+      previewTraining(input, original, { ...selfPlayState.settings, ...draft }, {
+        active: selfPlayGameCount(selfPlayState), tasks: selfPlayState.tasks.length,
+        elapsed: selfPlayState.step - selfPlayState.lastNewGameStep
+      });
+      timer = setTimeout(hidePreview, 5500);
+    });
+  };
+  window.addEventListener("resize", hidePreview);
+  window.addEventListener("scroll", () => {
+    if (!preview.hidden) positionTrainingPreview(previewInput, preview);
+  });
+  document.addEventListener("pointerdown", hidePreview);
+  form.onfocusout = hidePreview;
+  form.onkeydown = event => {
+    if (event.key === "Escape") showSettings();
+  };
+  document.querySelector("#self-play-discard").onclick = showSettings;
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (changes.hidden || form.inert) return;
+    hidePreview();
+    form.inert = true;
+    try {
+      const current = selfPlayState;
+      await updateSelfPlay(state => {
+        if (draft.sessionTimer !== undefined && draft.sessionTimer !== state.settings.sessionTimer) {
+          state.sessionStartedAt = draft.sessionTimer ? Date.now() : null;
+        }
+        startSelfPlay(state, { ...state.settings, ...draft }, Date.now());
+        return true;
+      });
+      status.textContent = "";
+      showSettings();
+      refreshTrainingFeedback();
+      refreshSelfPlaySessionClock();
+      if (selfPlayState.active && (!game || current.step !== selfPlayState.step ||
+          current.active?.gameId !== selfPlayState.active.gameId ||
+          current.active?.nodeId !== selfPlayState.active.nodeId)) showSelfPlayActive(selfPlayState.active);
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      form.inert = false;
+    }
+  };
   void loadSettings().then(async state => {
     selfPlayState = state;
     if (state.games.some(game => game.finished)) void chrome.runtime.sendMessage({ type: "self-play-backfill" });
     await updateSelfPlay(current => {
-      startSelfPlay(current, current.settings, Date.now(), true);
-      current.sessionStartedAt = current.settings.sessionTimer ? Date.now() : null;
+      const needsTimer = current.settings.sessionTimer && current.sessionStartedAt === null;
+      if (current.active && !needsTimer) return null;
+      startSelfPlay(current, current.settings, Date.now());
+      if (needsTimer) current.sessionStartedAt = Date.now();
       return true;
     });
-    for (const [key, value] of Object.entries(selfPlayState.settings)) {
-      const input = form.elements.namedItem(key);
-      if (!input) continue;
-      if (input.type === "checkbox") input.checked = value;
-      else input.value = value;
-      if (input.type === "range") renderSelfPlaySetting(input);
-    }
+    showSettings();
+    form.inert = false;
+    refreshTrainingFeedback();
     refreshSelfPlaySessionClock();
     if (selfPlayState.active) showSelfPlayActive(selfPlayState.active);
     else status.textContent = "Keine Stellungen mehr im Fundus.";
@@ -1860,7 +1950,7 @@ ui.resign.addEventListener("click", () => {
     return;
   }
   resetResignConfirmation();
-  if (selfPlay) void saveSelfPlayMove(null, true);
+  if (selfPlay) void saveSelfPlayMove(null, "resign");
   else finishGame("loss", "Du hast aufgegeben", "resign");
 });
 

@@ -927,7 +927,7 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode] #lfs-puzzle-playlist-toolbar {
   margin: 0 !important;
   padding: 0 !important;
   transform: none !important;
-  translate: none !important;
+  translate: none;
 }
 
 html:not([data-lfs-disabled])[data-lfs-zen-mode] #lfs-puzzle-playlist-toolbar:not([data-solved="true"]) {
@@ -1166,6 +1166,8 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode] #lfs-puzzle-playlist-toolbar:no
   visibility: hidden !important;
 }
 
+/* Keep horizontal slides from invalidating the computed styles of all pieces. */
+@property --lfs-zen-offset-x { syntax: "<length>"; inherits: false; initial-value: 0px; }
 html:not([data-lfs-disabled])[data-lfs-zen-mode] [data-lfs-zen-board] {
   translate: var(--lfs-zen-offset-x, 0px) var(--lfs-zen-offset-y, 0px) !important;
   opacity: 1;
@@ -1192,7 +1194,7 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode] body .material[data-lfs-zen-sid
   z-index: 2147483647 !important;
   margin: 0 !important;
   transform: none !important;
-  translate: none !important;
+  translate: none;
 }
 
 html:not([data-lfs-disabled])[data-lfs-zen-mode] body .material[data-lfs-zen-side] {
@@ -1604,9 +1606,9 @@ html:not([data-lfs-disabled]) .lfs-preview-tint {
 
 /* The existing layer tracks the board through zoom, scroll and Zen mode.
    Its outer shadow leaves the board clear and sits below the snapshot tiles. */
-html:not([data-lfs-disabled]) #lfs-move-preview-mix[data-background] {
+html:not([data-lfs-disabled]) .lfs-preview-tint[data-background] {
   clip-path: none !important;
-  box-shadow: 0 0 0 150vmax currentColor !important;
+  box-shadow: 0 0 0 100vmax currentColor !important;
   z-index: 2147483645 !important;
   border-radius: var(--lfs-board-outer-radius, 0) !important;
   corner-shape: var(--lfs-board-corner-shape);
@@ -1614,6 +1616,15 @@ html:not([data-lfs-disabled]) #lfs-move-preview-mix[data-background] {
 
 .lfs-preview-tint:not(#lfs-move-preview-mix) {
   opacity: 0 !important;
+}
+
+/* Leave the shadow on the same layer through both directions. Only its
+   opacity changes, even when a replay hands the layer back to the live board. */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-lfs-zen-mode]:not([data-lfs-disable-animations]) .lfs-preview-tint[data-background] {
+    transition: opacity var(--lfs-preview-fade) ease-in-out;
+    @starting-style { opacity: 0 !important; }
+  }
 }
 
 html:not([data-lfs-disabled]) #lfs-move-preview-drag > square {
@@ -1839,7 +1850,7 @@ html:not([data-lfs-disabled]) #promotion-choice[data-lfs-board-promotion-anchor]
   height: var(--lfs-board-anchor-height) !important;
   box-sizing: border-box !important;
   transform: none !important;
-  translate: none !important;
+  translate: none;
 }
 
 html:not([data-lfs-disabled])[data-lfs-zen-mode] body :is(button, a[href], input, select, textarea, [role="button"]):not(.lfs-zen-next-opponent, .lfs-self-play-zen-actions button, :where(#lfs-preview-mode, #lfs-preview-lock, .lfs-maia-task-dialog *)),
@@ -2643,6 +2654,34 @@ html:not([data-lfs-disabled])[data-lfs-rund-comic] .is2d .cg-wrap cg-board piece
   box-shadow: none !important;
   font: 12px/1.3 system-ui, sans-serif !important;
   pointer-events: auto !important;
+}
+
+#lfs-zen-home {
+  all: initial;
+  display: none;
+}
+html:not([data-lfs-disabled])[data-lfs-zen-mode] #lfs-zen-home {
+  position: fixed;
+  top: max(6px, env(safe-area-inset-top));
+  left: max(6px, env(safe-area-inset-left));
+  z-index: 2147483647;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: var(--c-font, #eee);
+  opacity: .25;
+  cursor: pointer;
+}
+html:not([data-lfs-disabled])[data-lfs-zen-mode] #lfs-zen-home:is(:hover, :focus-visible) {
+  opacity: 1;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+#lfs-zen-home:focus-visible { outline: 2px solid currentColor; }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-lfs-disable-animations]) #lfs-zen-home {
+    transition: opacity 120ms ease-out, background-color 120ms ease-out;
+  }
 }
 
 #lfs-zen-toggle {
@@ -3559,7 +3598,7 @@ html:not([data-lfs-disabled]) .lfs-maia-board-stack > .material > div {
 html[data-lfs-zen-mode] .lfs-maia-game-page > .round__side { visibility: hidden; }
 html[data-lfs-zen-mode] .lfs-maia-game-page .lfs-maia-style-panel { visibility: visible; }
 
-.lfs-self-play-zen-actions { display: none !important; }
+.lfs-self-play-zen-actions, .lfs-zen-puzzle-actions { display: none !important; }
 
 #lfs-board-icon-menu { display: contents; }
 .lfs-icon { vertical-align: middle; pointer-events: none; }
@@ -3594,8 +3633,12 @@ html:not([data-lfs-disabled])[data-lfs-zen-mode] #lfs-board-icon-menu * {
   visibility: visible !important;
 }
 
-html:not([data-lfs-disabled])[data-lfs-zen-mode] #lfs-board-icon-menu .lfs-self-play-zen-actions:not([hidden]) {
+html:not([data-lfs-disabled])[data-lfs-zen-mode] #lfs-board-icon-menu :is(.lfs-self-play-zen-actions, .lfs-zen-puzzle-actions):not([hidden]) {
   display: contents !important;
+}
+html[data-lfs-zen-mode] #lfs-board-icon-menu .lfs-zen-puzzle-actions button:disabled {
+  opacity: .4;
+  cursor: default;
 }
 
 /* Keep the original menu slot. Neither control changes the centered column. */
@@ -4341,6 +4384,171 @@ html[data-lfs-board-bevel] #lfs-preview-snapshots button::after {
 #lfs-preview-snapshots:is([data-side="above"], [data-side="below"]) .lfs-snapshot-add {
   width: 32px;
   height: var(--lfs-snapshot-width);
+}
+
+/* The origin and save control stay put when the tree reflows or scrolls. */
+#lfs-preview-snapshots[data-side="tree"] {
+  width: var(--lfs-snapshot-room);
+  height: var(--lfs-preview-height, 100%);
+  align-items: center;
+  gap: 0;
+  pointer-events: none;
+}
+#lfs-preview-snapshots[data-side="tree"] .lfs-snapshot-list {
+  display: block;
+  flex: 1;
+  width: 100%;
+  direction: ltr;
+  overflow-anchor: none;
+  scrollbar-width: none !important;
+}
+#lfs-preview-snapshots[data-side="tree"] .lfs-snapshot-list::-webkit-scrollbar { display: none !important; }
+#lfs-preview-snapshots[data-side="tree"] .lfs-snapshot-list[data-tall] {
+  width: calc(100% - 24px);
+}
+#lfs-preview-snapshots[data-side="tree"] .lfs-snapshot-list[data-wide] {
+  margin-bottom: 14px;
+  mask-image: linear-gradient(to right, transparent, black 10px, black calc(100% - 10px), transparent);
+}
+#lfs-preview-snapshots .lfs-tree-grip {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+  background: none;
+  outline: none;
+  border: none;
+  box-shadow: none;
+}
+#lfs-preview-snapshots .lfs-tree-grip[hidden] { display: none !important; }
+#lfs-preview-snapshots .lfs-tree-grip[data-dragging] { cursor: grabbing; }
+#lfs-preview-snapshots .lfs-tree-grip[aria-orientation="horizontal"] {
+  bottom: -2px;
+  left: 0;
+  height: 18px;
+}
+#lfs-preview-snapshots .lfs-snapshot-list[data-tall] ~ .lfs-tree-grip[aria-orientation="horizontal"] {
+  left: 12px;
+}
+#lfs-preview-snapshots .lfs-tree-grip[aria-orientation="vertical"] {
+  top: 36px;
+  right: -3px;
+  width: 18px;
+}
+#lfs-preview-snapshots .lfs-tree-grip::before {
+  content: "";
+  position: absolute;
+  border-radius: 999px !important;
+  background: #858585;
+  pointer-events: none;
+}
+#lfs-preview-snapshots .lfs-tree-grip[aria-orientation="horizontal"]::before { inset: 7px 0; }
+#lfs-preview-snapshots .lfs-tree-grip[aria-orientation="vertical"]::before { inset: 0 7px; }
+#lfs-preview-snapshots .lfs-tree-grip[aria-orientation="horizontal"]:is(:hover, :focus-visible, [data-dragging])::before {
+  inset: 5px 0;
+}
+#lfs-preview-snapshots .lfs-tree-grip[aria-orientation="vertical"]:is(:hover, :focus-visible, [data-dragging])::before {
+  inset: 0 5px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-lfs-disable-animations]) #lfs-preview-snapshots .lfs-tree-grip::before {
+    transition: inset 120ms ease-out;
+  }
+}
+#lfs-preview-snapshots[data-side="tree"] button[data-slot] {
+  position: absolute;
+  left: var(--lfs-tree-center);
+  top: 0;
+  height: var(--lfs-snapshot-width);
+}
+#lfs-preview-snapshots[data-side="tree"] button[data-parent]::before { content: none; }
+#lfs-preview-snapshots[data-side="tree"] button[data-slot][aria-current="true"] { z-index: 1; }
+#lfs-preview-snapshots[data-side="tree"] button[data-slot]:hover { z-index: 2; }
+#lfs-preview-snapshots .lfs-snapshot-lines .lfs-tree-progress {
+  stroke: var(--c-font, #eee);
+  stroke-width: 8px;
+  stroke-linecap: round;
+  stroke-dasharray: 0 200;
+}
+#lfs-preview-snapshots:has(button[data-previewing]) .lfs-tree-progress { opacity: 0; }
+#lfs-preview-snapshots .lfs-snapshot-lines path[data-current] {
+  stroke: color-mix(in srgb, var(--c-font, #eee) 85%, transparent);
+  stroke-width: 2px;
+}
+#lfs-preview-snapshots .lfs-snapshot-lines {
+  position: absolute;
+  inset: 0 auto auto 0;
+  overflow: visible;
+  pointer-events: none;
+  fill: none;
+  stroke: color-mix(in srgb, var(--c-font, #eee) 48%, transparent);
+  stroke-linecap: round;
+  stroke-width: 1.5px;
+}
+#lfs-preview-snapshots:not([data-side="tree"]) :is(button[data-base], .lfs-snapshot-add) .lfs-icon:last-child,
+#lfs-preview-snapshots[data-side="tree"] :is(button[data-base], .lfs-snapshot-add) .lfs-icon:first-child {
+  display: none;
+}
+#lfs-preview-snapshots[data-side="tree"] :is(button[data-base], .lfs-snapshot-add) {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  color: var(--c-font, #eee);
+  border-radius: 50% !important;
+  background: color-mix(in srgb, var(--c-bg-box, #262626) 38%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent);
+}
+/* Preserve a generous pointer target around the smaller controls. */
+#lfs-preview-snapshots[data-side="tree"] :is(button[data-base], .lfs-snapshot-add)::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+}
+#lfs-preview-snapshots[data-side="tree"] button[data-base]::after {
+  border-radius: 50% !important;
+  corner-shape: round;
+}
+#lfs-preview-snapshots[data-side="tree"] button[aria-disabled] { cursor: default; }
+#lfs-preview-snapshots[data-side="tree"] button.lfs-snapshot-add {
+  position: absolute;
+  right: calc(8px - var(--lfs-snapshot-gap));
+  top: 50%;
+  width: 32px;
+  height: 32px;
+  margin-top: -16px;
+  --lfs-snapshot-turn-angle: 90deg;
+}
+#lfs-preview-snapshots[data-side="tree"] :is(button[data-base], .lfs-snapshot-add):enabled:not([aria-disabled]):is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--c-font, #eee) 16%, var(--c-bg-box, #262626));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 65%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-lfs-disable-animations]) #lfs-preview-snapshots[data-side="tree"] button[data-slot] {
+    transition: translate 200ms ease-in-out, width 200ms ease-in-out, height 200ms ease-in-out,
+      opacity 150ms ease-out, scale 180ms ease-out;
+    @starting-style { opacity: 0; scale: .8; }
+  }
+  html:not([data-lfs-disable-animations]) #lfs-preview-snapshots .lfs-snapshot-lines .lfs-tree-progress {
+    transition: stroke-dashoffset 140ms ease-out;
+  }
+  html:not([data-lfs-disable-animations]) #lfs-preview-snapshots .lfs-snapshot-lines path:not(.lfs-snapshot-stem, .lfs-tree-progress) {
+    transition: d 200ms ease-in-out, stroke 180ms ease-out, opacity 150ms ease-out;
+    @starting-style { opacity: 0; }
+  }
+  html:not([data-lfs-disable-animations]) #lfs-preview-snapshots[data-side="tree"] :is(button[data-base], .lfs-snapshot-add) {
+    transition: background-color 140ms ease-out, box-shadow 140ms ease-out, opacity 120ms ease-out;
+  }
+  html:not([data-lfs-disable-animations]) #lfs-preview-snapshots[data-side="tree"] .lfs-icon {
+    transition: rotate 210ms cubic-bezier(.2, .8, .3, 1), scale 150ms ease-out;
+  }
+  html:not([data-lfs-disable-animations]) #lfs-preview-snapshots[data-side="tree"] button:enabled:not([aria-disabled]):is(:hover, :focus-visible) .lfs-icon {
+    rotate: var(--lfs-snapshot-turn-angle, -30deg);
+    scale: 1.1;
+  }
+  html:not([data-lfs-disable-animations]) #lfs-preview-snapshots[data-side="tree"] button:enabled:not([aria-disabled]):active .lfs-icon {
+    scale: .9;
+  }
 }
 
 html body .lfs-replay-drop {

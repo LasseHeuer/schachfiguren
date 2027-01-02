@@ -805,6 +805,26 @@ test("Maia game uses arrow keys to navigate through moves regardless of move-lis
   assert.equal(context.maiaNavigation.index, 6);
 });
 
+test("Zen home uses the Self Play close action even on a localized lobby", () => {
+  const { api, context } = loadList("puzzle-playlist.js", `
+    handleSelfPlayHomeLink,
+    setup() {
+      localGameMode = "self-play";
+      maiaPage = {};
+      maiaFrame = { contentWindow: { postMessage: message => globalThis.actions.push(message.action) } };
+    }
+  `, { URL, location: new URL("https://lichess.org/de") });
+  context.actions = [];
+  api.setup();
+  const link = { href: "https://lichess.org/", id: "lfs-zen-home", hasAttribute: () => false };
+  const click = { target: { closest: () => link }, button: 0, preventDefault() { this.defaultPrevented = true; } };
+  api.handleSelfPlayHomeLink({ ...click, ctrlKey: true });
+  assert.equal(context.actions.length, 0);
+  api.handleSelfPlayHomeLink(click);
+  assert.equal(click.defaultPrevented, true);
+  assert.deepEqual(context.actions, ["close"]);
+});
+
 test("Self Play arrows stay on the displayed game and frame keys prefer the move preview", () => {
   const { api, context } = loadList("puzzle-playlist.js", `
     handleMaiaGameNavigation,

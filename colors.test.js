@@ -2221,6 +2221,10 @@ test("user arrow settings use stable defaults and supported limits", () => {
   assert.equal(defaults.userArrowCornerRadiusPercent, 60);
   assert.equal(defaults.routeColorVariationPercent, 18);
   assert.equal(defaults.previewSnapshotWidthPx, 96);
+  assert.equal(defaults.zenPreviewShiftPercent, 30);
+  assert.deepEqual(defaults.zenPreviewSlideCurve, [.36, 0, .64, -90]);
+  assert.deepEqual(settings.normalize({ zenPreviewSlideCurve: [.8, 20, .2, -140] }).zenPreviewSlideCurve, [.8, 0, .8, -90]);
+  assert.deepEqual(settings.normalize({ zenPreviewSlideCurve: [NaN] }).zenPreviewSlideCurve, defaults.zenPreviewSlideCurve);
   assert.equal(defaults.userArrowDashLengthPercent, 6);
   assert.equal(defaults.userArrowDashGapPercent, 11);
   assert.equal(defaults.userArrowDashed, true);
@@ -2232,6 +2236,9 @@ test("user arrow settings use stable defaults and supported limits", () => {
     userArrowWidthPercent: [[0.5, 0.5], [12, 12], [25, 20], [-1, 0.5], ["invalid", 4]],
     userArrowOpacity: [[0, 0], [45, 45], [120, 100], [-1, 0], ["invalid", 40]],
     routeColorVariationPercent: [[0, 0], [45, 45], [-5, 0], [120, 100], ["invalid", 18]],
+    zenPreviewSlideMs: [[-1, 0], [430, 430], [1500, 1000], ["invalid", 360]],
+    zenPreviewFadeMs: [[-1, 0], [650, 650], [3000, 2000], ["invalid", 500]],
+    zenPreviewShiftPercent: [[-5, 0], [0, 0], [37, 37], [100, 100], [140, 100], ["invalid", 30]],
     previewSnapshotWidthPx: [[32, 64], [96, 96], [109, 112], [224, 192], ["invalid", 96]],
     userArrowCornerRadiusPercent: [[0, 0], [25, 25], [100, 100], [-1, 0], [120, 100], ["invalid", 60]],
     userArrowDashLengthPercent: [[1, 1], [50, 50], [120, 100], [0, 1], ["invalid", 6]],
@@ -2262,6 +2269,13 @@ test("move preview board mix defaults to gray at 7 percent and exposes both cont
     assert.match(html, /<output data-value-for="routeColorVariationPercent"/);
     assert.match(html, /<input[^>]*type="range" min="64" max="192" step="8" data-setting="previewSnapshotWidthPx"/);
     assert.match(html, /<output data-value-for="previewSnapshotWidthPx"/);
+    assert.match(html, /<input[^>]*type="range" min="0" max="100" step="1" data-setting="zenPreviewShiftPercent"/);
+    assert.match(html, /<output data-value-for="zenPreviewShiftPercent"/);
+    assert.match(html, /data-bezier-editor="zenPreviewSlideCurve" data-bounded-progress data-slide-preview/);
+    for (const key of ["zenPreviewSlideMs", "zenPreviewFadeMs"]) {
+      assert.match(html, new RegExp(`<input[^>]*type="range"[^>]*data-setting="${key}"`));
+      assert.ok(html.includes(`<output data-value-for="${key}"`));
+    }
     assert.match(html, /<input[^>]*type="color"[^>]*data-setting="movePreviewMixColor"/);
   }
 });
@@ -6086,7 +6100,7 @@ ${marker}`));
           const inside = [];
           for (const host of [fixture.querySelector('.ricons'), zen]) {
             root.toggleAttribute("data-lfs-zen-mode", host === zen);
-            const flag = createResignButton(host);
+            const flag = createEndButton(host, "resign");
             host.append(button('A'), button('B'), flag);
             const before = flag.getBoundingClientRect();
             flag.click();
@@ -6100,6 +6114,23 @@ ${marker}`));
             flag.click();
             host.querySelector('.yes').click();
           }
+          const draw = createEndButton(zen, "draw", 42);
+          zen.append(draw);
+          const flag = zen.querySelector(".resign");
+          const rect = draw.getBoundingClientRect();
+          inside.push(rect.top >= flag.getBoundingClientRect().bottom && !!draw.querySelector("svg"));
+          draw.click();
+          const yes = zen.querySelector(".yes");
+          inside.push(yes.title === "Remis bestätigen" && sent.length === 2 &&
+            document.elementFromPoint(rect.left + rect.width/2, rect.top + rect.height/2) === yes);
+          yes.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape",bubbles:true}));
+          inside.push(draw.isConnected && !zen.querySelector(".act-confirm"));
+          flag.click();
+          draw.click();
+          inside.push(flag.isConnected && zen.querySelectorAll(".act-confirm").length === 1);
+          const confirm = zen.querySelector(".yes");
+          confirm.click();
+          confirm.click();
           return {inside, sent};
         } finally {
           zen.remove();
@@ -6107,7 +6138,7 @@ ${marker}`));
           root.toggleAttribute('data-lfs-zen-mode', initial);
         }
       })()`);
-      assert.deepEqual(result, { inside: [true, true, true, true], sent: ["resign", "resign"] });
+      assert.deepEqual(result, { inside: Array(8).fill(true), sent: ["resign", "resign", "draw"] });
     });
 
     await t.test("Self Play statistics icon opens and closes the dialog in the Zen menu", async () => {

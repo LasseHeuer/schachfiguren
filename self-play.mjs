@@ -1,4 +1,6 @@
 import { createGameClock, validGameClock } from "./self-play-clock.mjs";
+import { POLICY_SETTINGS, boardPriority, boardProbabilities, boardSpacing, preferOldestBranch, reviewPriority, reviewSpacing } from "./self-play-policy.mjs";
+import { selfPlayFeedback } from "./self-play-feedback.mjs";
 import { playedMoves } from "./self-play-days.mjs";
 import { Chess, normalizeMove } from "chessops/chess";
 import { makeSan } from "chessops/san";
@@ -12,6 +14,9 @@ export const SELF_PLAY_SETTINGS = {
   poolSize: { label: "Partien beim ersten Start", min: 2, max: MAX_SELF_PLAY_GAMES, step: 1, initial: 10 },
   maxGames: { label: "Maximale Spiele", min: 1, max: MAX_SELF_PLAY_GAMES, step: 1, initial: 90 },
   newGameEvery: { label: "Mindestabstand für Ersatzpartien in Zügen (0 = aus)", min: 0, max: 500, step: 1, initial: 20 },
+  reviewPercent: { label: "Anteil der Züge für frühere Entscheidungen", min: 0, max: 40, step: 1, initial: 15 },
+  ...POLICY_SETTINGS,
+  // Retain original configuration values for existing saves and exports.
   reviewEvery: { label: "Ein Rücksprung je so vielen abgeschlossenen Partien", min: 1, max: 30, step: 1, initial: 3 },
   moveInterval: { label: "Erster Wiederholungsabstand in anderen Zügen", min: 1, max: 200, step: 1, initial: 6 },
   minuteInterval: { label: "Erster Wiederholungsabstand in Minuten", min: 1, max: 1440, step: 1, initial: 15 },
@@ -41,6 +46,7 @@ export function loadSelfPlay(value) {
     nonnegative(value.active.startedAt) && tasks[value.active.taskId - 1]?.id === value.active.taskId &&
     (value.active.finishing === undefined || typeof value.active.finishing === "boolean");
   if (value?.version !== 1 || !nonnegative(value.step) ||
+    (value.reviewProgress !== undefined && (!nonnegative(value.reviewProgress) || value.reviewProgress > 99)) ||
     (value.replacements !== undefined && !nonnegative(value.replacements)) ||
     (value.lastNewGameStep !== undefined && (!nonnegative(value.lastNewGameStep) || value.lastNewGameStep > value.step)) || !Array.isArray(value.games) ||
     (value.tasks !== undefined && (!Array.isArray(value.tasks) || !tasks.every((task, index) => task?.id === index + 1 &&
@@ -133,12 +139,16 @@ export function selectSelfPlayVariant(state, gameId, variant, timeControl = null
   return state.active;
 }
 
+export function replacementDelay({ maxGames, newGameEvery }, active, elapsed) {
+  if (!newGameEvery || active >= maxGames) return null;
+  return active ? Math.max(0, newGameEvery - elapsed) : 0;
+}
+
 function refillSelfPlay(state) {
-  const { newGameEvery, maxGames } = state.settings;
   const retired = state.games.filter(game => game.finished).length;
   const replacements = state.replacements ?? 0;
-  if (!newGameEvery || replacements >= retired || selfPlayGameCount(state) >= maxGames) return;
-  if (selfPlayGameCount(state) && state.step - state.lastNewGameStep < newGameEvery) return;
+  if (replacements >= retired || replacementDelay(state.settings, state.games.length - retired,
+      state.step - state.lastNewGameStep) !== 0) return;
   if (addSelfPlayGame(state) !== null) {
     state.replacements = replacements + 1;
     state.lastNewGameStep = state.step;
@@ -149,98 +159,134 @@ function createNode(parent, uci, terminal = false) {
   return { parent, uci, terminal, lastStep: -1, lastAt: 0, reviews: 0 };
 }
 
-// Follow one line per game. Old saves can contain many short side branches.
-function frontier(game) {
-  // Most trees are one uninterrupted line. No depth arrays or parent set
-  // are needed when the only possible leaf is the final node.
-  if (game.nodes.every((node, id) => !id || node.parent === id - 1)) {
-    const nodeId = game.nodes.length - 1, node = game.nodes[nodeId];
+// Choose among live leaves. A side line gets another turn even when it is
+// much shorter than the main line. Node ids alone do not describe ply depth.
+function frontier(game, settings) {
+  const { nodes } = game;
+  if (nodes.every((node, id) => !id || node.parent === id - 1)) {
+    const nodeId = nodes.length - 1, node = nodes[nodeId];
     if (node.terminal || node.excluded) return null;
     const placements = game.variant === "deploymentchess"
-      ? game.nodes.reduce((n, item) => n + Number(item.uci?.includes("@") ?? false), 0) : 0;
-    return { gameId: game.id, nodeId, depth: nodeId, placements };
+      ? nodes.reduce((n, item) => n + Number(item.uci?.includes("@") ?? false), 0) : 0;
+    return { nodeId, depth: nodeId, placements };
   }
-  const depths = [];
-  const placements = [];
-  const parents = new Set();
-  for (const [id, node] of game.nodes.entries()) {
-    depths.push(id ? depths[node.parent] + 1 : 0);
-    placements.push(id ? placements[node.parent] + Number(node.uci?.includes("@") ?? false) : 0);
-    parents.add(node.parent);
+  const depths = new Uint32Array(nodes.length);
+  const placements = new Uint32Array(nodes.length);
+  const parents = new Uint8Array(nodes.length);
+  for (let id = 1; id < nodes.length; id++) {
+    const { parent, uci } = nodes[id];
+    depths[id] = depths[parent] + 1;
+    placements[id] = placements[parent] + Number(uci?.includes("@") ?? false);
+    parents[parent] = 1;
   }
+  const explore = preferOldestBranch(game.turns, settings.oldestBranchPercent);
   let tip = null;
-  for (const [id, node] of game.nodes.entries()) {
-    if (node.terminal || node.excluded || parents.has(id)) continue;
-    if (!tip || depths[id] >= tip.depth) tip = { gameId: game.id, nodeId: id, depth: depths[id], placements: placements[id] };
+  for (const [id, node] of nodes.entries()) {
+    if (node.terminal || node.excluded || parents[id]) continue;
+    const priority = explore ? -nodes[node.parent].lastStep : depths[id] - placements[id];
+    // Sibling leaves share their parent's timestamp. The earlier node was
+    // created first, while a depth tie still favors the newest continuation.
+    if (!tip || priority > tip.priority || (!explore && priority === tip.priority)) {
+      tip = { nodeId: id, depth: depths[id], placements: placements[id], priority };
+    }
   }
   return tip;
 }
 
-export function chooseSelfPlayTurn(state, now) {
-  const { settings, step } = state;
+// Aim for the requested fraction of decisions, carrying rounding forward.
+// At most one review can wait for an eligible position. No catch-up bursts.
+export function reviewBudget(progress, percent, reviewed) {
+  return percent ? Math.min(99, Math.max(0, progress + percent - (reviewed ? 100 : 0))) : 0;
+}
+
+function dueReview({ game, score }, state, now, accuracy) {
+  if (game.awaitingVariant || game.nodes.length < 3) return null;
+  const { nodes } = game;
+  const children = new Uint32Array(nodes.length);
+  const depth = new Uint32Array(nodes.length);
+  const captures = new Uint8Array(nodes.length);
+  for (let id = 1; id < nodes.length; id++) {
+    const { parent, excluded, terminal, uci, capturesCount } = nodes[id];
+    depth[id] = depth[parent] + Number(!uci?.includes("@"));
+    if (excluded || terminal) continue;
+    children[parent]++;
+    if (capturesCount > (nodes[parent].capturesCount ?? 0)) captures[parent] = 1;
+  }
+  let best = null;
+  for (let id = 1; id < nodes.length; id++) {
+    const node = nodes[id];
+    if (!children[id] || node.excluded || node.terminal || node.lastStep < 0 || !depth[id]) continue;
+    const quality = accuracy(game, id);
+    const difficulty = quality === undefined ? 0 : Math.max(0, Math.min(1, 1 - quality / 100));
+    // Avoid drilling routine opening moves. A large measured loss is useful
+    // even there. Increase the wait after successful repetitions.
+    if (depth[id] < 6 && difficulty < 0.4) continue;
+    const spacing = reviewSpacing(state.settings, node.reviews, difficulty);
+    const due = Math.max((state.step - node.lastStep) / state.settings.reviewMoves,
+      (now - node.lastAt) / (60000 * state.settings.reviewMinutes)) / spacing;
+    if (due < 1) continue;
+    const priority = reviewPriority(state.settings, {
+      difficulty, children: children[id], capture: captures[id], due, reviews: node.reviews, score
+    });
+    if (!best || priority >= best.priority) best = { gameId: game.id, nodeId: id, priority };
+  }
+  return best;
+}
+
+export function chooseSelfPlayTurn(state, now, accuracy = selfPlayFeedback.accuracy, random = Math.random) {
+  const { step, settings } = state;
   const candidates = [];
   for (const game of state.games) {
     if (game.finished) continue;
-    const tip = frontier(game);
+    const tip = frontier(game, settings);
     if (!tip) continue;
     const age = step - game.lastStep;
     const depth = tip.depth - tip.placements;
     const endgame = game.nodes[tip.nodeId].capturesCount >= 20;
-    // Four focused turns, then a catch-up turn for the longest waiting board.
-    const progress = Math.min(depth, 100) / 5 + (endgame || depth >= 60 ? 12 : depth >= 20 ? 5 : 0);
-    const color = tip.depth % 2 !== state.lastDepth % 2 ? 2 : 0;
-    const score = step % 5 === 4 ? age : Math.min(age, 8) + progress + color;
-    candidates.push({ ...tip, game, age, score });
+    const color = tip.depth % 2 !== state.lastDepth % 2 ? 1 : 0;
+    const score = boardPriority(settings, { age, step, turns: game.turns, depth, endgame, color });
+    candidates.push({ game, nodeId: tip.nodeId, age, score });
   }
-  if (step > 0 && candidates.length > 2) {
-    for (const candidate of candidates) candidate.score += Math.random() * 2;
+  if (!candidates.length) return null;
+  const spacing = boardSpacing(settings, candidates.length);
+  const others = candidates.filter(({ game }) => game.id !== state.active?.gameId);
+  const spaced = others.filter(({ game, age }) => game.lastStep < 0 || age >= spacing);
+  const pool = spaced.length ? spaced : others.length ? others : candidates;
+  let next = pool[0], review;
+  for (const candidate of pool) {
+    if (candidate.score > next.score) next = candidate;
+    if ((state.reviewProgress ?? 0) + state.settings.reviewPercent >= 100) {
+      const due = dueReview(candidate, state, now, accuracy);
+      if (due && (!review || due.priority > review.priority)) review = due;
+    }
   }
-  // Keep recently played boards out of rotation while enough alternatives exist.
-  const spacing = Math.min(5, candidates.length - 1);
-  const alternatives = candidates.filter(candidate => candidate.gameId !== state.active?.gameId);
-  const pool = alternatives.length ? alternatives : candidates;
-  const spaced = pool.filter(candidate => candidate.game.lastStep < 0 || candidate.age >= spacing);
-  if (spaced.length) candidates.splice(0, candidates.length, ...spaced);
-  else if (alternatives.length) candidates.splice(0, candidates.length, ...alternatives);
-  candidates.sort((a, b) => Number(a.gameId === state.active?.gameId) - Number(b.gameId === state.active?.gameId) ||
-    b.score - a.score || a.game.lastStep - b.game.lastStep);
-  if (state.reviewPending) {
-    // Stay within the last three full moves and leave the opening behind.
-    for (const { game, nodeId, depth, placements } of candidates) {
-      let id = nodeId;
-      for (let back = 1; back <= 6 && depth - placements - back >= 20; back++) {
-        id = game.nodes[id].parent;
-        const node = game.nodes[id];
-        const factor = Math.min(settings.maxFactor, settings.growth ** node.reviews);
-        if (!node.excluded && !node.terminal && (step - node.lastStep >= settings.moveInterval * factor ||
-          now - node.lastAt >= settings.minuteInterval * 60_000 * factor)) return { gameId: game.id, nodeId: id };
+  if (review) return { gameId: review.gameId, nodeId: review.nodeId };
+  if (settings.temperature && pool.length > 1) {
+    const probabilities = boardProbabilities(pool.map(item => item.score), settings.temperature);
+    let draw = random();
+    for (let i = 0; i < pool.length; i++) {
+      draw -= probabilities[i];
+      if (draw < 0) {
+        next = pool[i];
+        break;
       }
     }
   }
-  const next = candidates[0];
-  return next ? { gameId: next.gameId, nodeId: next.nodeId } : null;
+  return { gameId: next.game.id, nodeId: next.nodeId };
 }
 
-export function startSelfPlay(state, settings, now, resume = false) {
+export function startSelfPlay(state, settings, now) {
   const nextSettings = selfPlaySettings(settings);
-  if (nextSettings.newGameEvery !== state.settings.newGameEvery || nextSettings.maxGames !== state.settings.maxGames) {
-    state.lastNewGameStep = state.step;
-  }
+  if (nextSettings.taskPercent !== state.settings.taskPercent) state.taskScheduleProgress = 0;
+  if (nextSettings.reviewPercent !== state.settings.reviewPercent) state.reviewProgress = 0;
   state.settings = nextSettings;
+  // A pending review, task, variant picker or manual branch is a real turn.
+  // Never advance the saved position or add a replacement on reopening it.
+  if (state.active) return state.active;
   if (!state.games.length) {
     while (state.games.length < Math.min(state.settings.poolSize, state.settings.maxGames)) addSelfPlayGame(state);
   }
   refillSelfPlay(state);
-  if (resume && state.active?.gameId && !state.reviewPending) {
-    const current = state.games[state.active.gameId - 1];
-    const tip = !current.finished && frontier(current);
-    if (!tip) state.active = null;
-    else if (tip.nodeId !== state.active.nodeId) state.active = { gameId: current.id, nodeId: tip.nodeId };
-  }
-  if (resume && selfPlayGameCount(state) >= state.settings.maxGames && state.active?.gameId && !state.games[state.active.gameId - 1]?.turns) {
-    const started = state.games.filter(game => game.turns > 0);
-    state.active = chooseSelfPlayTurn({ ...state, games: started }, now) ?? state.active;
-  }
   state.active ??= chooseSelfPlayTurn(state, now);
   return state.active;
 }
@@ -346,7 +392,7 @@ export function playSelfPlayMove(state, gameId, nodeId, uci, now, readLine = sel
   child.capturesCount = captures.white.length + captures.black.length +
     Number(position.board.occupied.size() < piecesBefore);
   game.played.push({ nodeId: game.nodes.indexOf(child), at: now });
-  advanceSelfPlay(state, game, node, line.moves.length, outcome, now, child);
+  advanceSelfPlay(state, game, node, line.moves.length, outcome, now, child, continuations.length > 0);
   return san;
 }
 
@@ -358,6 +404,10 @@ export function resignSelfPlayGame(state, gameId, nodeId, now) {
   return finishWithoutMove(state, gameId, nodeId, now, "resign");
 }
 
+export function drawSelfPlayGame(state, gameId, nodeId, now) {
+  return finishWithoutMove(state, gameId, nodeId, now, "draw");
+}
+
 function finishWithoutMove(state, gameId, nodeId, now, endReason) {
   const game = state.games[gameId - 1];
   const node = game?.nodes[nodeId];
@@ -366,7 +416,7 @@ function finishWithoutMove(state, gameId, nodeId, now, endReason) {
   }
   const line = selfPlayLine(game, nodeId);
   const position = line.history.at(-1).position;
-  let winner = position.turn === "white" ? "black" : "white";
+  let winner = endReason === "draw" ? null : position.turn === "white" ? "black" : "white";
   if (endReason === "outoftime") {
     if (game.clock?.[position.turn] !== 0) throw new Error("Die Bedenkzeit ist noch nicht abgelaufen.");
     if (position.hasInsufficientMaterial(winner)) winner = null;
@@ -376,16 +426,20 @@ function finishWithoutMove(state, gameId, nodeId, now, endReason) {
   return true;
 }
 
-function advanceSelfPlay(state, game, node, depth, outcome, now, finalNode = node) {
+export function nextTaskSlot(progress, percent) {
+  const due = percent > 0 && progress + percent >= 100 - percent;
+  return { due, progress: progress + percent - (due ? 100 - percent : 0) };
+}
+
+function advanceSelfPlay(state, game, node, depth, outcome, now, finalNode = node, reviewed = false) {
   const gameId = game.id;
   state.reviewPending = false;
   if (outcome.ended) {
     game.finished = true;
     game.finishedAt = now;
     game.finalNode = game.nodes.indexOf(finalNode);
-    const completed = state.games.filter(item => item.finished).length;
-    state.reviewPending = completed % state.settings.reviewEvery === 0;
   }
+  state.reviewProgress = reviewBudget(state.reviewProgress ?? 0, state.settings.reviewPercent, reviewed);
   state.lastDepth = depth;
 
   state.step += 1;
@@ -395,15 +449,13 @@ function advanceSelfPlay(state, game, node, depth, outcome, now, finalNode = nod
   state.lastResult = outcome.ended ? { gameId, winner: outcome.winner ?? null, reason: outcome.endReason } : null;
   refillSelfPlay(state);
   state.active = chooseSelfPlayTurn(state, now);
-  const taskPercent = state.settings.taskPercent;
-  if (state.active && state.tasks.length && taskPercent > 0) {
-    state.taskScheduleProgress += taskPercent;
-  }
-  if (state.active && state.tasks.length && taskPercent > 0 && state.taskScheduleProgress >= 100 - taskPercent) {
+  if (state.active && state.tasks.length && state.settings.taskPercent) {
+    const slot = nextTaskSlot(state.taskScheduleProgress, state.settings.taskPercent);
+    state.taskScheduleProgress = slot.progress;
+    if (!slot.due) return;
     const index = state.nextTaskIndex % state.tasks.length;
     state.active = { taskId: state.tasks[index].id, startedAt: now };
     state.nextTaskIndex = (index + 1) % state.tasks.length;
-    state.taskScheduleProgress -= 100 - taskPercent;
   }
 }
 

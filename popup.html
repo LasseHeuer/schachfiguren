@@ -140,6 +140,7 @@
           <label class="range-setting" data-depends-on="userArrowMode=rightClickPreview"><span>Rundung der Zugknicke</span><output data-value-for="userArrowCornerRadiusPercent"></output><input type="range" min="0" max="100" step="1" data-setting="userArrowCornerRadiusPercent"></label>
           <label class="range-setting" data-depends-on="userArrowMode=rightClickPreview"><span title="Farbton und Helligkeit je Weg. 0 % behält die Figurenfarbe.">Wegeanalyse · Farbabweichung</span><output data-value-for="routeColorVariationPercent"></output><input type="range" min="0" max="100" step="1" data-setting="routeColorVariationPercent"></label>
           <label class="range-setting" data-depends-on="userArrowMode=rightClickPreview"><span>Größe der Zugnummern</span><output data-value-for="previewNumberSizePercent"></output><input type="range" min="60" max="150" step="5" data-setting="previewNumberSizePercent"></label>
+          <label class="range-setting" data-depends-on="userArrowMode=rightClickPreview"><span title="0 % lässt das Brett mittig. 100 % nutzt den ganzen Platz bis zum rechten Seitenabstand.">Zen · Brett nach rechts</span><output data-value-for="zenPreviewShiftPercent"></output><input type="range" min="0" max="100" step="1" data-setting="zenPreviewShiftPercent"></label>
           <label class="range-setting" data-depends-on="userArrowMode=rightClickPreview"><span>Breite der Snapshot-Bretter</span><output data-value-for="previewSnapshotWidthPx"></output><input type="range" min="64" max="192" step="8" data-setting="previewSnapshotWidthPx"></label>
           <label class="range-setting" data-depends-on="userArrowMode=rightClickPreview"><span>Snapshot-Zoom bei Hover</span><output data-value-for="previewSnapshotHoverScale"></output><input type="range" min="1" max="3" step="0.05" data-setting="previewSnapshotHoverScale"></label>
           <label class="switch-setting" data-depends-on="userArrowMode=rightClickPreview"><span>Zuglinien in der Vorschau<small>Die Zugnummern bleiben sichtbar.</small></span><input type="checkbox" data-setting="movePreviewLinesEnabled" role="switch"></label>
@@ -156,7 +157,15 @@
           <div class="range-grid single-range" data-depends-on="movePreviewTintBackground">
             <label class="color-row"><span>Hintergrundfarbe der Vorschau</span><input type="color" data-setting="movePreviewBackgroundColor"></label>
             <label class="range-setting"><span>Deckkraft im Hintergrund</span><output data-value-for="movePreviewBackgroundPercent"></output><input type="range" min="0" max="100" step="1" data-setting="movePreviewBackgroundPercent"></label>
+            <label class="range-setting"><span>Zen · Hintergrund ein- und ausblenden</span><output data-value-for="zenPreviewFadeMs"></output><input type="range" min="0" max="2000" step="10" data-setting="zenPreviewFadeMs"></label>
           </div>
+        </div>
+        <div class="bounce-curve-panel" data-depends-on="userArrowMode=rightClickPreview">
+          <div class="bounce-curve-heading"><span><strong>Zen · Brettbewegung</strong><small>Griffe ziehen oder mit Pfeiltasten bewegen. Minibrett zum Testen anklicken.</small></span><button type="button" data-bezier-reset>Standardkurve</button></div>
+          <div class="range-grid single-range">
+            <label class="range-setting"><span>Gleitdauer</span><output data-value-for="zenPreviewSlideMs"></output><input type="range" min="0" max="1000" step="10" data-setting="zenPreviewSlideMs"></label>
+          </div>
+          <div class="bezier-editor" data-bezier-editor="zenPreviewSlideCurve" data-bounded-progress data-slide-preview></div>
         </div>
       </section>
 

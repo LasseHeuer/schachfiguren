@@ -141,6 +141,7 @@
           <div class="control-grid compact-grid">
             <label class="field"><span>Wegeanalyse · Farbabweichung</span><input type="range" min="0" max="100" step="1" data-setting="routeColorVariationPercent"><output data-value-for="routeColorVariationPercent"></output></label>
             <label class="field"><span>Größe der Zugnummern</span><input type="range" min="60" max="150" step="5" data-setting="previewNumberSizePercent"><output data-value-for="previewNumberSizePercent"></output></label>
+            <label class="field"><span title="0 % lässt das Brett mittig. 100 % nutzt den ganzen Platz bis zum rechten Seitenabstand.">Zen · Brett nach rechts</span><input type="range" min="0" max="100" step="1" data-setting="zenPreviewShiftPercent"><output data-value-for="zenPreviewShiftPercent"></output></label>
             <label class="field"><span>Breite der Snapshot-Bretter</span><input type="range" min="64" max="192" step="8" data-setting="previewSnapshotWidthPx"><output data-value-for="previewSnapshotWidthPx"></output></label>
             <label class="field"><span>Snapshot-Zoom bei Hover</span><input type="range" min="1" max="3" step="0.05" data-setting="previewSnapshotHoverScale"><output data-value-for="previewSnapshotHoverScale"></output></label>
             <label class="field"><span>Snapshot-Tempo</span><input type="range" min="0.25" max="4" step="0.05" data-setting="previewSnapshotSpeed"><output data-value-for="previewSnapshotSpeed"></output></label>
@@ -148,8 +149,14 @@
             <label class="switch-field"><span><strong>Hintergrund der Vorschau färben</strong><small>Ausgeschaltet wird das Brett eingefärbt.</small></span><input type="checkbox" data-setting="movePreviewTintBackground" role="switch"></label>
             <label class="field"><span>Hintergrundfarbe der Vorschau</span><input type="color" data-setting="movePreviewBackgroundColor"></label>
             <label class="field"><span>Deckkraft im Hintergrund</span><input type="range" min="0" max="100" step="1" data-setting="movePreviewBackgroundPercent"><output data-value-for="movePreviewBackgroundPercent"></output></label>
+            <label class="field"><span>Zen · Hintergrund ein- und ausblenden</span><input type="range" min="0" max="2000" step="10" data-setting="zenPreviewFadeMs"><output data-value-for="zenPreviewFadeMs"></output></label>
             <label class="field"><span>Deckkraft auf dem Brett</span><input type="range" min="0" max="100" step="1" data-setting="movePreviewMixPercent"><output data-value-for="movePreviewMixPercent"></output></label>
             <label class="field"><span>Brettfarbe der Vorschau</span><input type="color" data-setting="movePreviewMixColor"></label>
+          </div>
+          <div class="bounce-curve-panel">
+            <div class="bounce-curve-heading"><span><strong>Zen · Brettbewegung</strong><small>Griffe ziehen oder mit Pfeiltasten bewegen. Minibrett zum Testen anklicken.</small></span><button type="button" data-bezier-reset>Standardkurve</button></div>
+            <label class="field"><span>Gleitdauer</span><input type="range" min="0" max="1000" step="10" data-setting="zenPreviewSlideMs"><output data-value-for="zenPreviewSlideMs"></output></label>
+            <div class="bezier-editor" data-bezier-editor="zenPreviewSlideCurve" data-bounded-progress data-slide-preview></div>
           </div>
         </section>
 

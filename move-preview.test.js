@@ -28,7 +28,7 @@ test("right-click move preview stays visual and restores the live board", {
   <script id="page-init-data" type="application/json">{"cfg":{"data":{"game":{"fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","variant":{"key":"standard"}}}}}</script>
   <script>window.chrome = { runtime: { getURL: path => location.origin + "/" + path } };</script>
   <script src="/colors.js"></script><script src="/settings.js"></script>
-  <script src="/ui-icons.js"></script><script src="/board-overlay.js"></script><script src="/move-preview-board.js"></script><script src="/capture-animation.js"></script><script src="/move-preview-motion.js"></script><script src="/move-preview.js"></script>
+  <script src="/ui-icons.js"></script><script src="/board-overlay.js"></script><script src="/move-preview-board.js"></script><script src="/capture-animation.js"></script><script src="/move-preview-motion.js"></script><script src="/snapshot-shortcut.js"></script><script src="/move-preview.js"></script>
   <script src="/highlight-line-preview.js"></script><script src="/threat-coding.js"></script><script src="/king-movement-fields.js"></script>
   <script src="/selected-piece-wedge.js"></script><script src="/last-move-line.js"></script>
   </head><body data-board><div class="main-board analyse__board"><div class="is2d"><div class="cg-wrap orientation-white">
@@ -100,11 +100,33 @@ test("right-click move preview stays visual and restores the live board", {
     .replace('  <script src="/highlight-line-preview.js"></script><script src="/threat-coding.js"></script><script src="/king-movement-fields.js"></script>\n  <script src="/selected-piece-wedge.js"></script><script src="/last-move-line.js"></script>', "")
     .replace("    LichessThreatCoding.update(previewSettings);\n    LichessKingMovementFields.update(previewSettings);\n    LichessSelectedPieceWedge.update(previewSettings);\n    LichessLastMoveLine.update(previewSettings);\n", "");
 
+  const zenHtml = html.replace('main-board analyse__board', 'main-board puzzle__board')
+    .replace('<body data-board>', '<body data-board><main class="puzzle">')
+    .replace('</body>', `
+      <div class="material material-top" style="width:28px;height:20px">+1</div>
+      <div class="puzzle__feedback play"><div class="view_solution">
+        <button class="button button-empty">Hint</button><button class="button button-empty">Solution</button>
+      </div></div></main>
+      <style>html, body { width:100%; height:100%; background:#262421; color:#eee }</style>
+      <script>
+        sessionStorage.removeItem("lfs-preview-lock");
+        chrome.runtime.onMessage = { addListener() {} };
+        window.storageListeners = [];
+        chrome.storage = { local: { get(keys, cb) {
+          if (Array.isArray(keys)) setTimeout(() => cb({ ...previewSettings, autoZenOnSessionStart:true,
+            boardFlipEnabled:false, movePreviewTintBackground:true, movePreviewBackgroundPercent:30,
+            moveAnimationDuration:300, moveAnimationTimeDistance:true,
+            moveAnimationDistanceFactor:.1, moveAnimationCurve:[.2,0,.6,-90] }), 0);
+        }, set() {} }, onChanged: { addListener(fn) { storageListeners.push(fn); } } };
+      </script>
+      <script src="/move-animation.js"></script><script src="/puzzle-scheduler.js"></script>
+      <script src="/puzzle-playlist.js"></script><script src="/content.js"></script></body>`);
+
   const server = createServer((request, response) => {
     const path = new URL(request.url, "http://localhost").pathname;
-    if (path === "/" || path === "/observer") {
+    if (path === "/" || path === "/observer" || path === "/zen") {
       response.setHeader("Content-Type", "text/html; charset=utf-8");
-      response.end(path === "/observer" ? observerHtml : html);
+      response.end(path === "/zen" ? zenHtml : path === "/observer" ? observerHtml : html);
       return;
     }
     const file = path.slice(1);
@@ -122,7 +144,7 @@ test("right-click move preview stays visual and restores the live board", {
       response.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M 10 10 L 90 90"/></svg>');
       return;
     }
-    if (["board-flip.mjs", "extension.css", "colors.js", "settings.js", "ui-icons.js", "board-overlay.js", "move-preview-board.js", "capture-animation.js", "move-preview-motion.js", "move-preview.js", "highlight-line-preview.js", "threat-coding.js", "king-movement-fields.js", "selected-piece-wedge.js", "last-move-line.js"].includes(file)) {
+    if (["board-flip.mjs", "extension.css", "colors.js", "settings.js", "ui-icons.js", "board-overlay.js", "move-preview-board.js", "capture-animation.js", "move-preview-motion.js", "snapshot-shortcut.js", "move-preview.js", "move-animation.js", "content.js", "puzzle-playlist.js", "puzzle-scheduler.js", "highlight-line-preview.js", "threat-coding.js", "king-movement-fields.js", "selected-piece-wedge.js", "last-move-line.js"].includes(file)) {
       response.setHeader("Content-Type", file.endsWith(".css") ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8");
       response.end(readFileSync(join(root, file)));
       return;
@@ -189,6 +211,10 @@ test("right-click move preview stays visual and restores the live board", {
       return result.result.value;
     };
     const settle = () => evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+    const tapControl = () => evaluate(`(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Control", code: "ControlLeft", ctrlKey: true }));
+      return document.dispatchEvent(new KeyboardEvent("keyup", { key: "Control", code: "ControlLeft", cancelable: true }));
+    })()`);
     const loadSlot = id => evaluate("document.querySelector('#lfs-preview-snapshots " + (id === "s" ? "[data-base]" : '[data-slot="' + id + '"]') + "').click()");
     const waitForSnapshot = async () => {
       await evaluate(`new Promise((resolve, reject) => {
@@ -497,7 +523,7 @@ test("right-click move preview stays visual and restores the live board", {
       }
     });
 
-    await t.test("S saves per game and node, AltGr reopens without a prompt and game end clears every node", async () => {
+    await t.test("Control saves per game and node, AltGr reopens without a prompt and game end clears every node", async () => {
       const viewport = width => send("Emulation.setDeviceMetricsOverride", { width, height: 512, deviceScaleFactor: 1, mobile: false });
       const key = name => evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', {
         key: '${name}', bubbles: true, cancelable: true
@@ -535,10 +561,10 @@ test("right-click move preview stays visual and restores the live board", {
         await drag("e2", "e4");
         for (const digit of "0123456789") assert.equal(await key(digit), true);
         assert.equal((await status())[2], 0);
-        assert.equal(await key("s"), false);
+        assert.equal(await tapControl(), false);
         const e4 = (await status())[4];
         await drag("e7", "e5");
-        await key("s");
+        await tapControl();
         const e5 = (await status())[4];
         await click(760, 470);
         assert.equal((await status())[2], 2);
@@ -555,11 +581,11 @@ test("right-click move preview stays visual and restores the live board", {
         await local(1, 4);
         assert.equal((await status())[2], 0);
         await drag("d2", "d4");
-        await key("s");
+        await tapControl();
         await local(2, 0);
         assert.equal((await status())[2], 0);
         await drag("g1", "f3");
-        await key("s");
+        await tapControl();
         await local(1, 0);
         assert.equal((await status())[2], 2);
         await local(1, 4);
@@ -582,7 +608,7 @@ test("right-click move preview stays visual and restores the live board", {
       }
     });
 
-    await t.test("snapshot tiles and S recall independent branches, including from the preview base", async () => {
+    await t.test("snapshot tiles and Control recall independent branches, including from the preview base", async () => {
       const viewport = width => send("Emulation.setDeviceMetricsOverride", { width, height: 512, deviceScaleFactor: 1, mobile: false });
       const key = (key, options = {}) => evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", {
         key: ${JSON.stringify(key)}, bubbles: true, cancelable: true, ...${JSON.stringify(options)}
@@ -623,9 +649,10 @@ test("right-click move preview stays visual and restores the live board", {
             buttons.every(b => getComputedStyle(b).outlineStyle === "none" && getComputedStyle(b).borderWidth === "0px")];
         })()`), [2, 0, true, 28, 28, 32, true]);
         assert.equal(await key("1", { repeat: true }), true);
-        assert.equal(await key("s", { repeat: true }), false);
+        assert.equal(await key("s"), true);
+        assert.equal(await key("Control", { repeat: true }), true);
         assert.equal(await key("1", { ctrlKey: true }), true);
-        assert.equal(await key("s", { isComposing: true }), true);
+        assert.equal(await key("Control", { isComposing: true }), true);
         assert.equal(await key("ArrowUp", { shiftKey: true }), true);
         assert.equal(await position(), e4);
         for (const arrow of ["ArrowDown", "ArrowUp"]) {
@@ -642,7 +669,7 @@ test("right-click move preview stays visual and restores the live board", {
           return allowed;
         })()`), true);
         assert.deepEqual(await occupied(), []);
-        assert.equal(await key("s"), false);
+        assert.equal(await tapControl(), false);
         await drag("e7", "e5");
         const e5 = await position();
         await click("+");
@@ -666,11 +693,11 @@ test("right-click move preview stays visual and restores the live board", {
         assert.match(await position(), /8\/PPPPPPPP\/RNBQKBNR w$/);
         await hover("board");
         assert.equal(await position(), c5, "leaving Basis restores the working variation");
-        await key("s");
+        await tapControl();
         await click();
         assert.match(await position(), /8\/PPPPPPPP\/RNBQKBNR w$/);
         assert.equal(await evaluate(`document.querySelector('${panel} .lfs-snapshot-add').disabled`), true);
-        await key("s");
+        await tapControl();
         assert.deepEqual(await occupied(), ["1", "2", "3"]);
         await drag("d2", "d4");
         await hover("2");
@@ -691,11 +718,11 @@ test("right-click move preview stays visual and restores the live board", {
         assert.equal(await evaluate("!!board.querySelector('piece[data-key=e2]')"), true);
         await key("Escape");
         assert.equal(await evaluate(`!!document.querySelector('${panel}')`), false);
-        assert.equal(await key("s"), true);
+        assert.equal(await tapControl(), true);
         await evaluate("LichessMovePreview.endGame()");
         await drag("d2", "d4");
         assert.deepEqual(await occupied(), []);
-        await key("s");
+        await tapControl();
         await click("+");
         assert.deepEqual(await occupied(), ["1", "2"]);
         await evaluate(`for (let i = 0; i < 8; i++) document.querySelector('${panel} .lfs-snapshot-add').click()`);
@@ -747,14 +774,14 @@ test("right-click move preview stays visual and restores the live board", {
       await evaluate("document.documentElement.style.width = document.body.style.width = '900px'");
       try {
         await drag("e2", "e4");
-        await key("s");
+        await tapControl();
         await loadSlot("s");
         await drag("d2", "d4");
         const d4 = await position();
-        await key("s");
+        await tapControl();
         await loadSlot("1");
         await drag("e7", "e5");
-        await key("s");
+        await tapControl();
         await loadSlot("1");
         await drag("c7", "c5");
         const c5 = await position();
@@ -776,7 +803,7 @@ test("right-click move preview stays visual and restores the live board", {
       }
     });
 
-    await t.test("S saves the visible reply and its turn while a clicked piece previews a legal target", async () => {
+    await t.test("Control saves the visible reply and its turn while a clicked piece previews a legal target", async () => {
       const key = name => evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "${name}" }))`);
       const position = () => evaluate("document.querySelector('#lfs-move-preview').dataset.position");
       const viewport = width => send("Emulation.setDeviceMetricsOverride", { width, height: 512, deviceScaleFactor: 1, mobile: false });
@@ -790,11 +817,11 @@ test("right-click move preview stays visual and restores the live board", {
       await evaluate("document.documentElement.style.width = document.body.style.width = '900px'");
       try {
         await drag("e2", "e4");
-        await key("s");
+        await tapControl();
         await preview(288, 96, 288, 224); // e7-e5
         const e5 = await position();
         assert.match(e5, /4p3\/4P3\/8\/PPPP1PPP\/RNBQKBNR w$/);
-        await key("s");
+        await tapControl();
         assert.deepEqual(await evaluate(`(() => {
           const tile = document.querySelector('#lfs-preview-snapshots [data-slot="2"]');
           return [tile.dataset.parent, tile.style.getPropertyValue("--lfs-snapshot-turn"),
@@ -817,7 +844,7 @@ test("right-click move preview stays visual and restores the live board", {
         await preview(416, 480, 352, 352); // g1-f3
         const nf3 = await position();
         assert.match(nf3, /5N2\/PPPP1PPP\/RNBQKB1R b$/);
-        await key("s");
+        await tapControl();
         await loadSlot("2");
         await evaluate("board.closest('.cg-wrap').classList.replace('orientation-white', 'orientation-black')");
         await settle();
@@ -881,7 +908,7 @@ test("right-click move preview stays visual and restores the live board", {
         await settle();
         assert.deepEqual(await evaluate(`[...document.querySelectorAll('#lfs-preview-snapshots button')].map(button =>
           [button.textContent, button.offsetHeight, button.getAttribute("aria-keyshortcuts")])`),
-          [["", 28, null], ["", 96, null], ["", 96, "S"]]);
+          [["", 28, null], ["", 96, null], ["", 96, "Control"]]);
         assert.equal(await evaluate("document.querySelector('#lfs-preview-snapshots :is([data-base], [data-slot])[title]')"), null);
         const resting = await appearance("[data-slot]");
         assert.deepEqual(resting.slice(0, 2), ["1px", "rgba(255, 255, 255, 0.65)"]);
@@ -960,20 +987,20 @@ test("right-click move preview stays visual and restores the live board", {
       try {
         assert.equal(await key("ArrowLeft"), true);
         await drag("e2", "e4");
-        await key("s");
+        await tapControl();
         await drag("e7", "e5");
         assert.equal(await origin(), "1");
-        await key("s");
+        await tapControl();
         const e5 = await position();
         await drag("g1", "f3");
-        await key("s");
+        await tapControl();
         await loadSlot("1");
         await drag("c7", "c5");
-        await key("s");
+        await tapControl();
         await loadSlot("s");
         await drag("d2", "d4");
         assert.equal(await origin(), "s");
-        await key("s");
+        await tapControl();
         await loadSlot("2");
         await drag("f1", "c4");
         await evaluate("document.querySelector('.lfs-snapshot-add').click()");
@@ -1006,7 +1033,7 @@ test("right-click move preview stays visual and restores the live board", {
         const between = await position();
         await drag("b8", "c6");
         const branchEnd = await position();
-        await key("s");
+        await tapControl();
         assert.equal(await evaluate("document.querySelector('[data-slot=\"6\"]').dataset.parent"), "2");
         await key("ArrowLeft");
         assert.equal(await position(), between);
@@ -1045,6 +1072,34 @@ test("right-click move preview stays visual and restores the live board", {
       }
     });
 
+    await t.test("saving while stepping back inserts intermediate snapshots above every shared continuation", async () => {
+      const key = name => evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'${name}'}))`);
+      const parents = () => evaluate(`[1,2,3,4,5].map(n => document.querySelector('[data-slot="'+n+'"]')?.dataset.parent ?? null)`);
+      try {
+        await drag("e2", "e4"); await drag("e7", "e5"); await drag("g1", "f3"); await drag("b8", "c6");
+        await tapControl(); // 1
+        await key("ArrowLeft"); await key("ArrowLeft"); await key("ArrowLeft");
+        await drag("c7", "c5"); await tapControl(); // 2, shares e4
+        await loadSlot("s");
+        await drag("d2", "d4"); await tapControl(); // 3, independent
+        await loadSlot("2"); await key("ArrowLeft"); await tapControl(); // 4, e4
+        assert.deepEqual(await parents(), ["4","4",null,null,null]);
+        await loadSlot("1"); await key("ArrowLeft"); await key("ArrowLeft");
+        await evaluate("document.querySelector('.lfs-snapshot-add').click()"); // 5, e5
+        assert.deepEqual(await parents(), ["5","4",null,null,"4"]);
+        await key("ArrowDown");
+        assert.equal(await evaluate("document.querySelector('[data-slot][aria-current=true]').dataset.slot"), "1");
+        await key("Escape");
+        await evaluate("document.getElementById('lfs-preview-lock').click()");
+        assert.deepEqual(await parents(), ["5","4",null,null,"4"]);
+        await evaluate(`document.querySelector('[data-slot="5"]').dispatchEvent(new MouseEvent('contextmenu'))`);
+        assert.deepEqual(await parents(), ["4","4",null,null,null]);
+      } finally {
+        await evaluate("LichessMovePreview.endGame(); document.querySelector('#lfs-preview-lock[aria-pressed=true]')?.click()");
+        await settle();
+      }
+    });
+
     await t.test("snapshot hover survives gaps between tiles, branches and the base", async () => {
       const viewport = width => send("Emulation.setDeviceMetricsOverride", { width, height: 512, deviceScaleFactor: 1, mobile: false });
       const key = name => evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "${name}" }))`);
@@ -1054,14 +1109,14 @@ test("right-click move preview stays visual and restores the live board", {
       try {
         await drag("e2", "e4");
         const e4 = await position();
-        await key("s");
+        await tapControl();
         await drag("e7", "e5");
         const e5 = await position();
-        await key("s");
+        await tapControl();
         await loadSlot("1");
         await drag("c7", "c5");
         const c5 = await position();
-        await key("s");
+        await tapControl();
         await drag("g1", "f3");
         const current = await position();
         const [x, y] = await evaluate(`(() => {
@@ -1097,7 +1152,7 @@ test("right-click move preview stays visual and restores the live board", {
         await waitForSnapshot();
         assert.equal(await position(), current, "pausing in an empty branch cell replays the working line");
         assert.equal(await move(160, 48), e5);
-        await key("s");
+        await tapControl();
         assert.equal(await move(-16, -3), current, "saving a hovered snapshot leaves the working variation intact");
         await loadSlot("4");
         assert.equal(await position(), e5);
@@ -1127,17 +1182,17 @@ test("right-click move preview stays visual and restores the live board", {
         };`);
       try {
         await drag("e2", "e4");
-        await key("s");
+        await tapControl();
         await drag("e7", "e5");
-        await key("s");
+        await tapControl();
         await drag("g1", "f3");
-        await key("s");
+        await tapControl();
         const tip = await position();
         await loadSlot("1");
         await drag("c7", "c5");
-        await key("s");
+        await tapControl();
         await drag("d2", "d4");
-        await key("s");
+        await tapControl();
         const working = await position();
         const [x, y] = await evaluate(`(() => {
           const preview = document.querySelector('#lfs-move-preview');
@@ -1182,7 +1237,7 @@ test("right-click move preview stays visual and restores the live board", {
         assert.equal(await position(), tip);
         await key("ArrowLeft");
         assert.equal(await evaluate("tile(1).ariaCurrent"), "true");
-        await key("s");
+        await tapControl();
         assert.equal(await evaluate("tile(2).dataset.parent"), "1");
         await loadSlot("5");
         assert.equal(await position(), working);
@@ -1223,10 +1278,10 @@ test("right-click move preview stays visual and restores the live board", {
           });`);
         await drag("e2", "e4");
         await drag("d7", "d5");
-        await key("s");
+        await tapControl();
         await drag("e4", "d5");
         await drag("d8", "d5");
-        await key("s");
+        await tapControl();
         await key("ArrowLeft");
         assert.deepEqual(await evaluate("waitCapture()"), [1, 1]);
         await key("ArrowRight");
@@ -1259,14 +1314,13 @@ test("right-click move preview stays visual and restores the live board", {
           LichessMovePreview.update({ ...previewSettings, boardFlipReplayPlyMs:155, boardFlipRewindPlyMs:155,
             previewSnapshotSpeed:1, boardFlipReplaySlowdownPercent:0, previewRewindOverlapPercent:55 });
           window.fastSlot = n => document.querySelector('#lfs-preview-snapshots [data-slot="'+n+'"]')
-            .dispatchEvent(new PointerEvent("pointermove",{pointerType:"mouse"}));
-          window.slotKey = n => document.dispatchEvent(new KeyboardEvent("keydown",{key:n}));`);
+            .dispatchEvent(new PointerEvent("pointermove",{pointerType:"mouse"}));`);
         await drag("e2", "e4");
         await drag("d7", "d5");
-        await evaluate("slotKey('s')");
+        await tapControl();
         await drag("e4", "d5");
         await drag("d8", "d5");
-        await evaluate("slotKey('s')");
+        await tapControl();
         const check = () => evaluate(`(() => {
           const b = document.querySelector('#lfs-move-preview');
           return [b.querySelectorAll('piece').length,b.querySelectorAll('[data-move-step]').length,
@@ -1299,7 +1353,7 @@ test("right-click move preview stays visual and restores the live board", {
         assert.deepEqual(await check(), [30,4,false,false]);
       } finally {
         await evaluate(`LichessMovePreview.endGame(); LichessMovePreview.restore(); LichessMovePreview.update(previewSettings);
-          delete window.fastSlot; delete window.slotKey;
+          delete window.fastSlot;
           document.documentElement.style.width = document.body.style.width = ''`);
         await viewport(512);
         await settle();
@@ -1392,7 +1446,7 @@ test("right-click move preview stays visual and restores the live board", {
       await key("p");
       try {
         await drag("b8", "d4");
-        await key("s");
+        await tapControl();
         await loadSlot("s");
         await drag("a1", "a4");
         await loadSlot("1");
@@ -2564,6 +2618,352 @@ test("right-click move preview stays visual and restores the live board", {
       await drag("e2", "e4", true);
       assert.equal(await evaluate("document.getElementById('lfs-move-preview')"), null);
       assert.equal(await evaluate("window.bubbledRightPresses > 0"), true);
+    });
+
+    await t.test("locked Zen preview slides as a unit, packs branches and mirrors puzzle controls", async () => {
+      const viewport = width => send("Emulation.setDeviceMetricsOverride", { width, height: 720, deviceScaleFactor: 1, mobile: false });
+      await viewport(1280);
+      await evaluate("sessionStorage.removeItem('lfs-preview-lock')");
+      await send("Page.navigate", { url: `http://127.0.0.1:${server.address().port}/zen` });
+      for (let i = 0; i < 80; i++) {
+        if (await evaluate("!!document.querySelector('html[data-lfs-zen-mode]:not([data-lfs-board-layout-pending]) #lfs-zen-hint')")) break;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      assert.deepEqual(runtimeErrors, []);
+      assert.equal(await evaluate("document.querySelector('cg-board').getBoundingClientRect().left"), 384);
+      const home = () => evaluate(`(() => {
+        const link = document.getElementById("lfs-zen-home");
+        const rect = link.getBoundingClientRect();
+        return [link.getAttribute("href"), link.getAttribute("aria-label"), !!link.querySelector("svg.lfs-icon path"),
+          getComputedStyle(link).position, rect.left, rect.top, document.elementFromPoint(28,28) === link];
+      })()`);
+      assert.deepEqual(await home(), ["/", "Zur Lichess-Startseite", true, "fixed", 6, 6, true]);
+      const motion = await evaluate(`(async () => {
+        window.el = selector => document.querySelector(selector);
+        window.box = selector => el(selector).getBoundingClientRect();
+        window.lock = () => el('#lfs-preview-lock').click();
+        const frame = () => new Promise(requestAnimationFrame);
+        const sample = () => {
+          const rect = box("cg-board");
+          return [rect.left, box("piece[data-key=e2]").left - rect.left,
+            box(".lfs-zen-puzzle-outline").left - rect.left, box(".material").left - rect.right,
+            box("#lfs-move-preview-mix").left - rect.left, rect.top];
+        };
+        lock();
+        const host = el('[data-lfs-zen-board]');
+        const timing = host.getAnimations()[0].effect.getTiming();
+        const tint = el('.lfs-preview-tint');
+        const fade = tint.getAnimations().find(a => a.transitionProperty === "opacity");
+        const samples = [sample()];
+        while (host.getAnimations().length && samples.length < 120) {
+          await frame();
+          document.dispatchEvent(new Event('lfs-game-clock-change'));
+          samples.push(sample());
+        }
+        await fade.finished;
+        return { samples, duration: timing.duration, easing: timing.easing,
+          fadeMs:fade.effect.getTiming().duration, opacity:getComputedStyle(tint).opacity };
+      })()`);
+      const { samples } = motion;
+      assert.equal(motion.easing, "cubic-bezier(0.36, 0, 0.64, 1)");
+      assert.equal(motion.duration, 360);
+      assert.equal(motion.fadeMs, 500);
+      assert.equal(motion.opacity, "0.3");
+      assert.ok(samples.some(([x]) => x > 384 && x < 469));
+      assert.equal(samples.at(-1)[0], 469);
+      for (const [i, frame] of samples.entries()) {
+        if (i) assert.ok(frame[0] >= samples[i - 1][0] - .01, JSON.stringify(frame));
+        assert.ok(frame.slice(1).every((value, j) => Math.abs(value - samples[0][j + 1]) < .1), JSON.stringify([frame, samples[0]]));
+      }
+      const origin = () => evaluate(`(() => {
+        const root = box('[data-base]'), board = box('cg-board');
+        return [root.left + root.width / 2 - board.left / 2, root.top - board.top, root.width, root.height,
+          getComputedStyle(el('[data-base]')).borderRadius, el('#lfs-preview-snapshots').dataset.side];
+      })()`);
+      const treeOrigin = [0, 0, 36, 36, "50%", "tree"];
+      assert.deepEqual(await origin(), treeOrigin);
+      const slideDone = () => evaluate("Promise.all(el('[data-lfs-zen-board]').getAnimations().map(a=>a.finished.catch(()=>{}))).then(()=>box('cg-board').left)");
+      const changeShift = async value => {
+        await evaluate(`storageListeners.forEach(fn => fn({zenPreviewShiftPercent:{newValue:${value}}}, 'local'))`);
+        await settle();
+        return slideDone();
+      };
+      assert.equal(await changeShift(100), 666);
+      assert.deepEqual(await origin(), treeOrigin);
+      assert.equal(await changeShift(30), 469);
+      assert.deepEqual(await evaluate(`(async () => {
+        window.configureSlide = (duration, curve, fade) => storageListeners.forEach(fn => fn({
+          zenPreviewSlideMs:{newValue:duration}, zenPreviewSlideCurve:{newValue:curve}, zenPreviewFadeMs:{newValue:fade}
+        }, 'local'));
+        configureSlide(270,[.21,-9,.82,-81],640);
+        lock();
+        const timing = el('[data-lfs-zen-board]').getAnimations()[0].effect.getTiming();
+        const tint = el('.lfs-preview-tint');
+        const fade = tint.getAnimations().find(a => a.transitionProperty === "opacity");
+        fade.pause();
+        fade.currentTime = 320;
+        const middle = getComputedStyle(tint);
+        const result = [timing.duration, timing.easing, fade.effect.getTiming().duration,
+          Number(middle.opacity).toFixed(2), middle.boxShadow !== "none"];
+        fade.play();
+        await fade.finished;
+        return [...result,getComputedStyle(tint).opacity];
+      })()`), [270,"cubic-bezier(0.21, 0.1, 0.82, 0.9)",640,"0.15",true,"0"]);
+      assert.equal(await slideDone(), 384);
+      assert.deepEqual(await evaluate(`(() => {
+        configureSlide(0,[0,0,1,-90],0);
+        lock();
+        const tint = el('.lfs-preview-tint');
+        const result = [box('cg-board').left,el('[data-lfs-zen-board]').getAnimations().length,
+          getComputedStyle(tint).opacity, tint.getAnimations().length];
+        lock();
+        return [...result,box('cg-board').left,getComputedStyle(tint).opacity];
+      })()`), [469,0,"0.3",0,384,"0"]);
+      await evaluate("configureSlide(360,[.36,0,.64,-90],500)");
+      for (const [button, modifiers] of [["left", 1], ["right", 0]]) {
+        const top = await evaluate("box('cg-board').top");
+        const buttons = button === "right" ? 2 : 1;
+        const move = (type, rank) => mouse(type, 384 + 4.5 * 64, top + (8.5 - rank) * 64,
+          button, type === "mouseReleased" ? 0 : buttons, modifiers, false);
+        await move("mousePressed", 2);
+        await move("mouseReleased", 5);
+        assert.deepEqual(await evaluate("[LichessMovePreview.isActive(),box('cg-board').left,!!el('[data-base]')]"), [false,384,false]);
+        await move("mousePressed", 2);
+        await move("mouseMoved", 4);
+        await settle();
+        assert.deepEqual(await evaluate("[box('cg-board').left,!!el('[data-base]')]"), [384,false]);
+        await move("mouseReleased", 4);
+        assert.equal(await evaluate("el('[data-lfs-zen-board]').getAnimations().length"), 1);
+        assert.equal(await slideDone(), 469);
+        assert.deepEqual(await origin(), treeOrigin);
+        assert.deepEqual(await evaluate(`[el('#lfs-preview-lock').ariaPressed,box('.lfs-snapshot-add').width,
+          box('#lfs-move-preview').left,box('#lfs-move-preview-mix').left]`), ["false",32,469,469]);
+        if (button === "left") {
+          await tapControl();
+          await loadSlot("s");
+          assert.deepEqual(await origin(), treeOrigin);
+          assert.equal(await evaluate("box('cg-board').left"), 469);
+          await evaluate("el('[data-slot]').dispatchEvent(new MouseEvent('contextmenu', {bubbles:true}))");
+          await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key:'Escape' }))");
+        } else {
+          await mouse("mousePressed", 500, top + 32, "left", 1);
+          await mouse("mouseReleased", 500, top + 32, "left", 0);
+        }
+        assert.equal(await slideDone(), 384);
+        assert.equal(await evaluate("!!el('[data-base]')"), false);
+      }
+      await evaluate("lock()");
+      assert.equal(await slideDone(), 469);
+      const play = async (from, to) => {
+        const { left, top } = await evaluate("box('cg-board').toJSON()");
+        for (const [type, key] of [["mousePressed", from], ["mouseMoved", to], ["mouseReleased", to]]) {
+          await mouse(type, left + (key.charCodeAt(0) - 96.5) * 64, top + (8.5 - Number(key[1])) * 64,
+            "left", type === "mouseReleased" ? 0 : 1, 0, false);
+        }
+        await settle();
+      };
+      const settledTree = () => evaluate("Promise.all(el('#lfs-preview-snapshots').getAnimations({subtree:true}).map(a=>a.finished.catch(()=>{}))).then(()=>true)");
+      const step = async key => {
+        await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'${key}'}))`);
+        await settledTree();
+        return evaluate(`el('.lfs-tree-progress') ? -parseFloat(getComputedStyle(el('.lfs-tree-progress')).strokeDashoffset) : null`);
+      };
+      await play("e2", "e4"); await tapControl();
+      await play("e7", "e5"); await play("g1", "f3"); await play("b8", "c6"); await play("f1", "c4");
+      await tapControl();
+      for (const distance of [75,50,25,null]) assert.equal(await step("ArrowLeft"), distance);
+      for (const distance of [25,50,75,null]) assert.equal(await step("ArrowRight"), distance);
+      await loadSlot("1");
+      await play("c7", "c5");
+      assert.equal(await evaluate("!!el('.lfs-tree-progress')"), false);
+      await evaluate("LichessMovePreview.endGame()");
+      await settle();
+
+      const dragGrip = async vertical => {
+        const axis = vertical ? "vertical" : "horizontal";
+        const pos = () => evaluate("el('.lfs-snapshot-list')." + (vertical ? "scrollTop" : "scrollLeft"));
+        const data = await evaluate(`(() => {
+          window.grip = el('.lfs-tree-grip[aria-orientation=${axis}]');
+          const r = grip.getBoundingClientRect();
+          const style = getComputedStyle(grip,'::before');
+          return [r.left+r.width/2, r.top+r.height/2,style.${vertical ? "width" : "height"},style.borderWidth,style.borderRadius];
+        })()`);
+        const [x,y,...rest] = data;
+        assert.deepEqual(rest, ["4px","0px","999px"]);
+        const before = await pos();
+        await mouse("mouseMoved", x, y, "none", 0);
+        await settledTree();
+        assert.equal(await evaluate(`getComputedStyle(grip,'::before').${vertical ? "width" : "height"}`), "8px");
+        await mouse("mousePressed", x, y, "left", 1);
+        await mouse("mouseMoved", x - (vertical ? 0 : 20), y - (vertical ? 20 : 0), "left", 1);
+        assert.equal(await evaluate("grip.hasAttribute('data-dragging')"), true);
+        await mouse("mouseReleased", x, y, "left", 0, 0, false);
+        await settle();
+        assert.ok(await pos() < before, axis + " grip moves the tree");
+        assert.equal(await evaluate("grip.hasAttribute('data-dragging')"), false);
+        await mouse("mouseMoved", 10, 10, "none", 0);
+      };
+      for (const move of ["e2e4","e7e5","g1f3","b8c6","f1c4","g8f6","d2d3","f8c5","c2c3","d7d6"]) {
+        await play(move.slice(0,2),move.slice(2)); await tapControl();
+      }
+      await settledTree();
+      await dragGrip(true);
+      await evaluate("LichessMovePreview.endGame()");
+      await settle();
+      await play("e2", "e4");
+      assert.equal(await evaluate(`(() => {
+        const key = (type, key, ctrlKey = true) => document.dispatchEvent(new KeyboardEvent(type, {key, ctrlKey}));
+        key('keydown','s',false);
+        key('keydown','Control'); key('keydown','c'); key('keyup','c'); key('keyup','Control',false);
+        key('keydown','Control'); window.dispatchEvent(new Event('blur')); key('keyup','Control',false);
+        key('keydown','Control'); window.dispatchEvent(new WheelEvent('wheel')); key('keyup','Control',false);
+        const input = document.createElement('textarea');
+        document.body.append(input);
+        for (const type of ['keydown','keyup']) input.dispatchEvent(new KeyboardEvent(type, { key:'Control', bubbles:true }));
+        input.remove();
+        return document.querySelectorAll('[data-slot]').length;
+      })()`), 0);
+      // A held right Control saves once, on release.
+      assert.equal(await evaluate(`(() => {
+        for (const repeat of [false,true]) document.dispatchEvent(new KeyboardEvent('keydown', {
+          key:'Control', code:'ControlRight', ctrlKey:true, repeat
+        }));
+        const count = document.querySelectorAll('[data-slot]').length;
+        document.dispatchEvent(new KeyboardEvent('keyup', {key:'Control', code:'ControlRight'}));
+        return count;
+      })()`), 0);
+      await play("e7", "e5"); await tapControl();
+      await play("g1", "f3"); await tapControl();
+      await loadSlot("1");
+      await play("c7", "c5"); await tapControl();
+      await loadSlot("s");
+      await play("d2", "d4"); await tapControl();
+      await settledTree();
+      assert.deepEqual(await origin(), treeOrigin);
+      const tree = await evaluate(`(() => {
+        window.slot = n => el('[data-slot="'+n+'"]');
+        const rects = [1,2,3,4,5].map(n => slot(n).getBoundingClientRect());
+        const [one,two,three,four,five] = rects;
+        const cx = r => r.left + r.width / 2;
+        return [document.querySelectorAll('.lfs-snapshot-lines path').length,
+          Math.abs(cx(one) - (cx(two)+cx(four))/2) < .1, cx(two) === cx(three), two.right < four.left,
+          one.top === five.top, one.bottom < two.top, two.bottom < three.top, one.right < five.left,
+          rects.every(r => r.left > 0 && r.right < box('.lfs-snapshot-add').left && r.bottom < box('cg-board').bottom),
+          document.elementFromPoint(cx(two),two.top+10)?.dataset.slot];
+      })()`);
+      assert.deepEqual(tree, [5,true,true,true,true,true,true,true,true,"2"]);
+      const saveButton = () => evaluate(`(() => {
+        const board = box('cg-board'), add = box('.lfs-snapshot-add');
+        const x = add.left + add.width/2, y = add.top + add.height/2;
+        return [board.left - add.right, Math.abs(y - board.top - board.height/2) < .01,
+          document.elementFromPoint(x,y) === el('.lfs-snapshot-add')];
+      })()`);
+      assert.deepEqual(await saveButton(), [8,true,true]);
+      const aligned = (...ids) => evaluate(`${JSON.stringify(ids)}.every(id => {
+        const rect = slot(id).getBoundingClientRect();
+        return Math.abs(rect.left + rect.width/2 - box('cg-board').left/2) < 1;
+      })`);
+      assert.ok(await aligned(5));
+      await loadSlot("3");
+      await settledTree();
+      assert.ok(await aligned(1,2,3));
+      for (const [value, expected] of [[0,384], [50,525], [30,469]]) {
+        assert.equal(await changeShift(value), expected);
+        await settledTree();
+        assert.deepEqual(await origin(), treeOrigin);
+        assert.ok(await aligned(1,2,3));
+      }
+      await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown'}))");
+      await settledTree();
+      assert.ok(await aligned(1,4));
+      await loadSlot("5");
+      await settledTree();
+      await evaluate("slot(2).dispatchEvent(new MouseEvent('contextmenu', {bubbles:true}))");
+      await settledTree();
+      assert.equal(await evaluate("slot(3).dataset.parent"), "1");
+      await viewport(960);
+      await settle(); await settle();
+      assert.deepEqual(await origin(), treeOrigin);
+      assert.deepEqual(await saveButton(), [8,true,true]);
+      await evaluate("for (let i=0;i<20;i++) el('.lfs-snapshot-add').click()");
+      await settledTree();
+      assert.equal(await evaluate("el('.lfs-snapshot-list').scrollWidth > el('.lfs-snapshot-list').clientWidth"), true);
+      assert.equal(await evaluate("Math.abs(box('[data-slot]:last-child').left + 20 - box('cg-board').left/2) < 1"), true);
+      await dragGrip(false);
+      const scrolled = await evaluate(`(() => {
+        const list = el('.lfs-snapshot-list');
+        const before = list.scrollLeft;
+        list.dispatchEvent(new WheelEvent('wheel', {deltaY:-300, cancelable:true}));
+        return [before, list.scrollLeft];
+      })()`);
+      assert.ok(scrolled[1] < scrolled[0]);
+      await settle();
+      assert.equal(await evaluate("el('.lfs-snapshot-list').scrollLeft"), scrolled[1]);
+      await loadSlot("3");
+      await settledTree();
+      for (let i=0; i<35 && !(await aligned(1,3)); i++) await settle();
+      assert.ok(await aligned(1,3), "selecting after manual scrolling centers the whole branch");
+      const zenKey = () => evaluate("document.dispatchEvent(new KeyboardEvent('keydown', {key:'z'}))");
+      await zenKey(); await settle();
+      assert.deepEqual(await evaluate("[!!el('.lfs-snapshot-lines'), !!el('#lfs-zen-hint'), box('cg-board').left]"), [false,false,0]);
+      assert.equal(await evaluate("getComputedStyle(el('#lfs-zen-home')).display"), "none");
+      await zenKey(); await settle(); await settledTree();
+      assert.deepEqual(await home(), ["/", "Zur Lichess-Startseite", true, "fixed", 6, 6, true]);
+      assert.ok(await aligned(1,3));
+      await evaluate(`window.actions = [];
+        el('.view_solution').addEventListener('click', e => {
+          actions.push(e.target.textContent);
+          e.target.classList.toggle('button-empty');
+        });
+        el('#lfs-zen-solution').click();
+        el('.view_solution').classList.add('show')`);
+      await settle();
+      assert.deepEqual(await evaluate(`[actions.length, ...[...document.querySelectorAll('.lfs-zen-puzzle-actions button')].map(b =>
+        [b.title, !!b.querySelector('svg.lfs-icon path'), getComputedStyle(b).visibility, b.disabled])]`),
+        [0, ["Hinweis anzeigen", true, "visible", false], ["Lösung anzeigen", true, "visible", false]]);
+      await evaluate("el('#lfs-zen-hint').click()");
+      await settle();
+      assert.deepEqual(await evaluate("[actions, el('#lfs-zen-hint').ariaPressed, LichessMovePreview.isActive()]"), [["Hint"], "true", false]);
+      await evaluate("el('#lfs-zen-solution').click(); el('.puzzle__feedback').className='puzzle__feedback after'");
+      await settle();
+      assert.deepEqual(await evaluate("[actions, !!el('#lfs-zen-hint')]"), [["Hint","Solution"],false]);
+      assert.equal(await evaluate(`(async () => {
+        lock();
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+        const before = box('cg-board').left;
+        lock();
+        const delta = Math.abs(before - box('cg-board').left);
+        lock();
+        await Promise.all(el('[data-lfs-zen-board]').getAnimations().map(a=>a.finished));
+        return delta < .1 && box('cg-board').left === (innerWidth - 512) / 2;
+      })()`), true);
+      await send("Emulation.setEmulatedMedia", { features: [{name:"prefers-reduced-motion", value:"reduce"}] });
+      assert.deepEqual(await evaluate(`(() => {
+        for (const [type,key,code] of [['keydown','Control','ControlLeft'],['keydown','AltGraph','AltRight'],
+            ['keyup','AltGraph','AltRight'],['keyup','Control','ControlLeft']]) {
+          document.dispatchEvent(new KeyboardEvent(type, {key, code, ctrlKey:type==='keydown',altKey:key==='AltGraph'}));
+        }
+        return [el('#lfs-preview-lock').ariaPressed, el('[data-lfs-zen-board]').getAnimations().length,
+          box('cg-board').left, document.querySelectorAll('[data-slot]').length];
+      })()`), ["true",0,267,24]);
+      // Reopening retains every slot but only draws diagrams near the viewport.
+      await settle(); await settle();
+      const mounted = () => evaluate("document.querySelectorAll('[data-slot] .lfs-snapshot-board').length");
+      const visible = await mounted();
+      assert.ok(visible > 0 && visible < 24, "no full rebuild of offscreen diagrams");
+      await evaluate("el('.lfs-snapshot-list').scrollLeft = 0");
+      for (let i=0; i<10 && (await mounted()) === visible; i++) await settle();
+      assert.ok(await mounted() > visible, "panning loads the next visible diagrams");
+      await viewport(660);
+      await settle(); await settle();
+      assert.deepEqual(await home(), ["/", "Zur Lichess-Startseite", true, "fixed", 6, 6, true]);
+      await evaluate("el('#lfs-zen-home').click()");
+      for (let i=0; i<80; i++) {
+        if (await evaluate("location.pathname === '/' && document.readyState === 'complete'")) break;
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      assert.equal(await evaluate("location.pathname"), "/");
     });
 
     assert.deepEqual(runtimeErrors, []);
